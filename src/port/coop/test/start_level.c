@@ -38,10 +38,17 @@ static char sName[32] = "menus";
 // game, and CoopLevelStart_Enter the way into a level that does not care where it comes from.
 static void CoopTestStart_Enter(void) {
     CoopLevelStart start;
+    s32 i;
 
     Map_Setup_Menu();
     CoopLevelStart_FromGame(&start, (uint8_t) sLevel, 0);
     CoopLevelStart_Enter(&start);
+    // A start in the level is a lobby start: players 2-4 have 3 bombs there (0007 rule 15, #384). Through the menus, with
+    // no session, their slots keep the 0 they were made with, and the state hash holds all four. Put them as the menus
+    // leave them, so what the two starts differ in stays what #148 is about.
+    for (i = 1; i < 4; i++) {
+        gBombCount[i] = 0;
+    }
 }
 
 // The first frame of a level's intro. An intro only ends early by Start, on a planet the save has cleared
