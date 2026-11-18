@@ -276,7 +276,7 @@ The owner went through the record item by item. What each answer changed, and wh
     (rule 5), and Fox has 3 after a refill (rule 3). Where the original gives Fox 3 for a new start, every player gets
     3: a new game, the restart after Fox went down or after a retry from the pause menu, and the map's retry of a
     course.
-15. **Lock-on (added 2026-11-18, the owner's answer on #382).** A lock-on is let go by the camera of the player that
+16. **Lock-on (added 2026-11-18, the owner's answer on #382).** A lock-on is let go by the camera of the player that
     holds it, for players 2-4 as for Fox. When its target comes nearer to that player's camera than the game's own
     depth for it (200 on rails, 500 for Meteo's MeMora, 300 in all-range), or is behind it, the lock-on ends: the
     player can lock on again, and a guided shot no longer turns back for that target. Every game works that camera
