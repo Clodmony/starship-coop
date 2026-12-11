@@ -260,6 +260,27 @@ The owner went through the record item by item. What each answer changed, and wh
     survivor into slot 0 and remap what remembers a slot number. Issue #183 holds the spike, and it starts after a first
     level has opened under rule 12. If it works, rule 6 stands as the owner stated it. If it does not, rule 6 keeps its
     interim form, and the ghost build (option 3, first variant) is the other candidate for a later record.
+14. **Laser strength (added 2026-11-18, the owner's answer on #380).** Each player's laser strength is its own. A
+    pickup raises the collector's (the owner's rule on #201), a broken wing takes the owner's, and a player brings its
+    own along from one level to the next: nobody starts a level with Fox's. A player that joins or returns starts
+    single: at the session's first level start players 2-4 are single whatever the host's game still holds, a player
+    that goes down is single from then on, so at a return for a life (rule 4) and at the free return of the next
+    `Play_Init` (rule 5), and Fox is single after a refill (rule 3). Where the original takes Fox's upgrade away for
+    a new start, every player's goes: a new game, the restart after Fox went down or after a retry from the pause
+    menu, and the map's retry of a course. The restart and the retry are the team's (rules 3 and 7).
+15. **Bombs (added 2026-11-18, the owner's answer on #384).** Each player's bomb count is its own, as rule 14 makes
+    the laser strength: a bomb fired is the shooter's, a bomb item raises the collector's, and a player brings its
+    count along from one level to the next: nobody starts a level with Fox's. A player that joins or returns gets the
+    usual 3: at the session's first level start players 2-4 have 3 whatever the host's game still holds, a player that
+    goes down has 3 from then on, so at a return for a life (rule 4) and at the free return of the next `Play_Init`
+    (rule 5), and Fox has 3 after a refill (rule 3). Where the original gives Fox 3 for a new start, every player gets
+    3: a new game, the restart after Fox went down or after a retry from the pause menu, and the map's retry of a
+    course.
+16. **Lock-on (added 2026-11-18, the owner's answer on #382).** A lock-on is let go by the camera of the player that
+    holds it, for players 2-4 as for Fox. When its target comes nearer to that player's camera than the game's own
+    depth for it (200 on rails, 500 for Meteo's MeMora, 300 in all-range), or is behind it, the lock-on ends: the
+    player can lock on again, and a guided shot no longer turns back for that target. Every game works that camera
+    out from the player's state, never from the camera it draws, so all of them let go on the same frame.
 
 The two starting values, pool size and delay, are constants to tune by play.
 
@@ -275,6 +296,45 @@ the levels it was run on, hash-equal; it is not a rule, and rule 6 keeps its int
 proven by two-client runs with equal hashes (`docs/coop/NOTES.md`, "Fox goes down"), but the list of the ways Fox can go
 down is written for Corneria only. A level that shows trouble in play is taken out of the table in
 `CoopPlayers_FoxRefillOpen` (one line); the owner also kept the spike of rule 13 in the code behind its test switch.
+
+**Update 2026-11-14 (rule 1, built and run; `docs/coop/NOTES.md`, 2026-11-14, #14).** The start value is built
+(`CoopScore_StartLives`, `src/port/coop/game/score.c`, called from `Player_Setup` where the game wrote 2): 3, 4 and 5 in
+sessions of two, three and four clients, equal on every frame. The other three writes of 2 are unchanged; each is
+followed by that one at the next level. The cap of 99 is the game's own.
+The owner's answer of 2026-11-14 on a join or a leave between two levels of a route: rule 1 is the start only. The pool counts
+the players of the session once, when the game's life count is set at the first level (and again if that level starts again); a
+player who joins later adds no life and a player who leaves takes none away. Nothing to build for it.
+
+**Update 2026-11-14 (what the screen shows, #335, #336; `docs/coop/NOTES.md`, 2026-11-14).** Every client's HUD now
+draws the pool as its lives number, also one that looks through player 2 to 4 (`src/engine/fox_hud.c:3706` read that
+player's own slot, which only a join or a return writes), run with two and four clients (`lockstep_test.py --only
+hud_lives`). The other lives numbers of the HUD, and the map's, already read slot 0 in a session, where `gPlayerNum` is 0
+outside the player loop. No session shows the map before its first level, so #336's 2 on the map is never a session's.
+
+**Update 2026-11-18 (rule 14, built and run; `docs/coop/NOTES.md`, 2026-11-18, #380).** The owner saw player 2 get
+player 1's laser upgrades at a level's end. A player joined every level with a copy of player 0's `gLaserStrength`
+(`CoopPlayers_JoinFromPlayer0`, `src/port/coop/game/players.c`); the level start table always carried all four values.
+The owner's answer of 2026-11-18: each player keeps its own across levels, and a player that joins or returns starts
+single. That sentence is the owner's. The last two sentences of rule 14 (a new game, the team's restart and the retry
+take every player's upgrade) are derived, not the owner's words: they keep what the code did there before, where the
+copy of Fox's value gave everyone a single laser, and the owner can change them.
+
+**Update 2026-11-18 (rule 15, built and run; `docs/coop/NOTES.md`, 2026-11-18, #384).** #380 found that the join also
+copied player 0's `gBombCount` (`COPY_FROM_0(gBombCount)` in `CoopPlayers_JoinFromPlayer0`), so every player began
+every level with Fox's bombs. The owner's answer of 2026-11-18: each player keeps its own bombs, the same rule as the
+lasers; a returning or lobby-start player gets the usual 3. Those are the owner's words. That a player that goes down
+has 3 from that frame on rather than from its return, and that a new game, the team's restart and the retry give every
+player 3, are derived from rule 14 and from what the copy did there before (it gave everyone Fox's fresh 3); the owner
+can change them.
+
+**Update 2026-11-18 (rule 16, built and run; `docs/coop/NOTES.md`, 2026-11-18, #382).** Found by #379: the game ends a
+lock-on whose target came near its player's camera or passed it, and in a session that ran for slot 0 alone, judged
+from player 0's view (#96). Player 2 kept a lock-on on a target behind it for as long as A was held, could start no
+new one, and its guided shot went back for that target. The owner's answer of 2026-11-18: a lock-on of players 2-4 is
+let go by that player's own camera, as Fox's is. That sentence is the owner's; the depths are the game's own. Not
+part of the answer, and unchanged: in all-range the original also ends a lock-on whose target leaves the camera's
+field (the actor is not drawn), and a session has done that for no player, Fox included, since #96, where every
+actor counts as seen.
 
 ### Every client decides alike
 
@@ -299,6 +359,10 @@ down is written for Corneria only. A level that shows trouble in play is taken o
   open, which is one table in the code and not a setting a client can change. It runs at the point inside the player
   loop where `Player_Down` would be called, so it is in game frames and in no draw path.
 - Rule 11 reads shots and player positions, all simulated, in the shot update that every client runs.
+- Rule 15 reads a view of each player that every game makes before its draw from that player's simulated state: the
+  eye and the target point of its camera, its place on the path and its roll (`CoopView_BeginDraw`,
+  `src/port/coop/game/view.c`). It never reads the camera a game draws, `gPlayerNum` or `CoopPlayers_ViewIndex()`.
+  The release sits in the actor draw code, which every game runs for every actor, in view or not (#96).
 - No new network message: the rule runs from inputs that already travel, so `docs/coop/PROTOCOL.md` does not change.
 - Decision 0002 is lockstep (Accepted 2026-11-07), so there is no host-side copy of the rule and no snapshot.
 
