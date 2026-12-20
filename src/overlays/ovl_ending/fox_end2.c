@@ -3,6 +3,7 @@
 #include "assets/ast_ending_expert.h"
 #include "assets/ast_allies.h"
 #include "port/mods/PortEnhancements.h"
+#include "port/coop/game/save.h" // COOP: ending kept by a session (follow-up item 7)
 
 ArwingInfo D_ending_80198590;
 Vec3f D_ending_801985D0;
@@ -840,6 +841,7 @@ void Ending_80191234(u32 arg0, AssetInfo* asset) {
 
     // @port: Ending seen at least once.
     gSaveFile.save.data.padEE[0] = 1;
+    CoopSave_NoteEnding(); // COOP: earned even if the host had the ending before (follow-up item 7)
     Save_Write();
 }
 

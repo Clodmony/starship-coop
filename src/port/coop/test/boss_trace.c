@@ -83,6 +83,29 @@ static void CoopBossTrace_OnGamePostUpdate(IEvent* event) {
             break;
         }
     }
+    // Bolse's laser cannons (#220): each active cannon's place and the point it aims at, and wingman slots 1 to 3
+    // (the body actor on a human flyer while it flies, the computer wingman otherwise).
+    {
+        s32 bolse = 0;
+
+        for (i = 0; i < ARRAY_COUNT(gActors); i++) {
+            const Actor* actor = &gActors[i];
+
+            if ((actor->obj.status == OBJ_ACTIVE) && (actor->obj.id == OBJ_ACTOR_BO_LASER_CANNON)) {
+                fprintf(sFile, " bo%d=%.1f,%.1f,%.1f,%.1f,%.1f,%.1f", (int) i, actor->obj.pos.x, actor->obj.pos.y,
+                        actor->obj.pos.z, actor->fwork[0], actor->fwork[1], actor->fwork[2]);
+                bolse = 1;
+            }
+        }
+        if (bolse) {
+            for (i = 1; i <= 3; i++) {
+                const Actor* actor = &gActors[i];
+
+                fprintf(sFile, " bw%d=%d,%d,%.1f,%.1f,%.1f", (int) i, (int) actor->obj.status, (int) actor->state,
+                        actor->obj.pos.x, actor->obj.pos.y, actor->obj.pos.z);
+            }
+        }
+    }
     // Bosses' shots that home in or fly where the boss aims (#220): Meteo's Crusher rings and Zoness' Sarumarine balls.
     for (i = 0; i < ARRAY_COUNT(gEffects); i++) {
         const Effect* effect = &gEffects[i];

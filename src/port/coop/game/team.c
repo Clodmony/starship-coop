@@ -454,7 +454,7 @@ int32_t CoopTeam_SceneGuest(Actor* actor) {
 #define COOP_STATE360_6 6 // a wingman that went down, on its way out
 
 // The player index that flies `teamId`, or -1.
-static s32 CoopTeam_PlayerOf(s32 teamId) {
+s32 CoopTeam_Player(s32 teamId) {
     s32 i;
 
     for (i = 1; i < CoopPlayers_Count(); i++) {
@@ -500,7 +500,7 @@ static s32 CoopTeam_BodyHeld(const Actor* actor) {
 
 // The human flies the character of `actor`'s slot: joined, not parked, and up.
 static Player* CoopTeam_BodyFlier(const Actor* actor) {
-    s32 index = CoopTeam_PlayerOf(actor->aiType);
+    s32 index = CoopTeam_Player(actor->aiType);
 
     if ((index < 0) || CoopPlayers_IsParked(index) || (gTeamShields[actor->aiType] <= 0)) {
         return NULL;

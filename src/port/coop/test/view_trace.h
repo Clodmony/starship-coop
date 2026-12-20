@@ -16,6 +16,11 @@
 //   tags=<player>:<name>,...            the name drawn over other players (#257, #258), - for none; a space in a name
 //   is
 //                                       written as _
+//   pics=<player>,...                   the tags that also drew the player's own picture above the name (avatar.h),
+//                                       - for none
+//   speaks=<player>,...                 the tags that also drew the speaking mark beside the name (voice.h), - for none
+//   ships=<player>:<scheme>,...         the ships whose draw applied a color scheme this frame (ship_color.h),
+//                                       - for none
 //   p0=<state>,<parked>,<shields>,<bombs>,<lives>,<alternateView>,<sfx x>,<sfx y>,<sfx z>,<x>,<y>,<z> ...
 //   seen=<0|1>,...                      per player, the camera drawn had it in view (sPlayersVisible), so its draw ran;
 //                                       always 0 for the player looked through, which Display_Update clears at its end
@@ -50,6 +55,8 @@
 //
 // SF64_COOP_TEST_NAMES=<name 0>,<name 1>,... gives the players these names, as a session would (names.h), with or
 // without a trace. An empty entry is no name.
+// SF64_COOP_TEST_SPEAKING=<mask> forces the voice speaking mask for the trace, when no audio is available: bit 0 is
+// P1, 0 forces none (voice.h, CoopVoice_TestSpeaking).
 
 #ifdef __cplusplus
 extern "C" {

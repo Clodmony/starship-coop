@@ -12,8 +12,8 @@ wingmen and route. The host's save holds the progress: a session plays on a copy
 its save during a session ([0009](decisions/0009-vehicles-cutscenes-save.md), item 8). When the session ends, every
 PC adds the planet flags the session earned to its own save ([0017](decisions/0017-what-a-session-earns.md)).
 
-Local split screen (two players on one PC, the way versus mode renders) is deferred until after the first release.
-Nothing in the online design may rule it out.
+Local split screen (two players on one PC) is built for two players (WP-13, WP-15): the same co-op player code, with
+two stacked views on one PC, one level at a time from the Co-op window. It has run by script only; see QA.md.
 
 ## 2. What the decomp tells us
 
@@ -94,11 +94,11 @@ Nothing in the online design may rule it out.
 src/port/coop/
   session/   lobby, peers, handshake: build id, ROM version, sim-affecting CVars must match; a platform difference
              only warns (decision 0010)
-  net/       transport behind one interface: UDP on SDL2_net first (USE_NETWORKING, decision 0004), Steam relay later
-             (WP-26, USE_STEAM_RELAY, off by default; nothing in the game calls it yet)
+  net/       transport behind one interface: UDP on SDL2_net first (USE_NETWORKING, decision 0004), Steam relay
+             (WP-26, USE_STEAM_RELAY, on by default with networking; the Co-op window hosts and joins over it)
   sync/      deterministic lockstep (decision 0002): input exchange, a state hash on every frame, the desync check
   game/      game glue: player count apart from camera count, player 2+ spawn, input routing, HUD, rules
-  ui/        ImGui menu entries: host, join, status (the menubar is in src/port/ui/ImguiUI.cpp)
+  ui/        ImGui menu entries: host, join, relay, Steam, status (the menubar is in src/port/ui/ImguiUI.cpp)
   log/       the co-op log of a session, one file per player, streamed between the players (#172)
   test/      replay files, state hashing, harness hooks used by tools/coop/
 ```
@@ -117,7 +117,9 @@ src/port/coop/
 - **Two indexes per client:** who it is and what it shows are apart. `CoopPlayers_LocalIndex` is the player its
   controller steers; `CoopPlayers_ViewIndex` is the player its camera, HUD and sound follow: its own while that flies,
   player 0 while it is parked, before it joins, in a cut or after it went down (`src/port/coop/game/players.h`).
-- Local split screen later reuses the same player code and adds viewports (WP-13, WP-15).
+- Local split screen reuses the same player code and adds viewports (WP-13, WP-15): `CoopSplit_*`
+  (`src/port/coop/game/split.h`) runs both players in one process with `gCamCount` still 1; each view follows its own
+  player through `CoopPlayers_IsCurrentView`, and the HUD is drawn once per view with its state stepped once a frame.
 
 ## 4. Game rules to decide
 
@@ -151,8 +153,9 @@ Each needs a decision record before code depends on it. Proposals in brackets.
    save: the host sends it once at the session's level start, every game plays on a copy of it in memory with its own
    sound settings, no machine writes a real save during a session, and each reads its own back when the session
    ends. What a session earns: decided in [0017](decisions/0017-what-a-session-earns.md), K2. Every game then adds
-   the planet flags the session's copy gained (played, clear, medal) to its own save and writes it once; rankings
-   and the ending-seen flag are not kept, and a planet the host had cleared before is not earned.
+   the planet flags the session's copy gained (played, clear, medal) plus the flags the save hooks noted for the
+   session's play to its own save and writes it once; rankings and the ending-seen flag are not kept. A planet the
+   host had cleared before is earned by every player who plays it (save hooks added 2026-12-19).
 
 ## 5. Sync model
 
@@ -163,3 +166,81 @@ build, ROM and simulation CVars. A platform difference only warns
 what shows whether two compute the same game. Before a first public release: the two-machine run, and
 `hash_check.py builds` and
 `rates` on Windows Release (#145). A difference that cannot be found and removed reopens the choice through a new record.
+
+## 6. Follow-up features (2026-12-19)
+
+- **Balance choice (item 10).** The host selects Original or Co-op balance before a level start. The choice is the simulation value `gCoopBalance` in the level start values (`src/port/coop/game/balance.h`, value 173), so every game scales the same enemies, bosses and medal hit targets and the state hash matches. Co-op balance multiplies enemy and boss health (including enemy and boss parts an init function sets in `OBJ_INIT` slots, scaled once) and medal hit targets by `1 + 0.5 * (players - 1)` for 2 to 4 players (1.5x, 2x, 2.5x), rounded to nearest for health and up for medal hits. Original leaves all values unchanged. Not scaled in this pass: enemy shot damage/rate.
+- **Voice controls and speaking markers (items 3, 8 and follow-ups 2 to 9).** Push-to-talk gates microphone capture on holding V or gamepad L3 (L_TRIG, alone without D-pad); open microphone is the default. The Co-op window or an active ImGui text field blocks ALL capture and radio input, and held keys need a release before they act again. Per-slot mute and volume, `gCoopVoicePrivate`, `gCoopVoicePrivateVolume` and the silence gate `gCoopVoiceGate` apply in playback or capture. Team and private received streams share one stream helper (jitter, radio filter, expiry, mix); the speaking threshold is peak 300 with a 400 ms hold. Team markers are green; private senders heard by the target get a distinct amber `P<n> RADIO -> YOU` line and an amber ship-tag speaker mark. Short local radio beeps sound on private talk open/close and private speech start/end. Markers and beeps are display only; no voice data enters the game state or state hash. The lobby shows `[SPEAKING]`, the game screen shows `P<n> SPEAKING`, and each speaking other player's ship tag draws a small speaker mark beside the name (`view.c`).
+- **Private player-to-player radio (protocol version 22).** Works in a level and in the lobby. `T` cycles the local target through the other active players and OFF; holding `T` and pressing 1 to 4 picks a slot directly. Holding `G` talks privately. Gamepad: L3 alone is team talk; L3 + D-pad left/right selects the target, L3 + D-pad down turns it off, L3 + D-pad up holds private talk. `VOICE_PRIVATE` (0x0084, 168 bytes) carries target, sender, sequence, reserved 0 and 164 bytes of IMA ADPCM; `VOICE` uses the same ADPCM body (167 bytes). Host/client routing lives in the pure `voice_route.c` module (transport peers 0 to 2 on a host, peer 0 on a client is the host); the host validates the sender seat and target, sends one copy only to the target's client peer, and plays locally when it is the target. Clients accept private voice only from the host and only for their own seats. All radio input is ignored while the Co-op window is open or an ImGui text field is typing; a held key is not a fresh press. Team and private sequence counters are separate and continue across voice close and reopen. Private frames use separate stream state, full volume (no distance falloff) times `gCoopVoicePrivateVolume`, per-player volume/mute and the radio filter. The HUD and lobby radio line show the target's name and talk buttons, or `RADIO: OFF` for 2 seconds after a change. Target selection is local display state. Nothing enters the game state, state hash or lockstep.
+- **Quick radio (item 11).** A fourth quick message `Watch out!` joins the existing three in list order, with D-pad Down. Holding Q in a level opens a small quick radio panel where keys 1 to 4 send the four messages. All quick messages use the existing reliable `CHAT` message.
+- **Saved friends, public rooms and Steam handoff (items 2 and 6).** Saved friend names live in the local config CVar `gCoopOpenNetFriends` (display and `[FRIEND]` marking only). Open Net public rooms use the room kit's public room flag, join by room ID, and list by `SEARCH_ROOMS`; they have no password. While hosting a public Open Net room, the menu publishes the server, port and room in Steam rich presence and a friends-only Steam lobby; a friend's Steam join request carries those lobby data keys and the menu hands them to the Open Net public-room join instead of a Steam transport. The Steam tab lists friends from the Steam backend with online and hosting state, and can invite or join one friend directly.
+
+## 7. Follow-ups 2 to 7 (2026-12-19)
+
+- **Late join (item 2).** A host accepts a new player after the level started when the session's `lateJoin` flag is on (default on in the menu, off in a bare session). The host gives the player the first free wingman, refuses when no wingman is free, starts the level again for the players already in it with recovery reason `LATE_JOIN` (5), and sends the new player `SESSION_SAVE` and `SESSION_LEVEL_START` with no `SESSION_RECOVER`. Host and client both have the option in the room window.
+- **Room browser (item 3).** The Open Net tab lists joinable rooms in pages (`CoopNetOpenNet_SearchPage`, room list `start/total/fetched/more`), filters rooms that are full, and searches on a worker thread so the menu does not block. Previous and Next move through pages.
+- **Room controls (item 4).** The host sets `maxPlayers` from 2 to 4 (default 4), closes and reopens the room to new players, and removes a player from the room. A closed room refuses `SESSION_HELLO` with refusal bit 11; a full room refuses with bit 12; `SESSION_REJOIN` still works. Removing a player sends `SESSION_REMOVE` (0x001D) and the client ends with `COOP_SESSION_END_REMOVED`.
+- **Incoming damage balance (item 5).** `CoopBalance_Damage` and `CoopBalance_IncomingDamage` in `src/port/coop/game/balance.c` scale all damage the players receive in `Player_ApplyDamage` when Co-op balance is selected. Enemy fire timers are not scaled.
+- **Target callout (item 6).** Quick radio key 5 sends `CALLOUT` (0x0083) with the sender's lock-on actor index. The host relays it, each client shows the mark for 8 seconds in the caller's chat color and the radio shows `Target called!`. A forged sender is dropped.
+- **Lobby voice and push-to-talk (item 7).** Voice capture and mixing work in the lobby at full gain while no level is running; levels keep proximity gain. Push-to-talk is a rebindable CVar `gCoopVoicePushToTalkKey` (default `V`), and the settings page has a key picker.
+- **Split-screen pair as one client (item 8).** A local split-screen pair joins an online session as one client. Each host peer owns one or two explicit seats (`Peer.seats[2]`, `Peer.seatCount`), given by the first free player slot(s) (and first two free wingmen on a late join); the host refuses a pair with `FULL` when fewer than two seats or wingmen are free. Protocol version 18 adds a pair flag to `SESSION_HELLO`, two seat bytes to `SESSION_WELCOME`, a slot byte to `SESSION_PICK`, and a second character to `SESSION_REJOIN`. Lockstep, input routing, players, split views, menu join/rejoin and level start carry the local seats; the menu shows a second character choice row for the pair.
+
+## 8. Follow-ups 5 to 10 (2026-12-19)
+
+- **Per-seat identity and voice (item 6).** `SESSION_NAME` and `SESSION_AVATAR` accept any slot the peer owns; each
+  local seat has its own name and picture (`CoopSession_SetSeatName/SetSeatAvatar`, menu `name2`/`avatar2` and CVars
+  `gCoopName2`/`gCoopPicture2`). `SESSION_SHIP` stays one scheme per client, shared by both seats of a pair. Voice
+  validates a client's sender against any of its owned seats, and a speaking marker is mirrored to the seat's
+  split-screen partner. The old single-seat APIs wrap local seat 0.
+- **Local seat controls, rumble and hot-plug (item 5).** Rumble uses the local controller port that drives the player
+  (`CoopPlayers_RumbleSlot`). Split pads are re-applied when the connected gamepad set changes (`CoopSplitPads_Refresh`
+  called each `CoopSplit_Tick`), and the current pad assignment text (`CoopSplitPads_Status`) is shown in the menu.
+- **Progress, ending and ranking (item 7).** The ending-seen byte (`padEE[0]`) is kept in the player's own save when the
+  ending hook or the session's copy earns it. New co-op ranking rows go to a separate 10-row, 21-byte-per-row file
+  `coop_ranking.dat` (magic `SFCRANK1`, version 1) in the app folder instead of the single-player save table; expert
+  unlocks still use the normal medals K2 keeps. This supersedes the earlier sentence that rankings and the ending-seen
+  flag are not kept.
+- **Enemy fire balance (item 8).** Under co-op balance, enemy fire timers scale down by the player factor
+  (`CoopBalance_FireTimer`: 1.5x, 2x, 2.5x for 2 to 4 players, rounded, at least 1 frame), and 3 or 4 players get extra
+  enemy projectiles per shot (`CoopBalance_ExtraShots`: 1 for 3, 2 for 4). Timer scaling is applied at selected enemy
+  shoot sites; scripted or animation-cue bursts get the extra density only.
+- **Room flow (item 9).** `SESSION_READY` shares ready flags and split-pair partners; the host's ready check (on by
+  default in the menu via `gCoopReadyCheck`, off in bare sessions and menu tests) blocks Start until every player is
+  ready. The host sends the room state only when needed and validates a client's ready message against the seats it
+  owns; a client validates the host's ready bit and matching partner map.   The menu adds Ready toggles, random pick
+  for unpicked local seats (host: unpicked client seats), pair labels `Players X and Y (you)`, ready suffixes, and a
+  `may be AFK` hint after 30 s not ready (15 s waited in a level).
+- **Per-seat ship colors (item 11, protocol version 20).** Each local seat has its own scheme (`ownShip[2]`,
+  `sentShip[2]`, `CoopSession_SetSeatShip`, menu `shipScheme2` and `CoopMenu_SetSeatShip`). `SESSION_SHIP` sends one
+  changed seat per poll; the host updates only that slot.
+- **Session record, replay and spectator (item 10).** With CVar `gCoopRecord` on, the lockstep game writes one
+  `coop-record-<ticks>-player<N>.sfcrec` file per session in the app folder: a 16-byte little-endian header
+  (`SF64REC1`, version 1, self seat, local seat mask), level-start records (level, phase, run, roster, all 184
+  level-start values and the host's save copy) and per-frame inputs for every present player keyed by run and frame.
+  A reader can replay a record offline through `CoopLockstep` with delay 0 and no sockets; this is the spectator path.
+
+## 9. Follow-ups 1, 2, 4, 5, 6 and 11 (2026-12-19)
+
+- **Live spectator (item 1).** `CoopSession_JoinSpectator` sets HELLO flag bit 1. The host keeps a peer with
+  `spectator = true`, `seatCount = 0`, no roster or wingman use, and `Host_JoinedCount` does not count it. The client's
+  welcome is `0, 0`; `CoopSession_IsSpectator`/`PeerIsSpectator` expose the role. `CoopLockstepConfig.spectator`
+  makes the local mask 0, sends confirmations only, and `CoopSyncGame_BeginSpectator` skips the desync check and
+  repair. `menu_game` marks spectator peers in the host's `spectatorPeers` mask, so their link is open and receives
+  every present player's input, while any input block from that link is refused; it skips `CoopSave_Enter` on a
+  spectator. The menu has a "Join as spectator" checkbox (`spectatorJoin`, also in the view);
+  a spectator does not rejoin after a lost connection. See decision 0018.
+- **Host migration (item 2).** Transparent transfer of the host role is impossible with point-to-point transports and
+  the relay's current host/client socket model, so migration is a relay re-host: `CoopMenu_TakeOverHost` reopens the
+  last relay room on the same server from the idle window (`Host room XXXX-XXXX again`, widget `takeover-host`). The
+  old session state is not carried over; players join again and the new host starts the level from its own save.
+  See decision 0018.
+- **Private rooms with a join code (item 5).** Protocol version 20: HELLO carries an optional 8-byte code.
+  `CoopSession_CleanJoinCode`/`SetJoinCode`/`JoinCode` normalize and store it; refusal bit 13 is `JOIN_CODE`. The menu
+  has a Join code field (`join-code`) on the Play, Relay and Open Net tabs and shows the active code in session.
+- **Mute quick toggle (item 4).** The player list shows `[MUTED]` and a `Mute`/`Unmute` button (`player-mute-N`) per
+  remote player, toggling the existing `gCoopVoiceMute` bit mask.
+- **Co-op results and ranking screen (item 6).** `CoopMenu_RankLine` formats one 21-byte `CoopSave_CoopRanks` row (3
+  name bytes, route, lives, medal popcount); the idle window has a Results tab (`tab-results`) listing the rows from
+  `coop_ranking.dat` (or an empty note).
+- **Per-seat ship colors (item 11).** `CoopSession_SetSeatShip` stores and sends one ship scheme per local seat; the
+  host applies only the sent slot. The lobby shows a second picker (`ship-color2`) for the second seat of a pair.

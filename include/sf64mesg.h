@@ -67,6 +67,7 @@ void Radio_PlayMessage(u16*, RadioCharacterId);
 void Radio_CalculatePositions();
 void func_radio_800BB388(void);
 void Radio_Draw(void);
+void Radio_DrawOnly(void); // COOP: the radio box alone, second view of local split screen (WP-15)
 
 typedef enum MsgCharCode {
     // Non-printing and whitespace

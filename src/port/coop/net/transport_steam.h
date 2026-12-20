@@ -65,15 +65,97 @@ struct CoopSteamBackend {
 
 // The transport takes over the backend and destroys it in close, or here on failure (NULL). Connect returns at once;
 // poll gives the outcome. It fails on an empty SteamID and on our own: one user cannot talk to itself. Finding the
-// host's SteamID is up to the caller: there are no lobbies yet.
+// host's SteamID is up to the caller; the Co-op window uses Steam lobbies for friends (below).
 // A connection attempt lasts config->timeoutMs, or 20000 ms if that is 0: Steam needs time to find a route.
 CoopTransport* CoopNetSteam_Host(CoopSteamBackend* backend, const CoopNetConfig* config);
 CoopTransport* CoopNetSteam_Connect(CoopSteamBackend* backend, CoopSteamId host, const CoopNetConfig* config);
 
-// The real backend: loads the Steam library at run time and starts Steam as app 480 (Spacewar). library is a path, or
+// Why CoopSteamFlat_Open returned NULL, for a message to the player.
+typedef enum {
+    COOP_STEAM_OPEN_OK,
+    COOP_STEAM_OPEN_NO_LIBRARY,  // the Steam library was not found, or would not load
+    COOP_STEAM_OPEN_NOT_RUNNING, // Steam is not running, or nobody is logged in
+    COOP_STEAM_OPEN_FAILED,      // another reason; error says what
+} CoopSteamOpenResult;
+
+// The real backend: loads the Steam library at run time and starts Steam. appId is the Steam app ID to run as, or 0
+// for Steam's own: nothing is written, so Steam uses the app that started the game (SteamAppId), or an existing
+// steam_appid.txt. A non-zero appId is written to steam_appid.txt in the working directory. library is a path, or
 // NULL for the usual name, first next to the program and then on the system's search path. NULL on failure, with the
-// reason in error. Steam must be running and logged in. 64-bit only.
-CoopSteamBackend* CoopSteamFlat_Open(const char* library, char* error, size_t errorSize);
+// reason in error and, when outResult is not NULL, why in *outResult too (left at COOP_STEAM_OPEN_FAILED for reasons
+// other than those listed). Steam must be running and logged in. 64-bit only. Steam is process-wide: two backends may
+// overlap (the first starts Steam, the last to close shuts it down).
+CoopSteamBackend* CoopSteamFlat_Open(const char* library, uint32_t appId, char* error, size_t errorSize,
+                                     CoopSteamOpenResult* outResult);
+
+// Friends and lobbies on the real backend. A Steam lobby lets friends join without typing an ID: the host creates a
+// friends-only lobby (friends see "Join game" in their Steam friends list), LobbyInvite opens Steam's invite window
+// for it, and a friend's join request comes through LobbyPump, which joins the friend's lobby, reads its owner (the
+// host's Steam ID) and leaves the lobby again. These need the matchmaking and friends interfaces of the loaded Steam
+// library; when the library has none of them (or an older version), they report that in error or return
+// COOP_STEAM_LOBBY_NONE. The transport itself never needs them.
+typedef enum {
+    COOP_STEAM_LOBBY_NONE,  // nothing new
+    COOP_STEAM_LOBBY_JOIN,  // a friend asked to play; *host is the Steam ID to join
+    COOP_STEAM_LOBBY_ERROR, // a friend's join request could not be handled; error says why
+} CoopSteamLobbyEvent;
+
+// Host: ask Steam for a friends-only lobby (once; friends then see Join game in their friends list).
+bool CoopSteamFlat_LobbyCreate(CoopSteamBackend* b, char* error, size_t errorSize);
+// Host: pump Steam callbacks and say whether the lobby exists yet; error says why not.
+bool CoopSteamFlat_LobbyReady(CoopSteamBackend* b, char* error, size_t errorSize);
+// Host: the lobby created, 0 until LobbyReady says it is ready.
+uint64_t CoopSteamFlat_LobbyId(const CoopSteamBackend* b);
+// Host: open Steam's invite window for the lobby (pumps Steam callbacks first, so a new lobby can be ready).
+bool CoopSteamFlat_LobbyInvite(CoopSteamBackend* b, char* error, size_t errorSize);
+// Pump Steam callbacks for a friend's join request (call while no session is open).
+CoopSteamLobbyEvent CoopSteamFlat_LobbyPump(CoopSteamBackend* b, CoopSteamId* host, char* error, size_t errorSize);
+// Join a lobby by its ID (Steam's +connect_lobby argument, from a friend's "Join game" while the game was not
+// running) and read its owner, as LobbyPump does for a friend's join request: call once, then pump LobbyPump for the
+// answer. False with error set when the library has no lobby support or Steam refused the join; calling it again
+// while that join is on its way is fine.
+bool CoopSteamFlat_LobbyJoin(CoopSteamBackend* b, uint64_t lobby, char* error, size_t errorSize);
+// The Steam name (persona name, the name in the Steam friends list) of the user with this Steam ID, for id == self
+// too. Always terminates name ("" when not known, including the "[unknown]" Steam gives for a user whose name it
+// does not have yet); false when the library has no lobby/friends support or Steam has no name for the user.
+bool CoopSteamFlat_Name(const CoopSteamBackend* b, uint64_t id, char* name, size_t size);
+// Host: sets lobby data (key, value) on the lobby LobbyCreate made; false when there is no lobby yet, the library
+// has no lobby support, or Steam refused (for example the key or value is too long: 255 bytes at most).
+bool CoopSteamFlat_LobbySetData(CoopSteamBackend* b, const char* key, const char* value);
+// Rich presence (ISteamFriends::SetRichPresence): what Steam friends see in their friends list. False when the
+// library has no lobby/friends support or Steam refused.
+bool CoopSteamFlat_SetPresence(CoopSteamBackend* b, const char* key, const char* value);
+// Clears this user's rich presence (all keys); does nothing when the library has no lobby/friends support.
+void CoopSteamFlat_ClearPresence(CoopSteamBackend* b);
+
+// ---- Friends list and Open Net handoff (follow-up items 2 and 6) -------------------------------------------------
+// One friend of this user, as the Co-op window shows it. Rich presence keys: "lobby" is the friend's Steam lobby,
+// "opennet_server" / "opennet_port" / "opennet_room" are a public Open Net room the friend hosts.
+typedef struct {
+    CoopSteamId id;
+    char name[65]; // COOP_MENU_STEAM_NAME_SIZE
+    bool online; // persona state is not offline
+    bool hosting; // rich presence says the friend hosts a Steam or Open Net game
+    char lobbyId[21]; // COOP_MENU_STEAM_LOBBY_SIZE, "" for none
+    bool hostingOpenNet;
+    char openNetServer[128]; // COOP_OPENNET_SERVER_MAX
+    uint16_t openNetPort;
+    char openNetRoom[20]; // COOP_OPENNET_ROOM_TEXT_MAX
+} CoopSteamFriendInfo;
+
+// Number of Steam friends (immediate friends), 0 when the library has no friends support.
+int CoopSteamFlat_FriendCount(const CoopSteamBackend* b);
+// Fills out for friend index (0 to count - 1). False for a bad index or without friends support.
+bool CoopSteamFlat_Friend(const CoopSteamBackend* b, int index, CoopSteamFriendInfo* out);
+// Host: invites friendId to the lobby LobbyCreate made (InviteUserToLobby). False with error set when there is no
+// lobby, the library has no support, or Steam refused.
+bool CoopSteamFlat_InviteFriend(CoopSteamBackend* b, uint64_t friendId, char* error, size_t errorSize);
+// Host: leaves the lobby and forgets it, so a later LobbyCreate makes a new one (ends an Open Net lobby).
+void CoopSteamFlat_LobbyClose(CoopSteamBackend* b);
+// After a lobby join (LobbyPump / LobbyJoin) that entered a lobby holding Open Net handoff keys, returns the server,
+// port and room once; false when there are none.
+bool CoopSteamFlat_Handoff(CoopSteamBackend* b, char* server, size_t serverSize, uint16_t* port, char* room,
+                           size_t roomSize);
 
 #ifdef __cplusplus
 }

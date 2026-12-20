@@ -47,6 +47,10 @@ void CoopTeam_OnPlayerDown(int32_t index);
 // Nonzero when `teamId` (TEAM_ID_FALCO to TEAM_ID_PEPPY) is flown by a human in this co-op level.
 int32_t CoopTeam_IsHuman(int32_t teamId);
 
+// The player index that flies `teamId` (TEAM_ID_FALCO to TEAM_ID_PEPPY), or -1 when no human flies it. Outside
+// co-op always -1: player 0 is Fox and the wingmen are the game's.
+int32_t CoopTeam_Player(int32_t teamId);
+
 // What a wingman's bar draws (the pause, level start and level clear status rows, the radio portrait): gTeamShields,
 // but for a joined human with the team's shield upgrade (three gold rings, up to 383 shields, a gauge 1.5 times as
 // wide) its share of that larger gauge on the bar's 0..255 scale. gTeamShields itself stays held to 1..255 (rule 1),

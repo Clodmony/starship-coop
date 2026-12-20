@@ -18,6 +18,7 @@
 #include "port/interpolation/FrameInterpolation.h"
 #include "port/mods/PortEnhancements.h"
 #include "port/coop/game/players.h" // COOP: every player's lasers and bombs at a retry (#380, #384)
+#include "port/coop/game/save.h"    // COOP: a planet the host had cleared still counts as earned in a session
 
 extern bool gBackToMap;
 
@@ -1832,6 +1833,19 @@ bool Map_PlanetSaveSlot_Setup(LevelId levelId, PlanetSaveSlotTypes type) {
                     ret = true;
                 }
             }
+            break;
+    }
+
+    // COOP: the session earns this event even when its copy already held the flag (a planet the host had cleared).
+    switch (type) {
+        case SAVETYPE_PLAYED:
+            CoopSave_NoteEarn(planetSaveSlot, COOP_SAVE_EARN_PLAYED, 0);
+            break;
+        case SAVETYPE_MEDAL:
+            CoopSave_NoteEarn(planetSaveSlot, COOP_SAVE_EARN_MEDAL, gExpertMode ? 1 : 0);
+            break;
+        case SAVETYPE_CLEAR:
+            CoopSave_NoteEarn(planetSaveSlot, COOP_SAVE_EARN_CLEAR, gExpertMode ? 1 : 0);
             break;
     }
 

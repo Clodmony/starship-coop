@@ -1,6 +1,7 @@
 #include "ImguiUI.h"
 #include "UIWidgets.h"
 #include "ResolutionEditor.h"
+#include "SpaceTheme.h"
 
 #include <spdlog/spdlog.h>
 #include <imgui.h>
@@ -43,7 +44,7 @@ void SetupGuiElements() {
     auto& style = ImGui::GetStyle();
     style.FramePadding = ImVec2(4.0f, 6.0f);
     style.ItemSpacing = ImVec2(8.0f, 6.0f);
-    style.Colors[ImGuiCol_MenuBarBg] = UIWidgets::Colors::DarkGray;
+    SpaceTheme::ApplyStyle();
 
     mGameMenuBar = std::make_shared<GameMenuBar>("gOpenMenuBar", CVarGetInteger("gOpenMenuBar", 0));
     gui->SetMenuBar(mGameMenuBar);
@@ -339,7 +340,7 @@ void DrawSettingsMenu(){
                     }
                 } else {
                     if (UIWidgets::Button("Install JP/EU Audio")) {
-                        if (GameEngine::GenAssetFile(false)){
+                        if (GameEngine::GenAssetFile()){
                             GameEngine::ShowMessage("Success", "Audio assets installed. Changes will be applied on the next startup.", SDL_MESSAGEBOX_INFORMATION);
                         }
                         Ship::Context::GetInstance()->GetWindow()->Close();

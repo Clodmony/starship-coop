@@ -24,19 +24,19 @@ pattern without reading the code, so treat it as a guess.
 
 ## Summary
 
-1690 sites in 417 functions in 46 files.
+1688 sites in 417 functions in 46 files.
 A function whose sites have more than one verdict counts once per verdict in the functions column.
 
 | verdict | sites | functions | `gPlayer[0]` | `gPlayer->` | `gPlayer arg` | `gMainController` | `gCamCount` | `shooter` |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| sim | 700 | 161 | 696 | 1 | 1 | 0 | 0 | 2 |
+| sim | 698 | 161 | 694 | 1 | 1 | 0 | 0 | 2 |
 | view | 217 | 84 | 151 | 0 | 0 | 43 | 3 | 20 |
 | input | 13 | 9 | 0 | 0 | 0 | 8 | 0 | 5 |
 | flow | 510 | 104 | 468 | 0 | 3 | 3 | 0 | 36 |
 | setup | 50 | 32 | 1 | 0 | 1 | 0 | 48 | 0 |
 | ok | 200 | 86 | 18 | 2 | 16 | 87 | 8 | 69 |
 
-Basis per site: read 405, site 849, name 436.
+Basis per site: read 405, site 849, name 434.
 
 ## Sites
 
@@ -275,73 +275,73 @@ Basis per site: read 405, site 849, name 436.
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Game_Update` | 370:CC, 426:CC, 527:CC, 528:CC, 533:CC, 534:CC, 536:CC, 538:CC, 569:CC, 589:CC | setup | site | viewports from gCamCount (1, 2, 4); GSTATE_INIT resets to 1; player loop for draw |
+| `Game_Update` | 393:CC, 449:CC, 607:CC, 608:CC, 613:CC, 614:CC, 616:CC, 618:CC, 649:CC, 671:CC | setup | site | viewports from gCamCount (1, 2, 4); GSTATE_INIT resets to 1; player loop for draw |
 
 ### `src/engine/fox_hud.c`
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `HUD_TeamDownWrench_Draw` | 200:P0 | view | site | player 0 state |
-| `HUD_TeamShields_Draw` | 520:P0 | view | site | player 0 state |
-| `HUD_PauseScreen_Update` | 1491:P0, 1501:P0, 1613:P0, 1615:P0 | flow | site | pause menu retry and quit set player 0 state only |
-| `HUD_RadarMark_Arwing_Draw` | 1803:CC | setup | site | gCamCount != 1 as versus flag |
-| `HUD_RadarMark_Draw` | 1890:CC | setup | site | gCamCount != 1 as versus flag |
-| `HUD_RadarWindow_Draw` | 1970:CC | setup | site | gCamCount != 1 as versus flag |
-| `HUD_RadarMarks_Setup` | 1997:CC | setup | site | loops players for radar marks |
-| `HUD_PlayerShieldGauge_Update` | 2457:P0 | sim | site | gold ring heal goes to player 0; the gauge shows the local player (#30) |
-| `HUD_RadioDamage_Type` | 2589:P0 | view | site | player 0 radio damage |
-| `HUD_Draw` | 3825:CC | setup | site | gCamCount != 1 draws the versus HUD |
-| `FoBase_ExplodeCs` | 3897:P0 | flow | site | Fortuna base explosion cutscene on player 0 |
-| `ActorTeamBoss_SlippyEscapeFromTiBoss` | 4101:P0, 4103:P0, 4104:P0, 4105:P0, 4113:P0, 4115:P0 | sim | site | wingman AI flies relative to player 0 |
-| `ActorTeamBoss_FlyAlongPlayer` | 4250:P0, 4252:P0, 4253:P0, 4254:P0, 4257:P0 | sim | site | wingmen fly alongside player 0 |
-| `ActorTeamBoss_SetAction` | 4334:P0 | flow | site | player 0 level complete |
-| `ActorTeamBoss_HandleDamage` | 4563:SH, 4577:SH, 4591:SH | flow | read | friendly lines only for player 0's hit, WP-17 (#15); the enemy line is enemies only since #86, so players 1 and up get no line |
-| `ActorTeamBoss_DmgEffect` | 4621:P0 | flow | site | player 0 level complete |
-| `ActorTeamBoss_UTurn` | 4805:P0 | sim | site | player 0 path height |
-| `ActorTeamBoss_Update` | 4918:P0, 4925:P0 | flow | site | player 0 level complete |
-| `Aquas_CsIntroActors_Update` | 4960:P0 | flow | site | Aquas intro on player 0 |
-| `Aquas_Effect363_Update` | 5503:P0 | view | site | bubbles around player 0 |
-| `Aquas_Effect363_Draw` | 5560:P0 | view | site | player 0 intro state |
-| `Venom1_LevelStart2` | 6178:P0 | flow | site | level start sets player 0 speed |
+| `HUD_TeamDownWrench_Draw` | 209:P0 | view | site | player 0 state |
+| `HUD_TeamShields_Draw` | 532:P0 | view | site | player 0 state |
+| `HUD_PauseScreen_Update` | 1503:P0, 1513:P0, 1625:P0, 1627:P0 | flow | site | pause menu retry and quit set player 0 state only |
+| `HUD_RadarMark_Arwing_Draw` | 1815:CC | setup | site | gCamCount != 1 as versus flag |
+| `HUD_RadarMark_Draw` | 1902:CC | setup | site | gCamCount != 1 as versus flag |
+| `HUD_RadarWindow_Draw` | 1982:CC | setup | site | gCamCount != 1 as versus flag |
+| `HUD_RadarMarks_Setup` | 2009:CC | setup | site | loops players for radar marks |
+| `HUD_PlayerShieldGauge_Update` | 2478:P0 | sim | site | gold ring heal goes to player 0; the gauge shows the local player (#30) |
+| `HUD_RadioDamage_Type` | 2610:P0 | view | site | player 0 radio damage |
+| `HUD_Draw` | 3878:CC | setup | site | gCamCount != 1 draws the versus HUD |
+| `FoBase_ExplodeCs` | 3950:P0 | flow | site | Fortuna base explosion cutscene on player 0 |
+| `ActorTeamBoss_SlippyEscapeFromTiBoss` | 4154:P0, 4156:P0, 4157:P0, 4158:P0, 4166:P0, 4168:P0 | sim | site | wingman AI flies relative to player 0 |
+| `ActorTeamBoss_FlyAlongPlayer` | 4303:P0, 4305:P0, 4306:P0, 4307:P0, 4310:P0 | sim | site | wingmen fly alongside player 0 |
+| `ActorTeamBoss_SetAction` | 4387:P0 | flow | site | player 0 level complete |
+| `ActorTeamBoss_HandleDamage` | 4616:SH, 4630:SH, 4644:SH | flow | read | friendly lines only for player 0's hit, WP-17 (#15); the enemy line is enemies only since #86, so players 1 and up get no line |
+| `ActorTeamBoss_DmgEffect` | 4674:P0 | flow | site | player 0 level complete |
+| `ActorTeamBoss_UTurn` | 4858:P0 | sim | site | player 0 path height |
+| `ActorTeamBoss_Update` | 4971:P0, 4978:P0 | flow | site | player 0 level complete |
+| `Aquas_CsIntroActors_Update` | 5013:P0 | flow | site | Aquas intro on player 0 |
+| `Aquas_Effect363_Update` | 5556:P0 | view | site | bubbles around player 0 |
+| `Aquas_Effect363_Draw` | 5613:P0 | view | site | player 0 intro state |
+| `Venom1_LevelStart2` | 6231:P0 | flow | site | level start sets player 0 speed |
 
 ### `src/engine/fox_play.c`
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Play_InitEnvironment` | 586:P0 | view | site | kills a sound on player 0 source |
-| `Player_CollisionCheck` | 1841:CC, 2266:CC | setup | site | gCamCount != 1 and == 4 mean versus (mercy rules, player-vs-player hits); a co-op gCamCount of 2 would turn half of this on |
-| `Player_CollisionCheck` | 2180:P0 | view | site | warp ring sound played on player 0 source |
-| `Player_CollisionCheck` | 2194:SH | ok | site | dmgSource through CoopPlayers_DmgSource since #86 |
-| `Player_FloorCheck` | 2401:CC, 2416:CC | setup | site | gCamCount == 1 / != 1 as versus flag |
-| `Play_Init` | 2932:CC, 2935:CC | setup | read | sets gCamCount 1 (4 in versus), then CoopPlayers_LevelInit; since WP-10 CoopPlayers_Count() sizes the player allocation, the clear (Player_InitializeAll) and the init loop |
-| `Play_Init` | 2954:PA | setup | read | MEM_ARRAY_ALLOCATE(gPlayer, CoopPlayers_Count()): allocates every player, nothing to do |
-| `Player_SetupArwingShot` | 3095:SH | ok | site | writes player->num |
-| `Player_SetupTankShot` | 3145:SH | ok | site | writes player->num |
-| `Player_SetupOnFootShot` | 3295:SH | ok | site | writes player->num |
-| `Player_CanLockOn` | 3323:CC | setup | site | loops gCamCount players |
-| `Player_UpdateLockOn` | 3436:CC | setup | site | loops gCamCount players |
-| `Player_CheckBounds360` | 3702:CC | setup | read | gCamCount != 1 as versus flag: wraps the arena at 12000 |
-| `Player_Setup` | 4944:CC | setup | site | gCamCount == gPlayerNum + 1: HUD and hit counters reset only when the last player is set up |
-| `Player_UpdateTankJets` | 5485:CC, 5489:CC | setup | site | gCamCount == 1 as "not versus" for jet effects |
-| `Player_UpdateEffects` | 5531:CC | setup | site | loops gCamCount players |
-| `Player_Update` | 5912:MC, 5913:MC, 5914:MC | ok | read | with co-op off; in co-op CoopPlayers_SelectInput points at the player's own slot right after (WP-14) |
-| `Player_Update` | 6150:CC | setup | site | gCamCount == 4: down in versus goes to VS_STANDBY, else fade out and restart level |
-| `Player_Update` | 6160:P0, 6230:P0 | flow | site | death restart resets gPlayer[0].zPath and path progress; boost check reads player 0 state for every player |
-| `Camera_SetStarfieldPos` | 6659:P0, 6671:P0 | view | site | starfield from player 0 camera |
-| `Camera_SetupLights` | 6754:P0 | view | site | lights depend on player 0 state |
-| `Play_UpdateLevel` | 6884:P0, 6885:P0, 6886:P0, 6887:P0, 6888:P0, 6901:P0, 6902:P0, 6917:P0, 6926:P0, 6927:P0, 6952:P0, 6957:P0, 6960:P0, 6963:P0, 6966:P0, 6969:P0, 6972:P0, 6982:P0, 6984:P0, 6986:P0, 6987:P0, 6989:P0, 6990:P0, 6992:P0, 6999:P0, 7003:P0, 7005:P0, 7011:P0, 7021:P0, 7027:P0, 7028:P0 | flow | site | per-level triggers on player 0: level complete, warp zone, Solar heat damage to player 0 only, Venom 2 / Aquas checks |
-| `Play_UpdateLevel` | 6889:PA | flow | site | Camera_Update360 for player 0 as Venom 2 ends: level complete is one player's (WP-16) |
-| `Play_Main` | 7182:P0, 7183:P0, 7185:P0, 7186:P0, 7187:P0, 7223:P0, 7256:P0, 7257:P0 | flow | site | all-range z setup for player 0 only |
-| `Play_Main` | 7235:CC | setup | site | intro skip resets gCamCount to 1; its sound cleanup loop is on CoopPlayers_Count() since WP-10 |
-| `Play_Main` | 7256:MC | input | site | R while paused (toggles gShowReticles[0], no radio here) is read from gMainController only; Start (intro skip, pause, unpause) goes through CoopPlayers_PausePressed, any player in co-op (#20, #191); versus reads R per controller |
+| `Play_InitEnvironment` | 587:P0 | view | site | kills a sound on player 0 source |
+| `Player_CollisionCheck` | 1842:CC, 2267:CC | setup | site | gCamCount != 1 and == 4 mean versus (mercy rules, player-vs-player hits); a co-op gCamCount of 2 would turn half of this on |
+| `Player_CollisionCheck` | 2181:P0 | view | site | warp ring sound played on player 0 source |
+| `Player_CollisionCheck` | 2195:SH | ok | site | dmgSource through CoopPlayers_DmgSource since #86 |
+| `Player_FloorCheck` | 2402:CC, 2417:CC | setup | site | gCamCount == 1 / != 1 as versus flag |
+| `Play_Init` | 2933:CC, 2936:CC | setup | read | sets gCamCount 1 (4 in versus), then CoopPlayers_LevelInit; since WP-10 CoopPlayers_Count() sizes the player allocation, the clear (Player_InitializeAll) and the init loop |
+| `Play_Init` | 2955:PA | setup | read | MEM_ARRAY_ALLOCATE(gPlayer, CoopPlayers_Count()): allocates every player, nothing to do |
+| `Player_SetupArwingShot` | 3096:SH | ok | site | writes player->num |
+| `Player_SetupTankShot` | 3146:SH | ok | site | writes player->num |
+| `Player_SetupOnFootShot` | 3296:SH | ok | site | writes player->num |
+| `Player_CanLockOn` | 3324:CC | setup | site | loops gCamCount players |
+| `Player_UpdateLockOn` | 3437:CC | setup | site | loops gCamCount players |
+| `Player_CheckBounds360` | 3705:CC | setup | read | gCamCount != 1 as versus flag: wraps the arena at 12000 |
+| `Player_Setup` | 4947:CC | setup | site | gCamCount == gPlayerNum + 1: HUD and hit counters reset only when the last player is set up |
+| `Player_UpdateTankJets` | 5488:CC, 5492:CC | setup | site | gCamCount == 1 as "not versus" for jet effects |
+| `Player_UpdateEffects` | 5534:CC | setup | site | loops gCamCount players |
+| `Player_Update` | 5915:MC, 5916:MC, 5917:MC | ok | read | with co-op off; in co-op CoopPlayers_SelectInput points at the player's own slot right after (WP-14) |
+| `Player_Update` | 6153:CC | setup | site | gCamCount == 4: down in versus goes to VS_STANDBY, else fade out and restart level |
+| `Player_Update` | 6163:P0, 6233:P0 | flow | site | death restart resets gPlayer[0].zPath and path progress; boost check reads player 0 state for every player |
+| `Camera_SetStarfieldPos` | 6662:P0, 6674:P0 | view | site | starfield from player 0 camera |
+| `Camera_SetupLights` | 6757:P0 | view | site | lights depend on player 0 state |
+| `Play_UpdateLevel` | 6887:P0, 6888:P0, 6889:P0, 6890:P0, 6891:P0, 6904:P0, 6905:P0, 6920:P0, 6929:P0, 6930:P0, 6955:P0, 6960:P0, 6963:P0, 6966:P0, 6969:P0, 6972:P0, 6975:P0, 6985:P0, 6987:P0, 6989:P0, 6990:P0, 6992:P0, 6993:P0, 6995:P0, 7002:P0, 7006:P0, 7008:P0, 7014:P0, 7024:P0, 7030:P0, 7031:P0 | flow | site | per-level triggers on player 0: level complete, warp zone, Solar heat damage to player 0 only, Venom 2 / Aquas checks |
+| `Play_UpdateLevel` | 6892:PA | flow | site | Camera_Update360 for player 0 as Venom 2 ends: level complete is one player's (WP-16) |
+| `Play_Main` | 7185:P0, 7186:P0, 7188:P0, 7189:P0, 7190:P0, 7226:P0, 7259:P0, 7260:P0 | flow | site | all-range z setup for player 0 only |
+| `Play_Main` | 7238:CC | setup | site | intro skip resets gCamCount to 1; its sound cleanup loop is on CoopPlayers_Count() since WP-10 |
+| `Play_Main` | 7259:MC | input | site | R while paused (toggles gShowReticles[0], no radio here) is read from gMainController only; Start (intro skip, pause, unpause) goes through CoopPlayers_PausePressed, any player in co-op (#20, #191); versus reads R per controller |
 
 ### `src/engine/fox_radio.c`
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Radio_Draw` | 562:CC | setup | site | no radio when gCamCount != 1 |
-| `Radio_Draw` | 801:P0 | view | site | radio shown only while player 0 is active |
-| `func_radio_800BC040` | 849:CC | setup | site | no radio when gCamCount != 1 |
+| `Radio_Draw` | 565:CC | setup | site | no radio when gCamCount != 1 |
+| `Radio_Draw` | 805:P0 | view | site | radio shown only while player 0 is active |
+| `func_radio_800BC040` | 863:CC | setup | site | no radio when gCamCount != 1 |
 
 ### `src/engine/fox_tank.c`
 
@@ -349,8 +349,8 @@ Basis per site: read 405, site 849, name 436.
 |---|---|---|---|---|
 | `func_tank_800438E0` | 132:P0, 133:P0 | view | site | tank dust effect velocity from player 0 |
 | `func_tank_80045678` | 689:CC, 695:CC | setup | site | gCamCount == 1 as "not versus" for tank effects |
-| `func_tank_80047FBC` | 1320:P0 | flow | site | skips while player 0 is in level complete |
-| `func_tank_800481F4` | 1426:SH | ok | site | dmgSource through CoopPlayers_DmgSource since #86 |
+| `func_tank_80047FBC` | 1322:P0 | flow | site | skips while player 0 is in level complete |
+| `func_tank_800481F4` | 1428:SH | ok | site | dmgSource through CoopPlayers_DmgSource since #86 |
 
 ### `src/engine/fox_versus.c`
 
@@ -519,16 +519,16 @@ Basis per site: read 405, site 849, name 436.
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Bolse_UpdateEventHandler` | 209:P0, 272:P0, 273:P0, 274:P0, 275:P0, 276:P0, 296:P0, 299:P0, 300:P0, 301:P0, 302:P0, 303:P0, 304:P0, 379:P0 | flow | read | Bolse events: level complete and standby cutscene on player 0 |
-| `Bolse_8018CCE8` | 489:P0, 490:P0, 508:P0, 509:P0, 523:P0, 524:P0, 525:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Bolse_BoLaserCannon_Update` | 652:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Bolse_8018E05C` | 866:P0, 867:P0, 868:P0, 873:P0, 877:P0, 879:P0, 883:P0, 884:P0, 885:P0, 886:P0, 887:P0, 890:P0, 891:P0 | sim | read | base's beam: tests player 0, CoopHits_BolseBeam does the others (#136) |
-| `Bolse_8018E05C` | 874:PA | ok | read | Player_ApplyDamage for player 0; CoopHits_BolseBeam after it does the others (#136) |
-| `Bolse_8018EAEC` | 1048:P0, 1049:P0, 1050:P0, 1053:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Bolse_8018F83C` | 1370:P0, 1371:P0, 1372:P0, 1375:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Bolse_LevelComplete` | 1474:P0, 1475:P0, 1476:P0, 1494:P0, 1495:P0, 1496:P0, 1586:P0, 1593:P0, 1611:P0, 1612:P0, 1613:P0, 1614:P0, 1615:P0, 1616:P0, 1642:P0, 1643:P0, 1644:P0 | flow | name | level complete on player 0 |
-| `Bolse_Effect397_Update` | 1833:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Bolse_Effect397_Update` | 1834:PA | ok | read | func_effect_8007A774 tests the others; each player's own roll counts, and player 0's roll no longer covers them (#100) |
+| `Bolse_UpdateEventHandler` | 211:P0, 274:P0, 275:P0, 276:P0, 277:P0, 278:P0, 298:P0, 301:P0, 302:P0, 303:P0, 304:P0, 305:P0, 306:P0, 381:P0 | flow | read | Bolse events: level complete and standby cutscene on player 0 |
+| `Bolse_8018CCE8` | 492:P0, 493:P0, 523:P0, 524:P0, 525:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Bolse_BoLaserCannon_Update` | 656:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Bolse_8018E05C` | 870:P0, 871:P0, 872:P0, 877:P0, 881:P0, 883:P0, 887:P0, 888:P0, 889:P0, 890:P0, 891:P0, 894:P0, 895:P0 | sim | read | base's beam: tests player 0, CoopHits_BolseBeam does the others (#136) |
+| `Bolse_8018E05C` | 878:PA | ok | read | Player_ApplyDamage for player 0; CoopHits_BolseBeam after it does the others (#136) |
+| `Bolse_8018EAEC` | 1052:P0, 1053:P0, 1054:P0, 1057:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Bolse_8018F83C` | 1374:P0, 1375:P0, 1376:P0, 1379:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Bolse_LevelComplete` | 1478:P0, 1479:P0, 1480:P0, 1498:P0, 1499:P0, 1500:P0, 1590:P0, 1597:P0, 1615:P0, 1616:P0, 1617:P0, 1618:P0, 1619:P0, 1620:P0, 1646:P0, 1647:P0, 1648:P0 | flow | name | level complete on player 0 |
+| `Bolse_Effect397_Update` | 1837:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Bolse_Effect397_Update` | 1838:PA | ok | read | func_effect_8007A774 tests the others; each player's own roll counts, and player 0's roll no longer covers them (#100) |
 
 ### `src/overlays/ovl_i4/fox_fo.c`
 

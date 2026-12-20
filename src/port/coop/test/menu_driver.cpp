@@ -11,6 +11,8 @@
 
 #include <imgui.h>
 
+#include "port/coop/test/test_pad.h"
+
 namespace {
 
 struct Item {
@@ -18,6 +20,7 @@ struct Item {
     bool enabled;
     ImVec2 center;
     int frame;
+    bool focused;
 };
 
 struct Text {
@@ -25,8 +28,9 @@ struct Text {
     int frame;
 };
 
-// One step per frame: ImGui takes a press only on something the mouse already hovers.
-enum class Step { None, Press, Release, Type };
+// One step per frame: ImGui takes a press only on something the mouse already hovers, and typed characters need a
+// frame or two to reach the focused field before the next command clicks something.
+enum class Step { None, Press, Release, Type, Wait, KeyDown, KeyUp, GamepadUp };
 
 bool sActive;
 std::string sCommandFile;
@@ -42,7 +46,14 @@ std::map<std::string, Item> sItems;
 std::map<std::string, Text> sTexts;
 std::string sLastState;
 Step sStep;
+int sWaitFrames;
 std::string sTyping;
+ImVec2 sCursor;
+bool sHasCursor;
+ImGuiKey sKey;
+bool sKeyIsPad;
+bool sHasPad;
+std::string sGameButton;
 
 void Append(const std::string& file, const std::string& line) {
     if (FILE* f = fopen(file.c_str(), "a")) {
@@ -91,8 +102,48 @@ void Start_Click(const std::string& id) {
         sTyping.clear();
         return;
     }
-    ImGui::GetIO().AddMousePosEvent(item->second.center.x, item->second.center.y);
+    sCursor = item->second.center;
+    sHasCursor = true;
     sStep = Step::Press;
+}
+
+bool Key_From_Name(const std::string& name, ImGuiKey* out) {
+    static const struct {
+        const char* name;
+        ImGuiKey key;
+    } kKeys[] = {
+        { "tab", ImGuiKey_Tab },       { "enter", ImGuiKey_Enter }, { "keypadenter", ImGuiKey_KeypadEnter },
+        { "esc", ImGuiKey_Escape },     { "space", ImGuiKey_Space }, { "up", ImGuiKey_UpArrow },
+        { "down", ImGuiKey_DownArrow }, { "left", ImGuiKey_LeftArrow }, { "right", ImGuiKey_RightArrow },
+    };
+
+    for (const auto& k : kKeys) {
+        if (name == k.name) {
+            *out = k.key;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Pad_From_Name(const std::string& name, ImGuiKey* out) {
+    static const struct {
+        const char* name;
+        ImGuiKey key;
+    } kKeys[] = {
+        { "a", ImGuiKey_GamepadFaceDown },   { "b", ImGuiKey_GamepadFaceRight }, { "x", ImGuiKey_GamepadFaceLeft },
+        { "y", ImGuiKey_GamepadFaceUp },     { "up", ImGuiKey_GamepadDpadUp },   { "down", ImGuiKey_GamepadDpadDown },
+        { "left", ImGuiKey_GamepadDpadLeft }, { "right", ImGuiKey_GamepadDpadRight }, { "start", ImGuiKey_GamepadStart },
+        { "back", ImGuiKey_GamepadBack },
+    };
+
+    for (const auto& k : kKeys) {
+        if (name == k.name) {
+            *out = k.key;
+            return true;
+        }
+    }
+    return false;
 }
 
 void Next_Command() {
@@ -112,6 +163,24 @@ void Next_Command() {
 
         sTyping = idEnd == std::string::npos ? "" : rest.substr(idEnd + 1);
         Start_Click(rest.substr(0, idEnd));
+    } else if ((verb == "key") || (verb == "pad")) {
+        sKeyIsPad = (verb == "pad");
+        sHasPad = sHasPad || sKeyIsPad;
+        if (!(sKeyIsPad ? Pad_From_Name(rest, &sKey) : Key_From_Name(rest, &sKey))) {
+            Write_Line("error unknown " + verb + " " + rest + "\n");
+            return;
+        }
+        sStep = Step::KeyDown;
+    } else if (verb == "gamepad") {
+        // The SDL virtual test pad only: game input, without ImGui. Used to check that gamepad presses are blocked
+        // while the Co-op window takes pad navigation.
+        if (!CoopTestPad_LivePress(rest.c_str(), true)) {
+            Write_Line("error no test pad for gamepad " + rest + "\n");
+            return;
+        }
+        sGameButton = rest;
+        sWaitFrames = 6;
+        sStep = Step::GamepadUp;
     } else {
         Write_Line("error unknown command " + command + "\n");
     }
@@ -119,10 +188,14 @@ void Next_Command() {
 
 void Write_State() {
     std::string state;
+    std::string focus = "none";
 
     for (const auto& [id, item] : sItems) {
         if (On_Screen(item.frame)) {
             state += "item " + id + " " + (item.enabled ? "1 " : "0 ") + item.label + "\n";
+            if (item.focused) {
+                focus = id;
+            }
         }
     }
     for (const auto& [id, text] : sTexts) {
@@ -130,6 +203,7 @@ void Write_State() {
             state += "text " + id + " " + text.text + "\n";
         }
     }
+    state += "focus " + focus + "\n";
     if (state != sLastState) {
         sLastState = state;
         Write_Line("frame " + std::to_string(ImGui::GetFrameCount()) + "\n" + state + "end\n");
@@ -188,10 +262,49 @@ void CoopMenuDriver_Frame(void) {
         case Step::Type:
             io->AddInputCharactersUTF8(sTyping.c_str());
             sTyping.clear();
+            sWaitFrames = 2;
+            sStep = Step::Wait;
+            break;
+        case Step::Wait:
+            if (--sWaitFrames <= 0) {
+                sStep = Step::None;
+            }
+            break;
+        case Step::KeyDown:
+            if (sKeyIsPad) {
+                io->BackendFlags |= ImGuiBackendFlags_HasGamepad;
+            }
+            io->AddKeyEvent(sKey, true);
+            sStep = Step::KeyUp;
+            break;
+        case Step::KeyUp:
+            io->AddKeyEvent(sKey, false);
             sStep = Step::None;
+            break;
+        case Step::GamepadUp:
+            if (--sWaitFrames <= 0) {
+                CoopTestPad_LivePress(sGameButton.c_str(), false);
+                sStep = Step::None;
+            }
             break;
     }
     Write_State();
+}
+
+// On Windows the backend puts the real cursor back every frame while the game window has focus. Queue the driver's
+// cursor after it, so ImGui reads the driver's position when it starts the frame.
+void CoopMenuDriver_PreNewFrame(void) {
+    if (!sActive) {
+        return;
+    }
+    if (sHasPad) {
+        // The Win32 backend clears this flag each frame when no real XInput pad is connected, so a pad command sets
+        // it again after the backend and before ImGui reads navigation input.
+        ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    }
+    if (sHasCursor) {
+        ImGui::GetIO().AddMousePosEvent(sCursor.x, sCursor.y);
+    }
 }
 
 void CoopMenuDriver_Item(const char* id, const char* label, bool enabled) {
@@ -203,7 +316,8 @@ void CoopMenuDriver_Item(const char* id, const char* label, bool enabled) {
     }
     min = ImGui::GetItemRectMin();
     max = ImGui::GetItemRectMax();
-    sItems[id] = { label, enabled, ImVec2((min.x + max.x) / 2, (min.y + max.y) / 2), ImGui::GetFrameCount() };
+    sItems[id] = { label, enabled, ImVec2((min.x + max.x) / 2, (min.y + max.y) / 2), ImGui::GetFrameCount(),
+                   ImGui::IsItemFocused() || ImGui::IsItemActive() };
 }
 
 void CoopMenuDriver_Text(const char* id, const char* text) {

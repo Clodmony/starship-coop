@@ -10,6 +10,9 @@
 #include "port/mods/PortEnhancements.h"
 #include "port/coop/game/players.h" // COOP: player count apart from camera count (WP-10)
 #include "port/coop/game/view.h"    // COOP: what a client shows of the other players (#30)
+#include "port/coop/game/ship_color.h" // COOP: display-only ship color schemes
+#include "port/coop/game/ship_paint.h" // COOP: display-only Arwing texture recolor
+#include "port/coop/chat/chat.h"       // COOP: shared target callout
 
 // f32 path1 = 0.0f;
 // f32 path2 = 0.0f;
@@ -637,9 +640,19 @@ void Display_ArwingWings(ArwingInfo* arwing) {
     }
 
     if (gGameState == GSTATE_PLAY) {
+        bool coopPainted = false; // COOP: display-only ship color scheme of this player
+        if (CoopPlayers_IsCoop()) { // COOP: recolor only in co-op, outside co-op the draw stays upstream's
+            uint8_t scheme = CoopShipColor_Get(sCoopArwing); // COOP: this player's preset scheme
+
+            CoopShipColor_MarkDrawn(sCoopArwing, scheme); // COOP: test trace
+            coopPainted = CoopShipPaint_Begin(&gMasterDisp, scheme); // COOP: recolor the ship's blue textures
+        }
         // COOP: was player 0
         Animation_DrawSkeleton(1, D_arwing_3016610, gPlayer[sCoopArwing].jointTable,
                                Display_ArwingWingsOverrideLimbDraw, NULL, arwing, &gIdentityMatrix);
+        if (coopPainted) { // COOP: put the ship's own textures back for everything drawn after it
+            CoopShipPaint_End(&gMasterDisp); // COOP
+        }
     } else {
         if (gGameState == GSTATE_MENU) {
             Animation_GetFrameData(&D_arwing_3015AF4, 0, frameTable);
@@ -761,7 +774,7 @@ void Display_Arwing(Player* player, s32 reflectY) {
 
     // COOP: only the player this client looks through has a cockpit; to the others it stays an Arwing (#30)
     if (player->alternateView && (gLevelMode == LEVELMODE_ON_RAILS) &&
-        (fabsf(player->trueZpos + gPathProgress - player->cam.eye.z) < 10.0f) && CoopPlayers_IsViewed(player->num)) {
+        (fabsf(player->trueZpos + gPathProgress - player->cam.eye.z) < 10.0f) && CoopPlayers_IsCurrentView(player->num)) { // COOP: per view in split screen
         if (reflectY == 0) {
             sDrawCockpit = true;
             Matrix_Push(&gGfxMatrix);
@@ -1718,7 +1731,7 @@ void Display_LockOnIndicator(void) {
 
     for (i = 0; i < CoopPlayers_Count(); i++) { // COOP: was gCamCount; every player's mark (#379)
         // COOP: a player's lock-on shows only on the client that looks through it (#30)
-        if ((gLockOnTargetViewPos[i].z < 0.0f) && CoopPlayers_IsViewed(i)) {
+        if ((gLockOnTargetViewPos[i].z < 0.0f) && CoopPlayers_IsCurrentView(i)) { // COOP: per view in split screen
             var_fs0 = VEC3F_MAG(&gLockOnTargetViewPos[i]);
             if (var_fs0 < 20000.0f) {
                 FrameInterpolation_RecordOpenChild("LockOnIndicator", i);
@@ -1750,6 +1763,43 @@ void Display_LockOnIndicator(void) {
                 // COOP: what was drawn, for the view trace (#379)
                 CoopView_NoteLockMark(i, &gLockOnTargetViewPos[i], D_display_801615B8[i], D_display_801615A8[i]);
             }
+        }
+    }
+    // COOP: shared callout marks (follow-up item 6): the actor another player called out, in that player's color.
+    {
+        int32_t local = CoopPlayers_LocalIndex();
+
+        for (i = 0; i < COOP_CHAT_PLAYERS; i++) {
+            Vec3f calloutPos;
+            uint8_t r;
+            uint8_t g;
+            uint8_t b;
+
+            if ((i == local) || !CoopView_TakeCalloutMark(i, &calloutPos)) {
+                continue;
+            }
+            if ((calloutPos.z >= 0.0f) || (calloutPos.z < -20000.0f)) {
+                continue;
+            }
+            var_fs0 = VEC3F_MAG(&calloutPos) * 0.0015f;
+            if (var_fs0 > 100.0f) {
+                var_fs0 = 100.0f;
+            }
+            if (var_fs0 < 1.2f) {
+                var_fs0 = 1.2f;
+            }
+            CoopChat_PlayerColor((uint8_t) i, &r, &g, &b);
+            FrameInterpolation_RecordOpenChild("CalloutIndicator", i);
+            Matrix_Push(&gGfxMatrix);
+            Matrix_Translate(gGfxMatrix, calloutPos.x, calloutPos.y, calloutPos.z, MTXF_APPLY);
+            Matrix_Scale(gGfxMatrix, var_fs0 * 1.5f, var_fs0 * 1.5f, 1.0f, MTXF_APPLY);
+            Matrix_SetGfxMtx(&gMasterDisp);
+            RCP_SetupDL(&gMasterDisp, SETUPDL_67_OPTIONAL);
+            gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, r, g, b, 255);
+            gDPSetEnvColor(gMasterDisp++, r, g, b, 255);
+            gSPDisplayList(gMasterDisp++, D_1024F60);
+            Matrix_Pop(&gGfxMatrix);
+            FrameInterpolation_RecordCloseChild();
         }
     }
     for (j = 0; j < CoopPlayers_Count(); j++) { // COOP: was gCamCount (#379)

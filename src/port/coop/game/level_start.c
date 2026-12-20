@@ -7,6 +7,8 @@
 
 #include "global.h"
 #include "sf64audio_provisional.h"
+#include "port/coop/game/balance.h" // COOP: the co-op balance choice travels in the level start values
+#include "port/coop/game/modes.h" // COOP: the game mode travels in the level start values
 #include "port/coop/game/score.h"
 #include "port/coop/log/coop_log.h"
 #include "port/coop/test/audio_trace.h"
@@ -91,7 +93,9 @@ extern f32 D_MA_801BE250[40];
     X(gMissionMedal, s32)               \
     XN(gPlanetPathStatus, s32, PATHS_N) \
     X(gMissionStatus, u8)               \
-    X(gLeveLClearStatus, u8)
+    X(gLeveLClearStatus, u8)            \
+    X(gCoopGameMode, s32)               \
+    X(gCoopBalance, s32)
 
 // Behind those values: one that says whether the level starts at a checkpoint, and the checkpoint. The game saves
 // these when a checkpoint is reached and reads them at the level's setup after a death (Player_Setup,
@@ -165,11 +169,12 @@ static void Row_Set(const StartRow* row, s32 i, int32_t value) {
     }
 }
 
-// newLevel: the hit count of the level is 0, as Map_PlayLevel leaves it for a level the map starts, and players 2-4
-// have a single laser and 3 bombs: a level started from outside one is where they join, and a player that joins starts
-// single with 3 bombs (decision 0007 rules 14 and 15, #380, #384), whatever this game's slots still hold from a session
-// before. Every other level start carries each player's own strength and bombs as they are. checkpoint: the level
-// starts where this game's checkpoint is.
+// newLevel: the hit count of the level is 0, as Map_PlayLevel leaves it for a level the map starts, players 2-4
+// have a single laser and 3 bombs, and gClearPlayerInfo is 1: a level started from outside one is where they join, and
+// a player that joins starts single with 3 bombs (decision 0007 rules 14 and 15, #380, #384), whatever this game's
+// slots still hold from a session before; Player_Setup then runs its new-game block and writes the start pool (#343),
+// also when the host flew a level alone before the session. Every other level start carries each player's own strength
+// and bombs as they are. checkpoint: the level starts where this game's checkpoint is.
 static void LevelStart_Fill(CoopLevelStart* out, uint8_t level, uint8_t phase, bool newLevel, bool checkpoint) {
     size_t r;
     s32 i;
@@ -180,7 +185,11 @@ static void LevelStart_Fill(CoopLevelStart* out, uint8_t level, uint8_t phase, b
     out->phase = phase;
     for (r = 0; r < ARRAY_COUNT(sRows); r++) {
         for (i = 0; i < sRows[r].count; i++) {
-            if (newLevel && (sRows[r].data == (void*) &gHitCount)) {
+            if (newLevel && (sRows[r].data == (void*) &gClearPlayerInfo)) {
+                // #343: a level started from outside one is a new game for every player, whatever this host's
+                // own game played before, so Player_Setup runs its new-game block and writes the start pool.
+                out->values[n++] = 1;
+            } else if (newLevel && (sRows[r].data == (void*) &gHitCount)) {
                 out->values[n++] = 0;
             } else if (newLevel && (sRows[r].data == (void*) gLaserStrength) && (i > 0)) {
                 out->values[n++] = LASERS_SINGLE;

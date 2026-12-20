@@ -11,6 +11,7 @@
 #include "port/hooks/Events.h"
 #include "fox_record.h"
 #include "port/coop/game/aim.h" // COOP: the Granga follows and aims at the nearest human (#220)
+#include "port/coop/game/balance.h" // COOP: co-op balance enemy fire cadence (follow-up item 8)
 
 u8 sFightCarrier;
 f32 sCoGrangaWork[68];
@@ -481,7 +482,7 @@ void Corneria_CoGranga_DecideNextAction(CoGranga* this) {
     if (this->timer_050 == 0) {
         CoopAim_ForgetBoss(this->index); // COOP: a new action picks the nearest human again (#220)
         this->state = GRANGA_STATIONARY;
-        this->timer_050 = RAND_INT(20.0f) + 20;
+        this->timer_050 = CoopBalance_EnemyFireTimer(RAND_INT(20.0f) + 20);
         this->fwork[GRANGA_FWK_14] = 0.0f;
 
         switch (RAND_INT(8.0f)) {
@@ -837,7 +838,7 @@ void Corneria_CoGranga_Update(CoGranga* this) {
                 Animation_GetFrameData(&aCoGrangaStationaryAnim, this->animFrame, frameTable);
 
                 if (this->timer_052 == 0) {
-                    this->timer_052 = 150;
+                    this->timer_052 = CoopBalance_EnemyFireTimer(150);
                     this->swork[GRANGA_ATTACK_STATE] = GRANGA_ATTACK_MISSILES;
                 }
                 break;
@@ -856,7 +857,7 @@ void Corneria_CoGranga_Update(CoGranga* this) {
                 Matrix_MultVec3fNoTranslate(gCalcMatrix, &sp1EC, &sp21C);
 
                 if (this->timer_052 == 0) {
-                    this->timer_052 = 150;
+                    this->timer_052 = CoopBalance_EnemyFireTimer(150);
                     this->swork[GRANGA_ATTACK_STATE] = GRANGA_ATTACK_MISSILES;
                 }
 
@@ -877,11 +878,11 @@ void Corneria_CoGranga_Update(CoGranga* this) {
                 Matrix_MultVec3fNoTranslate(gCalcMatrix, &sp6C, &sp21C);
 
                 if (this->timer_052 == 0) {
-                    this->timer_052 = 30;
+                    this->timer_052 = CoopBalance_EnemyFireTimer(30);
                     this->swork[GRANGA_ATTACK_STATE] = GRANGA_ATTACK_LASERS;
                 }
                 if (this->timer_054 == 0) {
-                    this->timer_054 = 9;
+                    this->timer_054 = CoopBalance_EnemyFireTimer(9);
                     this->swork[GRANGA_ATTACK_STATE] = GRANGA_ATTACK_PLASMA;
                 }
 
@@ -902,11 +903,11 @@ void Corneria_CoGranga_Update(CoGranga* this) {
                 Matrix_MultVec3fNoTranslate(gCalcMatrix, &sp78, &sp21C);
 
                 if (this->timer_052 == 0) {
-                    this->timer_052 = 30;
+                    this->timer_052 = CoopBalance_EnemyFireTimer(30);
                     this->swork[GRANGA_ATTACK_STATE] = GRANGA_ATTACK_LASERS;
                 }
                 if (this->timer_054 == 0) {
-                    this->timer_054 = 9;
+                    this->timer_054 = CoopBalance_EnemyFireTimer(9);
                     this->swork[GRANGA_ATTACK_STATE] = GRANGA_ATTACK_PLASMA;
                 }
 

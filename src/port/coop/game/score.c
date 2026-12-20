@@ -2,6 +2,7 @@
 
 #include "global.h"
 #include "sfx.h"
+#include "port/coop/game/avatar.h"
 #include "port/coop/game/names.h"
 #include "port/coop/game/players.h"
 #include "port/coop/session/session.h"
@@ -226,10 +227,19 @@ void CoopScore_DrawStatus(void) {
         } else {
             CoopScore_Color(255, 255, 255);
         }
-        HUD_VsModePortraitTex_Draw(x, rowY, face, CoopScore_Face(i));
+        if (CoopAvatar_Has(i)) {
+            f32 picture = (row - 4.0f) / (f32) COOP_AVATAR_SIZE;
+
+            Lib_TextureRect_RGBA16(&gMasterDisp, (u16*) CoopAvatar_Tex(i), COOP_AVATAR_SIZE, COOP_AVATAR_SIZE, x, rowY,
+                                   picture, picture);
+        } else {
+            HUD_VsModePortraitTex_Draw(x, rowY, face, CoopScore_Face(i));
+        }
 
         if (row >= 19.0f) {
-            char* name = (char*) CoopNames_Label(i); // #258: the typed name, else the character's
+            const char* typed = CoopNames_Typed(i);
+            // #258: the typed name, else the character's; with a picture and no name, no Star Fox name.
+            char* name = (char*) ((typed[0] != '\0') ? typed : (CoopAvatar_Has(i) ? "PLAYER" : CoopNames_Label(i)));
             s32 width = Graphics_GetSmallTextWidth(name);
             f32 room = right - CoopScore_Digits(hits) * 13.0f - (x + row) - 2.0f; // up to the first digit of the hits
 

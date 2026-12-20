@@ -45,6 +45,10 @@ Up to four human players. Player 1, the host, is always Fox. Players 2 to 4 each
 players fly the same character. A wingman no player chose stays a computer wingman, as in the original. "Anyone plays
 anyone", Fox included, is a goal for later and needs its own record.
 
+Update 2026-12-17 (#7): for three and four players the pool of lives is decision 0007 rule 1 (4 for three, 5 for four),
+and the tags (shield bars and names) with three other ships stay inside the screen, off the top HUD, the radar and each
+other (`lockstep_test.py --only names_four`).
+
 Open, to research before code depends on it, each to be settled in a later record:
 
 - **Secret routes and wingman events:** what happens to an event that needs a wingman (such as saving Falco) when a

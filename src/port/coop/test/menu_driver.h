@@ -6,10 +6,15 @@
 // With it the game reads commands from <folder>/menu-commands.txt, one per line and added while it runs:
 //   click <id>          the left mouse button on that widget, through ImGui's own input queue
 //   type <id> <text>    a click on that field, then the text as typed characters
+//   key <name>          a keyboard key down and up: tab, enter, keypadenter, esc, space, up, down, left, right
+//   pad <name>          a gamepad button down and up in ImGui: a, b, x, y, up, down, left, right, start, back
+//   gamepad <name>      a button down and up on port 0's SDL test pad only (game input, not ImGui): a, b, x, y, up,
+//                       down, left, right, start, back; needs SF64_COOP_TEST_PAD set for the game
 // and writes what the window holds to <folder>/menu-state.txt each time that changes:
 //   frame <n>
 //   item <id> <0 or 1, enabled> <label>
 //   text <id> <text, new lines as " | ">
+//   focus <id, or none>
 //   end
 // A click on a widget that is not on screen writes "error <text>". A disabled widget gets the click like any other, so
 // a test can see that it does nothing. Without the variable every function here returns at once.
@@ -30,6 +35,8 @@ void CoopMenuDriver_Init(void);
 void CoopMenuDriver_Tick(uint32_t nowMs, bool inSession);
 // Once per frame, before the window is drawn.
 void CoopMenuDriver_Frame(void);
+// Before ImGui::NewFrame, after the window backend: queues the driver's mouse position so it wins over the OS cursor.
+void CoopMenuDriver_PreNewFrame(void);
 // After a widget: id names it in the commands and the state, label is what the player reads.
 void CoopMenuDriver_Item(const char* id, const char* label, bool enabled);
 void CoopMenuDriver_Text(const char* id, const char* text);

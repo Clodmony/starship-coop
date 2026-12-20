@@ -16,6 +16,8 @@ extern "C" {
 
 // Ticks menu on every game frame from here on. Without a session that is a function that returns at once.
 void CoopMenuGame_Listen(CoopMenu* menu);
+// The menu this game's window and in-game lobby drive; NULL before CoopMenuGame_Listen.
+CoopMenu* CoopMenuGame_Menu(void);
 // CoopMenuBackend.levelStart: the level the host chose in the lobby, Corneria unless it picked another (#211).
 void CoopMenuGame_Level(CoopLevelStart* out);
 // The levels a host can start a session at (#211): the campaign's, in the order of its first routes. An index is a
@@ -23,7 +25,16 @@ void CoopMenuGame_Level(CoopLevelStart* out);
 int32_t CoopMenuGame_StartLevelCount(void);
 const char* CoopMenuGame_StartLevelName(int32_t index);
 int32_t CoopMenuGame_StartLevelIndex(void);
+// The LevelId of the start level chosen, for local split screen (WP-13), which starts straight in the level.
+uint8_t CoopMenuGame_StartLevelId(void);
 void CoopMenuGame_SetStartLevel(int32_t index);
+// The game modes the host can choose (modes.h): Campaign, Endless survival, Boss Rush and Arcade. The choice goes
+// back to Campaign when the session ends.
+int32_t CoopMenuGame_ModeCount(void);
+const char* CoopMenuGame_ModeName(int32_t index);
+const char* CoopMenuGame_ModeDescription(int32_t index);
+int32_t CoopMenuGame_Mode(void);
+void CoopMenuGame_SetMode(int32_t index);
 // CoopMenuBackend.enterLevel: goes there, and from there on the frames of this game are in lockstep with the others.
 void CoopMenuGame_EnterLevel(const CoopLevelStart* start);
 // CoopMenuBackend.sessionEnded: the next level is the game's own again, with no roster to count players from.

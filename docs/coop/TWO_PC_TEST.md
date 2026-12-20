@@ -32,11 +32,11 @@ one happens, is caught, repaired and reported.
 
 ## Steps
 
-1. Both players start the game, press F1, and open the **Co-op** menu and its **Co-op window**. Type a name under
-   **Your name** if you like (up to 8 characters); the other player sees it over your ship.
-2. **Host:** leave the port at 46464 and click **Host a game**. Tell the other player your address: the local IP on a
+1. Both players start the game, press F1, and open the **Co-op** menu and its **Co-op window**. On the **Settings**
+   tab, type a name under **Your name** if you like (up to 8 characters); the other player sees it over your ship.
+2. **Host:** on the **Play** tab, leave the port at 46464 and click **Host a game**. Tell the other player your address: the local IP on a
    home network, or the public IP over the internet.
-3. **Joining player:** type the host's address and the port, then click **Join a game**. The status line shows the
+3. **Joining player:** on the **Play** tab, type the host's address and the port, then click **Join a game**. The status line shows the
    join and a ping.
 4. **Both:** pick a character. The host flies Fox; the other player picks a wingman.
 5. **Host:** optionally pick another level in the **Start at** dropdown (Corneria unless you do), then click **Start
@@ -85,7 +85,22 @@ one happens, is caught, repaired and reported.
   was reached, as after a death but without a life lost, otherwise from its start with the host's lives, shields and
   score as they were on entering it. One line in the co-op window says so. If the games part again at once after a
   level start, twice in a row, the session ends. A repair between a Windows and a Linux game is not tried.
-- No Steam yet: this is a direct connection.
+- Steam: the Co-op window's **Steam** tab has the Steam controls (Host on Steam, Join with Steam ID, Invite friends; no port forwarding
+  and no relay server). It has not been played on two real Steam accounts yet. To try it, both PCs need Steam running
+  and logged in and `steam_api64.dll` (or `libsteam_api.so`) next to `Starship.exe`; the host clicks Host on Steam and
+  either clicks Invite friends (Steam's invite window) or clicks Copy Steam ID; the other accepts the invite or clicks
+  Join game in the Steam friends list, or types the ID in Host's Steam ID and clicks Join with Steam ID (the game need
+  not be running first: Join game or an accepted invite starts it with the lobby ID, and it joins the lobby when it
+  starts; a game already running brings its Co-op window up by itself when a friend asks to play). The Co-op window
+  shows your Steam name, not your Steam ID, on both PCs; the connecting line names the host by Steam name when Steam
+  has one.
+- Steam friends list and lobby: while the host is in a Steam session, the friend sees under the game's name in the
+  Steam friends list `Hosting on Steam, N of 4 players - <version>` (the client sees `In a Co-op game on Steam, N of 4
+  players - <version>`), with the player count and the game's version; no status remains after the game leaves the
+  session. Before joining, a friend with the Steam invite window or a Steam lobby browser sees the lobby's `players`
+  (`N/4`) and `version` data. Try both ways: with the other game running, and with the other game closed. Started from Steam the game runs as its own Steam
+  app; started directly it runs as Spacewar (app 480); `gCoopSteamAppId` under `CVars` in `starship.cfg.json` makes
+  it run as that app ID on every launch. The steps below use a direct connection.
 
 ## What to send back
 

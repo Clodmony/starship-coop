@@ -10,7 +10,11 @@
 #include "port/coop/game/names.h"
 #include "port/coop/game/players.h"
 #include "port/coop/game/score.h"
+#include "port/coop/game/ship_color.h"
 #include "port/coop/game/view.h"
+#ifdef USE_NETWORKING
+#include "port/coop/voice/voice.h"
+#endif
 
 // What the HUD and the draw code keep for themselves.
 extern f32 D_801617AC;
@@ -115,8 +119,8 @@ static void CoopViewTrace_WriteSfx(void) {
     }
 }
 
-// The names drawn over other players this frame (#257, #258). A name's spaces are written as _, so the line stays split
-// by spaces.
+// The tags drawn over other players this frame (#257, #258): the name shown (custom name or character name) and, when
+// a picture is drawn above it, its player. A name's spaces are written as _, so the line stays split by spaces.
 static void CoopViewTrace_WriteTags(void) {
     s32 tags = 0;
     s32 i;
@@ -130,6 +134,26 @@ static void CoopViewTrace_WriteTags(void) {
         fprintf(sFile, "%s%d:", (tags++ == 0) ? "" : ",", i);
         for (c = CoopNames_Label(i); *c != '\0'; c++) {
             fputc((*c == ' ') ? '_' : *c, sFile);
+        }
+    }
+    if (tags == 0) {
+        fputc('-', sFile);
+    }
+    tags = 0;
+    fputs(" pics=", sFile);
+    for (i = 0; i < CoopPlayers_Count(); i++) {
+        if (CoopView_TagPicShown(i)) {
+            fprintf(sFile, "%s%d", (tags++ == 0) ? "" : ",", i);
+        }
+    }
+    if (tags == 0) {
+        fputc('-', sFile);
+    }
+    tags = 0;
+    fputs(" speaks=", sFile);
+    for (i = 0; i < CoopPlayers_Count(); i++) {
+        if (CoopView_TagSpeakerShown(i)) {
+            fprintf(sFile, "%s%d", (tags++ == 0) ? "" : ",", i);
         }
     }
     if (tags == 0) {
@@ -149,6 +173,19 @@ static void CoopViewTrace_WriteTags(void) {
             fprintf(sFile, "%s%d:%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%d/%d", (tags++ == 0) ? "" : ",", i,
                     box[0], box[1], box[2], box[3], bar[0], bar[1], bar[2], bar[3], CoopView_TagLift(i), (int) place[0],
                     (int) place[1]);
+        }
+    }
+    if (tags == 0) {
+        fputc('-', sFile);
+    }
+    // Ship color schemes applied to the ships drawn this frame (Display_ArwingWings): the scheme each was drawn with.
+    tags = 0;
+    fputs(" ships=", sFile);
+    for (i = 0; i < CoopPlayers_Count(); i++) {
+        int32_t scheme = CoopShipColor_Drawn(i);
+
+        if (scheme >= 0) {
+            fprintf(sFile, "%s%d:%d", (tags++ == 0) ? "" : ",", i, (int) scheme);
         }
     }
     if (tags == 0) {
@@ -357,10 +394,29 @@ static void CoopViewTrace_ReadNames(const char* text) {
     }
 }
 
+// SF64_COOP_TEST_SPEAKING: force the voice speaking mask for the trace, when no audio is available (voice.h).
+static void CoopViewTrace_ReadSpeaking(const char* text) {
+#ifdef USE_NETWORKING
+    char* end;
+    unsigned long mask;
+
+    if ((text == NULL) || (text[0] == '\0')) {
+        return;
+    }
+    mask = strtoul(text, &end, 0);
+    if (end != text) {
+        CoopVoice_TestSpeaking((uint32_t) mask);
+    }
+#else
+    (void) text;
+#endif
+}
+
 void CoopViewTrace_Init(void) {
     const char* path = getenv("SF64_COOP_VIEW_TRACE");
 
     CoopViewTrace_ReadNames(getenv("SF64_COOP_TEST_NAMES"));
+    CoopViewTrace_ReadSpeaking(getenv("SF64_COOP_TEST_SPEAKING"));
 
     if ((path == NULL) || (path[0] == '\0')) {
         return;

@@ -1,0 +1,96 @@
+#pragma once
+
+// Proximity voice chat: the SDL audio devices and the glue to the session and the game. The pure packet, distance and
+// jitter code is in voice_protocol.h.
+//
+// Voice is off until the player ticks "Voice chat (proximity)" in the co-op window (CVar gCoopVoice). It opens the
+// chosen microphone (CVar gCoopVoiceInput, "" for the system default) and sound output when that is on and a session
+// exists, and closes them when the session ends or the option is turned off. The microphone is sent while the session
+// is open: in a lobby (20 ms packets on the unreliable lane, 16 kHz mono IMA ADPCM), and in a level; in a lobby every
+// player is heard at full volume, and in a level received voice is filtered like a radio (CVar gCoopVoiceRadio,
+// default 1; voice_filter.h) and mixed at the volume that fits the sender's ship distance:
+//   CVar gCoopVoiceVolume (0 to 100, default 100)
+//   CVar gCoopVoiceNear   (world units of full volume, default 200)
+//   CVar gCoopVoiceFar    (world units where the voice is gone, default 800)
+//   CVar gCoopVoiceGate   silence gate in dBFS, -80 off, default -50 (voice_protocol.h)
+// Voice controls (follow-up item 8):
+//   CVar gCoopVoicePushToTalk 1: send the microphone only while the push-to-talk key is held (default 0: open microphone)
+//   CVar gCoopVoicePushToTalkKey  the push-to-talk key's SDL name, default "V"
+//   CVar gCoopVoiceMute       bit mask of muted player slots, bit 0 = P1 (default 0)
+//   CVar gCoopVoiceVolumeP1 .. gCoopVoiceVolumeP4  each sender's own volume, 0 to 100 (default 100)
+//   CVar gCoopVoicePrivate  1 (default): allow private radio; 0 refuses incoming private radio and turns the target off
+//   CVar gCoopVoicePrivateVolume  private radio volume, 0 to 100 (default 100), separate from gCoopVoiceVolume
+//   Speaking markers: CoopVoice_SpeakingMask() and CoopVoice_IsSpeaking(slot) give the team slots heard now (a loud
+//   frame in the last 400 ms); CoopVoice_PrivateSpeakingMask() gives the senders heard privately now, so the target
+//   can show a distinct private mark. The lobby, the game screen and the speaking player's ship tag show a mark.
+// Private player-to-player radio (in a level or the lobby):
+//   CVar gCoopVoiceRadioTargetKey  cycle the private target through the other active players and OFF, default "T"
+//   CVar gCoopVoiceRadioKey        hold to talk only to the selected player, default "G"
+//   With the target key held, keys 1 to 4 select that player directly. On a gamepad L3 (L_TRIG) alone talks to the
+//   team; L3 + D-pad left/right selects a private target, L3 + D-pad down turns it off, and L3 + D-pad up holds
+//   private talk. L3 + a D-pad button is a radio control and does not send team voice.
+//   The selected target is local only, and all radio input is ignored while the Co-op window is open or an ImGui text
+//   field is typing; held keys do not count as fresh presses. A private frame goes on VOICE_PRIVATE to the host; the
+//   host sends one copy to the target's client only. The private sequence number continues across a voice close and
+//   reopen. Private voice plays at private volume with per-slot volume and mute, and with the radio filter when
+//   gCoopVoiceRadio is on. While private talk is held, the microphone is not also sent to the team. Local radio
+//   clicks sound on private talk open/close and when private speech starts or ends for the target.
+// With three or four players the host passes a client's voice on to the other clients. None of this touches the game
+// state, the state hash or lockstep.
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "port/coop/session/session.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Call every game tick (and while lockstep waits). Opens or closes the devices as the option and the session say, plays
+// received voice for the local player, and sends microphone frames while a level runs. nowMs is SDL_GetTicks().
+// uiBlocked: true while the Co-op window is open or an ImGui text field is typing; all microphone capture and radio
+// input are then blocked, and a held key must be released before it counts as a new press.
+void CoopVoice_Update(CoopSession* session, uint32_t nowMs, bool uiBlocked);
+// A COOP_MSG_VOICE message from transport peer `peer`: the host passes it on to the other clients, and every game
+// stores it for playback at the sender's proximity volume.
+void CoopVoice_Message(CoopSession* session, int peer, const uint8_t* data, uint16_t size);
+// A COOP_MSG_VOICE_PRIVATE message from transport peer `peer`: the host checks the sender and target, then passes one
+// copy to the target's peer only (or plays it locally when the host is the target). A client accepts it only from the
+// host and only when the target is one of its own seats.
+void CoopVoice_PrivateMessage(CoopSession* session, int peer, const uint8_t* data, uint16_t size);
+// Closes the audio devices and forgets the buffers (session end, game teardown).
+void CoopVoice_Shutdown(void);
+// One line for the co-op window: what the voice chat is doing now; "" when the option is off or unused.
+const char* CoopVoice_Status(void);
+// Capture devices SDL reports, for the microphone picker in the co-op window: the count and a device name (0 to
+// count - 1). The list is refreshed at most once a second; 0 when audio is not available.
+int32_t CoopVoice_InputCount(void);
+const char* CoopVoice_InputName(int32_t index);
+// Bit mask of player slots (bit 0 = P1) heard on team voice now; 0 when voice is off or unused.
+uint32_t CoopVoice_SpeakingMask(void);
+// Bit mask of player slots whose private radio voice is heard now, for the target's distinct private mark.
+uint32_t CoopVoice_PrivateSpeakingMask(void);
+// True when player slot (0 to 3) is speaking on team voice now.
+bool CoopVoice_IsSpeaking(int32_t slot);
+// Test only: force CoopVoice_SpeakingMask to `mask` (bit 0 = P1; 0 forces none), for the view trace when audio is not
+// available (SF64_COOP_TEST_SPEAKING). Each call replaces the last. It changes nothing the game simulates.
+void CoopVoice_TestSpeaking(uint32_t mask);
+// A short test hook: whether the push-to-talk key (V) is held now; NULL means read the keyboard. Used by voice tests.
+bool CoopVoice_PttDown(void);
+// The selected private radio target slot (0 to 3), or -1 for OFF/none. Local display state only.
+int CoopVoice_RadioTarget(void);
+// True while the private radio talk key is held with a valid target (for the game-screen radio line).
+bool CoopVoice_RadioTalking(void);
+// Private radio notice for the game screen: -2 no notice, -1 OFF, 0 to 3 the target that was just selected. It stays
+// for 2 seconds after the target changes.
+int CoopVoice_RadioNotice(void);
+// Writes the line shown on the game screen and in the lobby: "RADIO: <name> -> YOU" while private voice is heard,
+// "RADIO: <name> - TALKING", "RADIO: <name> [<key> / L3+UP]" or "RADIO: OFF" after the target changes. False and
+// an empty line when there is nothing to show. The name comes from the session name, else the character, else P<n>.
+bool CoopVoice_RadioLine(char* out, size_t cap);
+
+#ifdef __cplusplus
+}
+#endif

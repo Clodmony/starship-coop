@@ -82,18 +82,23 @@ void Lib_QuickSort(u8* first, u32 length, u32 size, CompareFunc cFunc) {
     }
 }
 
-void Lib_InitPerspective(Gfx** dList) {
+// COOP: the projection with the aspect ratio given, for the views of local split screen (WP-13).
+void Lib_InitPerspectiveAspect(Gfx** dList, f32 aspect) {
     u16 norm;
 
     FrameInterpolation_RecordOpenChild("perspective", 0);
     FrameInterpolation_RecordMarker(__FILE__, __LINE__);
-    guPerspective(gGfxMtx, &norm, gFovY, (f32) SCREEN_WIDTH / SCREEN_HEIGHT, gProjectNear, gProjectFar, 1.0f);
+    guPerspective(gGfxMtx, &norm, gFovY, aspect, gProjectNear, gProjectFar, 1.0f);
     gSPPerspNormalize((*dList)++, norm);
     gSPMatrix((*dList)++, gGfxMtx++, G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
     guLookAt(gGfxMtx, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -12800.0f, 0.0f, 1.0f, 0.0f);
     gSPMatrix((*dList)++, gGfxMtx++, G_MTX_NOPUSH | G_MTX_MUL | G_MTX_PROJECTION);
     Matrix_Copy(gGfxMatrix, &gIdentityMatrix);
     FrameInterpolation_RecordCloseChild();
+}
+
+void Lib_InitPerspective(Gfx** dList) {
+    Lib_InitPerspectiveAspect(dList, (f32) SCREEN_WIDTH / SCREEN_HEIGHT); // COOP: shared with the split screen views
 }
 
 void Lib_InitOrtho(Gfx** dList) {

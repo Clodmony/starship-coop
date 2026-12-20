@@ -1,5 +1,6 @@
 #include "global.h"
 #include "mods.h"
+#include "port/coop/game/split.h" // COOP: local split screen: 2D texture rectangle shift per view (WP-15)
 
 u16* Message_PtrFromId(u16 msgId) {
     s32 i;
@@ -62,6 +63,7 @@ s32 Message_GetCharCount(u16* msgPtr) {
 }
 
 void Message_DisplayChar(Gfx** gfxPtr, u16 msgChar, s32 xpos, s32 ypos) {
+    ypos += CoopSplit_TextureYOffset(); // COOP: the radio box of the lower split screen view draws lower
     gDPLoadTextureBlock_4b((*gfxPtr)++, gTextCharTextures[msgChar >> 2], G_IM_FMT_CI, 16, 13, msgChar % 4U,
                            G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD,
                            G_TX_NOLOD);

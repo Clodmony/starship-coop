@@ -7,6 +7,7 @@
 
 #include "global.h"
 #include "port/hooks/Events.h"
+#include "port/coop/game/modes.h"
 #include "port/coop/game/players.h"
 #include "port/coop/game/vehicles.h"
 #include "port/coop/test/test_pad.h"
@@ -160,8 +161,9 @@ static void CoopTrace_OnGamePostUpdate(IEvent* event) {
     if ((sTraceFile == NULL) || (gGameState != GSTATE_PLAY) || (gPlayState < PLAY_UPDATE) || (gPlayer == NULL)) {
         return;
     }
-    fprintf(sTraceFile, "frame=%d level=%d mode=%d players=%d path=%.3f pathvel=%.3f scroll=%.3f", gGameFrameCount,
-            gCurrentLevel, gLevelMode, CoopPlayers_Count(), gPathProgress, gPathVelZ, gPathTexScroll);
+    fprintf(sTraceFile, "frame=%d level=%d mode=%d game_mode=%d players=%d path=%.3f pathvel=%.3f scroll=%.3f",
+            gGameFrameCount, gCurrentLevel, gLevelMode, gCoopGameMode, CoopPlayers_Count(), gPathProgress, gPathVelZ,
+            gPathTexScroll);
     fprintf(sTraceFile, " lowmsg=%d radio=%d,%d", gTeamLowHealthMsgTimer, gRadioState, gRadioMsgId);
     for (i = 0; i < CoopPlayers_Count(); i++) {
         const Player* p = &gPlayer[i];

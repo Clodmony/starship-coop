@@ -45,12 +45,18 @@ int32_t CoopPlayers_LocalIndex(void);
 // Index of the player this client looks through: what Game_Draw draws, and what its camera, HUD and sound follow. The
 // local player while it flies; while that is parked, before it joins, in a cut or after it went down, player 0. The
 // simulation reads it only to pick the sounds a client plays, through CoopPlayers_IsViewed; what it hashes never depends
-// on it: outside Game_Draw gPlayerNum is 0 or the player being updated (src/port/coop/game/view.h).
+// on it: outside Game_Draw gPlayerNum is 0 or the player being updated (src/port/coop/game/view.h). In local split
+// screen, while Game_Update draws a view, this is the player of that view (CoopSplit_CurrentViewPlayer).
 int32_t CoopPlayers_ViewIndex(void);
 
 // Nonzero when what player `index` does is for this client's eyes and ears: the player it looks through in co-op,
-// always outside it.
+// always outside it. In local split screen both local players (0 and 1) are heard, one in each view.
 int32_t CoopPlayers_IsViewed(int32_t index);
+
+// Nonzero when player `index` is the one the view drawn now shows: in split screen the view's own player, outside it
+// the player this client looks through. For what only the drawn view shows (cockpit, lock-on marks, the shield bars of
+// the other player). Sounds keep CoopPlayers_IsViewed.
+int32_t CoopPlayers_IsCurrentView(int32_t index);
 
 // The player whose numbers the HUD shows. gPlayerNum stays 0 for the HUD in co-op, because the HUD also writes the
 // simulation (lives, the bomb limit, the pause menu), so what it only shows comes from here. gPlayerNum outside co-op.
@@ -59,6 +65,14 @@ int32_t CoopPlayers_HudIndex(void);
 // Asks for a local player. 0 until something calls this: lockstep with the playerIndex the session gave this client
 // (src/port/coop/sync/lockstep_game.h), or SF64_COOP_TEST_LOCAL_INDEX (src/port/coop/test/switches.h).
 void CoopPlayers_SetLocalIndex(int32_t index);
+// Follow-up item 8: a local split-screen pair on a client owns two session player slots (CoopSession_SelfSeat 0 and 1),
+// which are not always 0 and 1. localSeats[0] is the primary local player (what LocalIndex, SeatIndex and the first
+// controller use), localSeats[1] the second. count must be 1 or 2.
+void CoopPlayers_SetLocalSeats(const int32_t* localSeats, int32_t count);
+int32_t CoopPlayers_LocalCount(void);
+int32_t CoopPlayers_LocalSeat(int32_t local);
+// The Player slot a local player uses, for local 0 (the primary) or 1: LocalIndexAt(0) is LocalIndex().
+int32_t CoopPlayers_LocalIndexAt(int32_t local);
 
 // Nonzero while player `index` is parked: allocated, but not updated, not given a camera update and not drawn.
 // In co-op, players 1 and up start parked and join when the level reaches a section that supports them.
@@ -84,6 +98,8 @@ float CoopPlayers_PathBoostSpeed(const struct Player* player);
 // Points gInputHold, gInputPress and gControllerRumble at player `index`, in co-op only: its pad slot, which holds that
 // player's input for this frame whoever steers it (input.h), and its rumble flag.
 void CoopPlayers_SelectInput(int32_t index);
+// Follow-up item 5: the gControllerRumbleFlags entry of the local controller port that drives player `index`.
+int32_t CoopPlayers_RumbleSlot(int32_t index);
 
 // The pad slot to read for something that belongs to player `index`, such as a shot of that player: its own slot in
 // co-op, gMainController otherwise, as upstream.

@@ -1,6 +1,6 @@
 // Co-op session: handshake (WP-21), characters (WP-34), level start (WP-24) and the session's save (decision 0009 item
-// 8), the players' names (#258) and the recovery of a session. Messages and their layout: docs/coop/PROTOCOL.md,
-// ids 0x0010-0x001A.
+// 8), the players' names (#258), the players' pictures and the recovery of a session. Messages and their layout:
+// docs/coop/PROTOCOL.md, ids 0x0010-0x001C (0x001B: players' pictures, 0x001C: ship colors).
 //
 // Host, per peer: WAIT_HELLO from the transport's CONNECTED, then JOINED or REFUSED. A refused peer stays until the
 // refusal is acknowledged, the client goes, or COOP_SESSION_REFUSE_LINGER_MS pass; the transport's disconnect drops
@@ -34,6 +34,7 @@ typedef enum {
     PEER_WAIT_HELLO,
     PEER_JOINED,
     PEER_REFUSED,
+    PEER_REMOVING, // sent SESSION_REMOVE; waiting for it to be acknowledged before the drop
 } PeerState;
 
 typedef enum {
@@ -52,13 +53,28 @@ typedef struct {
     bool saveDue;        // owed the session's save, which goes ahead of the level start
     bool levelDue;       // owed the level start
     bool namesDue;       // owed the names: they changed since it last got them (#258)
+    bool shipsDue;       // owed the ship colors: they changed since it last got them
     bool recoverDue;     // owed SESSION_RECOVER, which goes ahead of the save
+    bool avatarDue[COOP_SESSION_PLAYERS]; // owed this slot's picture, or its clear
+    uint8_t avatarSend;                   // 0 none, else slot + 1 whose picture is being sent to this peer
+    uint8_t avatarChunk;                  // the next chunk of avatarSend
+    uint8_t avatarRecv[COOP_AVATAR_BYTES]; // host: a client's own picture, put together from its chunks
+    uint8_t avatarRecvChunk;               // host: chunks of avatarRecv received so far
+    uint8_t avatarRecvPlayer;              // host: the slot the current incoming picture is for
+    bool readyDue;                         // owed the room state (ready flags and split-screen pairs)
+    bool roomShared;                       // host: the last room state sent was not a clear (so a clear is owed)
+    uint8_t seats[2];                      // host: the player slots this client owns (first, then second)
+    uint8_t seatCount;                     // host: 1, or 2 for a split-screen pair client
+    bool spectator;                        // follow-up item 1: joined as a live spectator, no seat
 } Peer;
 
 // Host: the slot of a player whose connection was lost in a level. Its character stays in the roster meanwhile.
 typedef struct {
     bool on;
     uint32_t since;
+    uint8_t seats[2]; // the player slots kept for this player (both, for a split-screen pair)
+    uint8_t seatCount;
+    int8_t peer; // the transport peer the player had
 } Away;
 
 // Host: an event owed to the owner.
@@ -71,6 +87,7 @@ typedef struct {
     bool away;
     uint32_t diff;
     bool resume; // JOINED: the player is back in its own slot
+    uint8_t seatCount; // JOINED: 1, or 2 for a split-screen pair
 } Queued;
 
 #define QUEUE_SIZE 16
@@ -83,19 +100,42 @@ struct CoopSession {
     CoopRoster roster; // client: what the host last sent, all NO_PLAYER before that
     bool rosterEvent;  // host: a ROSTER event is owed after the JOINED or LEFT one
     CoopLevelStart level;
-    bool started;    // a level started: level holds it, and picks and joins are closed
+    bool started;    // a level started: level holds it, and picks are closed
+    uint8_t maxPlayers; // host: player limit, host included (2 to COOP_SESSION_PLAYERS)
+    bool lateJoin;   // host: a new player may join after the level started (follow-up item 2)
+    bool closed;     // host: the room is closed to new players (follow-up item 4)
     bool levelEvent; // host: a LEVEL_START event is owed
     bool saveHeld;   // client: the host's save came, into level.save
     ClientState client;
     uint32_t clientSince;
-    uint8_t player;  // client: our slot, from the welcome
+    uint8_t player;  // client: our first slot, from the welcome
+    uint8_t selfSeats[2]; // client: our slots from the welcome (host: {0, 0})
+    uint8_t selfCount;    // client: 1, or 2 for a split-screen pair, from the welcome
+    bool joinPair;        // client: asked to join (or come back) as a split-screen pair
+    bool spectator;       // follow-up item 1: client joined as a live spectator, no seat
     bool endPending; // client: an ENDED event is owed after the REFUSED one
     CoopSessionEnd pendingEnd;
     uint32_t ignored;
     bool closedSaid; // `session closed` is in the log (CoopSession_SayClosed)
     CoopSessionNames names; // client: what the host last sent, all "" before that (#258)
-    char ownName[COOP_NAME_MAX + 1];
-    char sentName[COOP_NAME_MAX + 1]; // client: the name the host holds for us, as far as we know
+    char ownName[2][COOP_NAME_MAX + 1]; // follow-up item 6: one name per local seat
+    char sentName[2][COOP_NAME_MAX + 1]; // client: the name the host holds for that local seat
+    CoopSessionAvatars avatars;       // host: every slot's picture; client: what the host last sent, own slot at once
+    uint8_t ownAvatar[2][COOP_AVATAR_BYTES]; // follow-up item 6: one picture per local seat
+    bool hasOwnAvatar[2];
+    bool avatarSendPending[2]; // client: that local seat's picture is owed from sendAvatarChunk[local] on
+    uint8_t sendAvatarChunk[2];
+    uint8_t avatarRecvChunk[COOP_SESSION_PLAYERS]; // client: chunks of the host's current transfer per player
+    // Follow-up item 9: room state (ready check and split-screen pair labels).
+    uint8_t ready[COOP_SESSION_PLAYERS]; // 1 when the seat is ready (host seat 0 is always ready)
+    int8_t partner[COOP_SESSION_PLAYERS]; // client: the other seat of its split-screen pair, or -1
+    uint8_t ownReady; // client: what this game wants its seats to be
+    uint8_t sentReady; // client: what the host last got
+    bool readyCheck; // host: a start waits for every player's ready flag; clients learn it from the room state
+    CoopSessionShips ships; // host: every slot's scheme; client: what the host last sent, own slot at once
+    uint8_t ownShip[2];     // follow-up item 11: one scheme per local seat
+    uint8_t sentShip[2];    // client: the scheme the host holds for us, per local seat, as far as we know
+    char joinCode[COOP_SESSION_JOIN_CODE_LEN + 1]; // follow-up item 5: private room join code
     // The session survives (session.h, "Recovery").
     uint64_t id;            // host: set by the owner; client: from the welcome
     CoopLevelStart restart; // host: what a recovery starts
@@ -109,6 +149,7 @@ struct CoopSession {
     uint8_t queueCount;
     bool rejoin;             // client: this session comes back to one, with id and rejoinCharacter
     uint8_t rejoinCharacter; //
+    uint8_t rejoinCharacter2; // nonzero: coming back as a split-screen pair
     bool recoverHeard;       // client: SESSION_RECOVER came, so a save and a level start may come again
     bool awaiting;           // client: waiting for the host's new level start since awaitSince
     uint32_t awaitSince;
@@ -133,6 +174,13 @@ static CoopSession* Session_New(CoopTransport* transport, const CoopIdentity* id
     if (s == NULL) {
         transport->ops->close(transport);
         return NULL;
+    }
+    {
+        int i;
+
+        for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+            s->partner[i] = -1;
+        }
     }
     s->t = transport;
     s->isHost = isHost;
@@ -168,13 +216,18 @@ CoopSession* CoopSession_Host(CoopTransport* transport, const CoopIdentity* iden
 
     if (s != NULL) {
         s->roster.character[0] = COOP_CHARACTER_FOX;
+        s->selfSeats[0] = 0;
+        s->selfCount = 1;
+        s->ready[0] = 1;
+        s->ownReady = 1;
+        s->maxPlayers = COOP_SESSION_PLAYERS;
         CoopLog_Begin(true, 0);
         Log_Identity("hosting a session; this game", identity);
     }
     return s;
 }
 
-CoopSession* CoopSession_Join(CoopTransport* transport, const CoopIdentity* identity, uint32_t nowMs) {
+static CoopSession* Session_JoinNew(CoopTransport* transport, const CoopIdentity* identity, uint32_t nowMs) {
     CoopSession* s = Session_New(transport, identity, false);
 
     if (s != NULL) {
@@ -183,25 +236,74 @@ CoopSession* CoopSession_Join(CoopTransport* transport, const CoopIdentity* iden
         s->nowMs = nowMs;
         s->clockSet = true;
         CoopLog_Begin(false, nowMs);
+    }
+    return s;
+}
+
+CoopSession* CoopSession_Join(CoopTransport* transport, const CoopIdentity* identity, uint32_t nowMs) {
+    CoopSession* s = Session_JoinNew(transport, identity, nowMs);
+
+    if (s != NULL) {
         Log_Identity("joining a host; this game", identity);
     }
     return s;
 }
 
-CoopSession* CoopSession_Rejoin(CoopTransport* transport, const CoopIdentity* identity, uint32_t nowMs, uint64_t id,
-                                uint8_t character) {
-    CoopSession* s = Session_New(transport, identity, false);
+CoopSession* CoopSession_JoinPair(CoopTransport* transport, const CoopIdentity* identity, uint32_t nowMs) {
+    CoopSession* s = Session_JoinNew(transport, identity, nowMs);
 
     if (s != NULL) {
-        s->client = CLIENT_CONNECTING;
-        s->clientSince = nowMs;
-        s->nowMs = nowMs;
-        s->clockSet = true;
+        s->joinPair = true;
+        Log_Identity("joining a host as a split-screen pair; this game", identity);
+    }
+    return s;
+}
+
+// Follow-up item 1: live spectator, no player seat.
+CoopSession* CoopSession_JoinSpectator(CoopTransport* transport, const CoopIdentity* identity, uint32_t nowMs) {
+    CoopSession* s = Session_JoinNew(transport, identity, nowMs);
+
+    if (s != NULL) {
+        s->spectator = true;
+        Log_Identity("joining a host as a spectator; this game", identity);
+    }
+    return s;
+}
+
+bool CoopSession_IsSpectator(const CoopSession* s) {
+    return (s != NULL) && !s->isHost && s->spectator;
+}
+
+bool CoopSession_PeerIsSpectator(const CoopSession* s, int peer) {
+    return (s != NULL) && s->isHost && (peer >= 0) && (peer < COOP_NET_MAX_PEERS) &&
+           (s->peers[peer].state == PEER_JOINED) && s->peers[peer].spectator;
+}
+
+CoopSession* CoopSession_Rejoin(CoopTransport* transport, const CoopIdentity* identity, uint32_t nowMs, uint64_t id,
+                                uint8_t character) {
+    CoopSession* s = Session_JoinNew(transport, identity, nowMs);
+
+    if (s != NULL) {
         s->rejoin = true;
         s->id = id;
         s->rejoinCharacter = character;
-        CoopLog_Begin(false, nowMs);
+        s->rejoinCharacter2 = 0;
         Log_Identity("coming back to a session; this game", identity);
+    }
+    return s;
+}
+
+CoopSession* CoopSession_RejoinPair(CoopTransport* transport, const CoopIdentity* identity, uint32_t nowMs, uint64_t id,
+                                    uint8_t character, uint8_t character2) {
+    CoopSession* s = Session_JoinNew(transport, identity, nowMs);
+
+    if (s != NULL) {
+        s->rejoin = true;
+        s->id = id;
+        s->rejoinCharacter = character;
+        s->rejoinCharacter2 = character2;
+        s->joinPair = true;
+        Log_Identity("coming back to a session as a split-screen pair; this game", identity);
     }
     return s;
 }
@@ -214,6 +316,50 @@ void CoopSession_SetId(CoopSession* s, uint64_t id) {
 
 uint64_t CoopSession_Id(const CoopSession* s) {
     return s->id;
+}
+
+// Follow-up item 5: private room join code, normalized upper case letters and digits, 1 to 8 characters.
+bool CoopSession_CleanJoinCode(const char* in, char out[COOP_SESSION_JOIN_CODE_LEN + 1]) {
+    int n = 0;
+    const char* p;
+
+    if (out == NULL) {
+        return false;
+    }
+    out[0] = '\0';
+    if (in == NULL) {
+        return true;
+    }
+    for (p = in; *p != '\0'; p++) {
+        unsigned char c = (unsigned char) *p;
+
+        if ((c == '-') || (c == ' ') || (c == '\t')) {
+            continue;
+        }
+        if ((c >= 'a') && (c <= 'z')) {
+            c = (unsigned char) (c - 'a' + 'A');
+        }
+        if (!(((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9'))) || (n >= COOP_SESSION_JOIN_CODE_LEN)) {
+            return false;
+        }
+        out[n++] = (char) c;
+    }
+    out[n] = '\0';
+    return true;
+}
+
+bool CoopSession_SetJoinCode(CoopSession* s, const char* code) {
+    char clean[COOP_SESSION_JOIN_CODE_LEN + 1];
+
+    if ((s == NULL) || !CoopSession_CleanJoinCode(code, clean)) {
+        return false;
+    }
+    memcpy(s->joinCode, clean, sizeof(s->joinCode));
+    return true;
+}
+
+const char* CoopSession_JoinCode(const CoopSession* s) {
+    return (s != NULL) ? s->joinCode : "";
 }
 
 static bool Log_Send(void* user, int peer, const uint8_t* data, uint16_t size);
@@ -246,11 +392,80 @@ int CoopSession_Self(const CoopSession* s) {
     return (s->player != 0) ? s->player : -1;
 }
 
+int CoopSession_SelfCount(const CoopSession* s) {
+    if (s->isHost) {
+        return 1;
+    }
+    return s->selfCount;
+}
+
+int CoopSession_SelfSeat(const CoopSession* s, int index) {
+    if (s->isHost) {
+        return (index == 0) ? 0 : -1;
+    }
+    return ((index >= 0) && (index < (int) s->selfCount)) ? (int) s->selfSeats[index] : -1;
+}
+
+bool CoopSession_IsSelf(const CoopSession* s, int player) {
+    int i;
+
+    if (s->isHost) {
+        return player == 0;
+    }
+    for (i = 0; i < (int) s->selfCount; i++) {
+        if (s->selfSeats[i] == player) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int CoopSession_PeerPlayer(const CoopSession* s, int peer) {
     if (CoopSession_PeerIdentity(s, peer) == NULL) {
         return -1;
     }
-    return s->isHost ? peer + 1 : 0;
+    return s->isHost ? (int) s->peers[peer].seats[0] : 0;
+}
+
+int CoopSession_PeerSeatCount(const CoopSession* s, int peer) {
+    if (CoopSession_PeerIdentity(s, peer) == NULL) {
+        return 0;
+    }
+    return s->isHost ? (int) s->peers[peer].seatCount : 1;
+}
+
+int CoopSession_PeerSeat(const CoopSession* s, int peer, int index) {
+    if ((CoopSession_PeerIdentity(s, peer) == NULL) || (index < 0)) {
+        return -1;
+    }
+    if (!s->isHost) {
+        return (index == 0) ? 0 : -1;
+    }
+    return (index < (int) s->peers[peer].seatCount) ? (int) s->peers[peer].seats[index] : -1;
+}
+
+int CoopSession_PlayerPeer(const CoopSession* s, int player) {
+    int i, j;
+
+    if (!s->isHost) {
+        return (player == 0) ? 0 : -1;
+    }
+    if ((player < 1) || (player >= COOP_SESSION_PLAYERS)) {
+        return -1;
+    }
+    for (i = 0; i < COOP_NET_MAX_PEERS; i++) {
+        const Peer* p = &s->peers[i];
+
+        if (p->state != PEER_JOINED) {
+            continue;
+        }
+        for (j = 0; j < (int) p->seatCount; j++) {
+            if (p->seats[j] == player) {
+                return i;
+            }
+        }
+    }
+    return -1;
 }
 
 bool CoopSession_LevelStarted(const CoopSession* s) {
@@ -281,16 +496,45 @@ bool CoopSession_Send(CoopSession* s, int peer, uint16_t msgId, const void* data
     return s->t->ops->send(s->t, peer, msgId, data, size, lane);
 }
 
+static void Host_RosterChanged(CoopSession* s);
+
 // A host's client state never leaves CLIENT_CONNECTING, so a host cannot pick.
-bool CoopSession_Pick(CoopSession* s, CoopCharacter character) {
-    uint8_t wire = (uint8_t) character;
+bool CoopSession_PickSeat(CoopSession* s, int player, CoopCharacter character) {
+    uint8_t wire[2];
 
     if (s->client != CLIENT_ACTIVE || s->started || character <= COOP_CHARACTER_FOX ||
-        character >= COOP_CHARACTER_COUNT) {
+        character >= COOP_CHARACTER_COUNT || !CoopSession_IsSelf(s, player)) {
         return false;
     }
-    CoopLog_Write(COOP_LOG_SESSION, false, "asking the host for %s", CoopSession_CharacterName(wire));
-    return s->t->ops->send(s->t, 0, COOP_MSG_SESSION_PICK, &wire, 1, COOP_NET_RELIABLE);
+    wire[0] = (uint8_t) player;
+    wire[1] = (uint8_t) character;
+    CoopLog_Write(COOP_LOG_SESSION, false, "asking the host for %s for player %d", CoopSession_CharacterName(wire[1]),
+                  player + 1);
+    return s->t->ops->send(s->t, 0, COOP_MSG_SESSION_PICK, wire, 2, COOP_NET_RELIABLE);
+}
+
+bool CoopSession_Pick(CoopSession* s, CoopCharacter character) {
+    return CoopSession_PickSeat(s, CoopSession_Self(s), character);
+}
+
+// Follow-up item 9: host random pick fills a seat that still holds no character. False if not a host, already
+// started, not an unpicked client seat, or the character is held or not a wingman.
+bool CoopSession_HostPickSeat(CoopSession* s, int player, CoopCharacter character) {
+    int i;
+
+    if ((s == NULL) || !s->isHost || s->started || (player < 1) || (player >= COOP_SESSION_PLAYERS) ||
+        character <= COOP_CHARACTER_FOX || character >= COOP_CHARACTER_COUNT ||
+        s->roster.character[player] != COOP_CHARACTER_UNPICKED) {
+        return false;
+    }
+    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        if (s->roster.character[i] == character) {
+            return false;
+        }
+    }
+    s->roster.character[player] = character;
+    Host_RosterChanged(s);
+    return true;
 }
 
 // ---- Names (#258) ----
@@ -312,15 +556,29 @@ void CoopSession_CleanName(const char* in, char* out) {
 }
 
 static void Host_PlayerNamesChanged(CoopSession* s);
+static void Host_RoomChanged(CoopSession* s);
+static void Host_RosterChanged(CoopSession* s);
+
+// Follow-up item 6: one name per local seat. The host has only local seat 0.
+void CoopSession_SetSeatName(CoopSession* s, int local, const char* name) {
+    char clean[COOP_NAME_MAX + 1];
+
+    if ((s == NULL) || (local < 0) || (local >= 2) || (s->isHost && (local != 0))) {
+        return;
+    }
+    CoopSession_CleanName(name, clean);
+    if (strcmp(s->ownName[local], clean) == 0) {
+        return;
+    }
+    snprintf(s->ownName[local], sizeof(s->ownName[local]), "%s", clean);
+    if (s->isHost) {
+        snprintf(s->names.name[0], sizeof(s->names.name[0]), "%s", clean);
+        Host_PlayerNamesChanged(s);
+    }
+}
 
 void CoopSession_SetName(CoopSession* s, const char* name) {
-    CoopSession_CleanName(name, s->ownName);
-    if (s->isHost) {
-        if (strcmp(s->names.name[0], s->ownName) != 0) {
-            snprintf(s->names.name[0], sizeof(s->names.name[0]), "%s", s->ownName);
-            Host_PlayerNamesChanged(s);
-        }
-    }
+    CoopSession_SetSeatName(s, 0, name);
 }
 
 const CoopSessionNames* CoopSession_Names(const CoopSession* s) {
@@ -382,7 +640,12 @@ bool CoopSession_CanStart(const CoopSession* s) {
         return false;
     }
     for (i = 0; i < COOP_NET_MAX_PEERS; i++) {
-        if (s->peers[i].state == PEER_WAIT_HELLO || s->roster.character[i + 1] == COOP_CHARACTER_UNPICKED) {
+        if (s->peers[i].state == PEER_WAIT_HELLO) {
+            return false;
+        }
+    }
+    for (i = 1; i < COOP_SESSION_PLAYERS; i++) {
+        if (s->roster.character[i] == COOP_CHARACTER_UNPICKED) {
             return false;
         }
     }
@@ -462,6 +725,8 @@ const char* CoopSession_EndText(CoopSessionEnd end) {
             return "The host did not start the level again in time, so the session is over.";
         case COOP_SESSION_END_OTHER_SESSION:
             return "The host runs another session now, so this game cannot come back to its own.";
+        case COOP_SESSION_END_REMOVED:
+            return "The host removed this player from the room.";
         default:
             return "";
     }
@@ -483,6 +748,9 @@ void CoopSession_RecoverText(uint8_t reason, uint8_t player, char* out, size_t c
             break;
         case COOP_RECOVER_GONE:
             snprintf(out, cap, "Player %d did not come back. Starting the level again together.", (int) player + 1);
+            break;
+        case COOP_RECOVER_LATE_JOIN:
+            snprintf(out, cap, "Player %d joined. Starting the level again together.", (int) player + 1);
             break;
         default:
             snprintf(out, cap, "The games parted. Starting the level again together.");
@@ -583,6 +851,71 @@ static bool Character_Read(const CoopNetEvent* net) {
     return net->size == 1 && net->data[0] >= COOP_CHARACTER_FOX && net->data[0] < COOP_CHARACTER_COUNT;
 }
 
+// Follow-up item 8: a host peer may own one player slot, or two for a split-screen pair client.
+static bool Host_PeerOwnsSeat(const CoopSession* s, int peer, int player) {
+    const Peer* p;
+    int i;
+
+    if ((peer < 0) || (peer >= COOP_NET_MAX_PEERS)) {
+        return false;
+    }
+    p = &s->peers[peer];
+    for (i = 0; i < (int) p->seatCount; i++) {
+        if (p->seats[i] == player) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Follow-up item 9: the other seat of the same split-screen pair on a game, or -1. On the host it comes from the
+// peers and the away slots; on a client it comes from the host's room state.
+int CoopSession_Partner(const CoopSession* s, int player) {
+    int i, k;
+
+    if ((s == NULL) || (player < 0) || (player >= COOP_SESSION_PLAYERS)) {
+        return -1;
+    }
+    if (!s->isHost) {
+        int partner = s->partner[player];
+
+        return (partner >= 0 && partner < COOP_SESSION_PLAYERS && partner != player) ? partner : -1;
+    }
+    for (i = 0; i < COOP_NET_MAX_PEERS; i++) {
+        const Peer* p = &s->peers[i];
+
+        if ((p->state == PEER_JOINED) && (p->seatCount == 2)) {
+            if (p->seats[0] == player) {
+                return p->seats[1];
+            }
+            if (p->seats[1] == player) {
+                return p->seats[0];
+            }
+        }
+    }
+    for (k = 0; k < COOP_SESSION_PLAYERS; k++) {
+        if (s->away[k].on && (s->away[k].seatCount == 2)) {
+            if (s->away[k].seats[0] == player) {
+                return s->away[k].seats[1];
+            }
+            if (s->away[k].seats[1] == player) {
+                return s->away[k].seats[0];
+            }
+        }
+    }
+    return -1;
+}
+
+static uint32_t Client_SelfMask(const CoopSession* s) {
+    uint32_t mask = 0;
+    int i;
+
+    for (i = 0; i < (int) s->selfCount; i++) {
+        mask |= 1u << s->selfSeats[i];
+    }
+    return mask;
+}
+
 // ---- Host ----
 
 static void Host_RosterChanged(CoopSession* s) {
@@ -612,6 +945,339 @@ static void Host_PlayerNamesChanged(CoopSession* s) {
     for (i = 0; i < COOP_NET_MAX_PEERS; i++) {
         s->peers[i].namesDue = true;
     }
+}
+
+// Follow-up item 9: every joined client is owed the room state (ready flags and split-screen pairs).
+static void Host_RoomChanged(CoopSession* s) {
+    int i;
+
+    for (i = 0; i < COOP_NET_MAX_PEERS; i++) {
+        if (s->peers[i].state == PEER_JOINED) {
+            s->peers[i].readyDue = true;
+        }
+    }
+}
+
+
+// ---- Players' pictures ----
+
+static void Session_ClearAvatar(CoopSession* s, int player) {
+    s->avatars.present[player] = false;
+    memset(s->avatars.rgb[player], 0, COOP_AVATAR_BYTES);
+}
+
+// A slot's picture changed on the host: every joined client is owed it now (or its clear). A transfer of that slot
+// under way starts again from chunk 0.
+static void Host_AvatarChanged(CoopSession* s, int player) {
+    int i;
+
+    for (i = 0; i < COOP_NET_MAX_PEERS; i++) {
+        Peer* p = &s->peers[i];
+
+        // A client is not sent its own picture back: it has it, on each of its seats.
+        if ((p->state == PEER_JOINED) && !Host_PeerOwnsSeat(s, i, player)) {
+            p->avatarDue[player] = true;
+        }
+        if (p->avatarSend == (uint8_t) (player + 1)) {
+            p->avatarSend = 0;
+            p->avatarChunk = 0;
+        }
+    }
+}
+
+// ---- Players' ship colors ----
+
+// A slot's ship color changed on the host: every joined client is owed the current list.
+static void Host_ShipsChanged(CoopSession* s) {
+    int i;
+
+    for (i = 0; i < COOP_NET_MAX_PEERS; i++) {
+        s->peers[i].shipsDue = true;
+    }
+}
+
+static bool CoopSessionShips_Any(const CoopSessionShips* ships) {
+    int i;
+
+    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        if (ships->scheme[i] != COOP_SHIP_SCHEME_DEFAULT) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A player has left its slot for good: its ship color goes back to Standard.
+static void Host_ShipClear(CoopSession* s, int player) {
+    if (s->ships.scheme[player] != COOP_SHIP_SCHEME_DEFAULT) {
+        s->ships.scheme[player] = COOP_SHIP_SCHEME_DEFAULT;
+        Host_ShipsChanged(s);
+    }
+}
+
+// A player has left its slot for good: its picture goes with it.
+static void Host_AvatarClear(CoopSession* s, int player) {
+    if (s->avatars.present[player]) {
+        Session_ClearAvatar(s, player);
+        Host_AvatarChanged(s, player);
+    }
+}
+
+// A new connection starts from no pictures: it is owed every picture the roster has now.
+static void Host_AvatarsTo(CoopSession* s, int peer) {
+    int i;
+
+    if ((peer < 0) || (peer >= COOP_NET_MAX_PEERS)) {
+        return;
+    }
+    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        if (s->avatars.present[i] && !Host_PeerOwnsSeat(s, peer, i)) {
+            s->peers[peer].avatarDue[i] = true;
+        }
+    }
+}
+
+// One SESSION_AVATAR chunk from data for `player`: header u8 player, u8 chunk, u8 count. count 0 clears the picture
+// (size 3); otherwise count is COOP_SESSION_AVATAR_CHUNKS and the payload is that chunk of the picture. False if
+// malformed.
+static bool Avatar_ChunkRead(const uint8_t* data, uint16_t size, uint8_t player, uint8_t* chunk, uint8_t* count,
+                             const uint8_t** payload, uint16_t* payloadSize) {
+    uint16_t offset;
+    uint16_t left;
+    uint16_t expected;
+
+    if ((size < 3) || (data[0] != player)) {
+        return false;
+    }
+    *chunk = data[1];
+    *count = data[2];
+    if (*count == 0) {
+        if ((*chunk != 0) || (size != 3)) {
+            return false;
+        }
+        *payload = NULL;
+        *payloadSize = 0;
+        return true;
+    }
+    if ((*count != COOP_SESSION_AVATAR_CHUNKS) || (*chunk >= *count)) {
+        return false;
+    }
+    offset = (uint16_t) (*chunk * COOP_SESSION_AVATAR_CHUNK);
+    left = (uint16_t) (COOP_AVATAR_BYTES - offset);
+    expected = (left > COOP_SESSION_AVATAR_CHUNK) ? (uint16_t) COOP_SESSION_AVATAR_CHUNK : left;
+    if (size != (uint16_t) (3 + expected)) {
+        return false;
+    }
+    *payload = data + 3;
+    *payloadSize = expected;
+    return true;
+}
+
+// Host: sends this peer at most two chunks of the pictures it is owed, so a full window does not hold other messages
+// back. A slot with no picture sends its clear instead.
+static void Host_SendAvatar(CoopSession* s, int peer, Peer* p) {
+    int step;
+
+    if (p->avatarSend == 0) {
+        int j;
+
+        for (j = 0; j < COOP_SESSION_PLAYERS; j++) {
+            if (p->avatarDue[j]) {
+                p->avatarSend = (uint8_t) (j + 1);
+                p->avatarChunk = 0;
+                break;
+            }
+        }
+        if (p->avatarSend == 0) {
+            return;
+        }
+    }
+    for (step = 0; step < 2; step++) {
+        int player = (int) p->avatarSend - 1;
+
+        if (!s->avatars.present[player]) {
+            s->buffer[0] = (uint8_t) player;
+            s->buffer[1] = 0;
+            s->buffer[2] = 0;
+            if (!s->t->ops->send(s->t, peer, COOP_MSG_SESSION_AVATAR, s->buffer, 3, COOP_NET_RELIABLE)) {
+                return;
+            }
+            p->avatarDue[player] = false;
+            p->avatarSend = 0;
+            p->avatarChunk = 0;
+            return;
+        }
+        {
+            uint16_t offset = (uint16_t) (p->avatarChunk * COOP_SESSION_AVATAR_CHUNK);
+            uint16_t left = (uint16_t) (COOP_AVATAR_BYTES - offset);
+            uint16_t length = (left > COOP_SESSION_AVATAR_CHUNK) ? (uint16_t) COOP_SESSION_AVATAR_CHUNK : left;
+
+            s->buffer[0] = (uint8_t) player;
+            s->buffer[1] = p->avatarChunk;
+            s->buffer[2] = (uint8_t) COOP_SESSION_AVATAR_CHUNKS;
+            memcpy(s->buffer + 3, s->avatars.rgb[player] + offset, length);
+            if (!s->t->ops->send(s->t, peer, COOP_MSG_SESSION_AVATAR, s->buffer, (uint16_t) (3 + length),
+                                 COOP_NET_RELIABLE)) {
+                return;
+            }
+            if ((uint8_t) (p->avatarChunk + 1) >= COOP_SESSION_AVATAR_CHUNKS) {
+                p->avatarDue[player] = false;
+                p->avatarSend = 0;
+                p->avatarChunk = 0;
+                return;
+            }
+            p->avatarChunk++;
+        }
+    }
+}
+
+// Follow-up item 6: one picture per local seat. The host has only local seat 0.
+void CoopSession_SetSeatAvatar(CoopSession* s, int local, const uint8_t* rgb) {
+    if ((s == NULL) || (local < 0) || (local >= 2) || (s->isHost && (local != 0))) {
+        return;
+    }
+    if (rgb == NULL) {
+        if (!s->hasOwnAvatar[local]) {
+            return;
+        }
+        memset(s->ownAvatar[local], 0, sizeof(s->ownAvatar[local]));
+        s->hasOwnAvatar[local] = false;
+    } else {
+        if (s->hasOwnAvatar[local] && (memcmp(s->ownAvatar[local], rgb, COOP_AVATAR_BYTES) == 0)) {
+            return;
+        }
+        memcpy(s->ownAvatar[local], rgb, COOP_AVATAR_BYTES);
+        s->hasOwnAvatar[local] = true;
+    }
+    if (s->isHost) {
+        bool changed = (s->avatars.present[0] != s->hasOwnAvatar[0]) ||
+                       (s->hasOwnAvatar[0] && (memcmp(s->avatars.rgb[0], s->ownAvatar[0], COOP_AVATAR_BYTES) != 0));
+
+        if (changed) {
+            if (s->hasOwnAvatar[0]) {
+                memcpy(s->avatars.rgb[0], s->ownAvatar[0], COOP_AVATAR_BYTES);
+                s->avatars.present[0] = true;
+            } else {
+                Session_ClearAvatar(s, 0);
+            }
+            Host_AvatarChanged(s, 0);
+        }
+        return;
+    }
+    // A client sends its picture after the welcome; in a session that is running it shows at once, the host's copy
+    // follows. Before the welcome the slot is not known yet: the welcome sets it, then the send goes out.
+    s->avatarSendPending[local] = true;
+    s->sendAvatarChunk[local] = 0;
+    if (s->client == CLIENT_ACTIVE) {
+        int seat = CoopSession_SelfSeat(s, local);
+
+        if (seat < 0) {
+            return;
+        }
+        s->avatarRecvChunk[seat] = 0;
+        if (s->hasOwnAvatar[local]) {
+            memcpy(s->avatars.rgb[seat], s->ownAvatar[local], COOP_AVATAR_BYTES);
+            s->avatars.present[seat] = true;
+        } else {
+            Session_ClearAvatar(s, seat);
+        }
+    }
+}
+
+void CoopSession_SetAvatar(CoopSession* s, const uint8_t* rgb) {
+    CoopSession_SetSeatAvatar(s, 0, rgb);
+}
+
+const CoopSessionAvatars* CoopSession_Avatars(const CoopSession* s) {
+    return &s->avatars;
+}
+
+// Follow-up item 11: set one local seat's scheme; the host has only local seat 0.
+void CoopSession_SetSeatShip(CoopSession* s, int local, uint8_t scheme) {
+    if ((s == NULL) || (local < 0) || (local >= 2) || (s->isHost && (local != 0))) {
+        return;
+    }
+    if (scheme >= COOP_SHIP_SCHEME_COUNT) {
+        scheme = COOP_SHIP_SCHEME_DEFAULT;
+    }
+    if (scheme == s->ownShip[local]) {
+        return;
+    }
+    s->ownShip[local] = scheme;
+    if (s->isHost) {
+        if (s->ships.scheme[0] != scheme) {
+            s->ships.scheme[0] = scheme;
+            Host_ShipsChanged(s);
+        }
+        return;
+    }
+    // A client sends its scheme after the welcome; in a session that is running it shows at once, the host's copy
+    // follows. Before the welcome the slot is not known yet: the welcome sets it, then the send goes out.
+    if (s->client == CLIENT_ACTIVE) {
+        int seat = CoopSession_SelfSeat(s, local);
+
+        if (seat >= 0) {
+            s->ships.scheme[seat] = scheme;
+        }
+    }
+}
+
+void CoopSession_SetShip(CoopSession* s, uint8_t scheme) {
+    CoopSession_SetSeatShip(s, 0, scheme);
+}
+
+const CoopSessionShips* CoopSession_Ships(const CoopSession* s) {
+    return &s->ships;
+}
+
+// Follow-up item 9: ready check. The host is always ready; a client sets its own state (both seats of a split-screen
+// pair together). False on a client once a level has started.
+bool CoopSession_SetReady(CoopSession* s, bool ready) {
+    int local;
+
+    if (s == NULL) {
+        return false;
+    }
+    if (s->isHost) {
+        s->ready[0] = 1;
+        return true;
+    }
+    if (s->started) {
+        return false;
+    }
+    s->ownReady = ready ? 1u : 0u;
+    if (s->client == CLIENT_ACTIVE) {
+        for (local = 0; local < (int) s->selfCount; local++) {
+            int seat = CoopSession_SelfSeat(s, local);
+
+            if (seat >= 0) {
+                s->ready[seat] = s->ownReady;
+            }
+        }
+    }
+    return true;
+}
+
+bool CoopSession_Ready(const CoopSession* s, int player) {
+    if ((s == NULL) || (player < 0) || (player >= COOP_SESSION_PLAYERS)) {
+        return false;
+    }
+    return s->ready[player] != 0;
+}
+
+bool CoopSession_SetReadyCheck(CoopSession* s, bool on) {
+    if ((s == NULL) || !s->isHost) {
+        return false;
+    }
+    if (s->readyCheck != on) {
+        s->readyCheck = on;
+        Host_RoomChanged(s);
+    }
+    return true;
+}
+
+bool CoopSession_ReadyCheck(const CoopSession* s) {
+    return (s != NULL) && s->readyCheck;
 }
 
 static bool Host_RosterEvent(CoopSession* s, CoopSessionEvent* ev) {
@@ -657,6 +1323,41 @@ static void Host_SendOwed(CoopSession* s) {
                 p->namesDue = false;
             }
         }
+        if (p->shipsDue) {
+            memcpy(s->buffer, s->ships.scheme, COOP_SESSION_PLAYERS);
+            if (s->t->ops->send(s->t, i, COOP_MSG_SESSION_SHIP, s->buffer, COOP_SESSION_PLAYERS,
+                                COOP_NET_RELIABLE)) {
+                p->shipsDue = false;
+            }
+        }
+        if (p->readyDue) {
+            int k;
+            bool wanted = s->readyCheck;
+            bool needed;
+
+            for (k = 1; k < COOP_SESSION_PLAYERS; k++) {
+                if (s->ready[k] || (CoopSession_Partner(s, k) >= 0)) {
+                    wanted = true;
+                }
+            }
+            needed = wanted || p->roomShared;
+            if (!needed) {
+                p->readyDue = false;
+            } else {
+                for (k = 0; k < COOP_SESSION_PLAYERS; k++) {
+                    int partner = CoopSession_Partner(s, k);
+
+                    s->buffer[k] = s->ready[k] ? 1u : 0u;
+                    s->buffer[COOP_SESSION_PLAYERS + k] = (partner >= 0) ? (uint8_t) partner : 0xFFu;
+                }
+                s->buffer[COOP_SESSION_PLAYERS * 2] = s->readyCheck ? 1u : 0u;
+                if (s->t->ops->send(s->t, i, COOP_MSG_SESSION_READY, s->buffer, COOP_SESSION_PLAYERS * 2 + 1,
+                                    COOP_NET_RELIABLE)) {
+                    p->readyDue = false;
+                    p->roomShared = wanted;
+                }
+            }
+        }
         if (p->recoverDue) {
             uint8_t recover[2] = { s->recoverReason, s->recoverPlayer };
 
@@ -675,6 +1376,7 @@ static void Host_SendOwed(CoopSession* s) {
                 p->levelDue = false;
             }
         }
+        Host_SendAvatar(s, i, p);
     }
 }
 
@@ -683,7 +1385,9 @@ static int Host_JoinedCount(const CoopSession* s) {
     int i;
 
     for (i = 0; i < COOP_NET_MAX_PEERS; i++) {
-        count += s->peers[i].state == PEER_JOINED;
+        if ((s->peers[i].state == PEER_JOINED) && !s->peers[i].spectator) {
+            count++;
+        }
     }
     return count;
 }
@@ -724,34 +1428,75 @@ static void Host_RecoverBegin(CoopSession* s, uint8_t reason, uint8_t player) {
     Host_OweEvent(s, &q);
 }
 
+// A player slot is free for good: its character, name, picture, ship color and ready flag go with it.
+static void Host_ClearSeat(CoopSession* s, int seat) {
+    s->roster.character[seat] = COOP_CHARACTER_NO_PLAYER;
+    if (s->names.name[seat][0] != '\0') { // its name goes with it (#258)
+        s->names.name[seat][0] = '\0';
+        Host_PlayerNamesChanged(s);
+    }
+    s->ready[seat] = 0;
+    Host_AvatarClear(s, seat);
+    Host_ShipClear(s, seat);
+    Host_RoomChanged(s);
+    Host_RosterChanged(s);
+}
+
 // A client that joined is gone. Before the level its slot and its character are free at once, and nothing is kept for
 // its return. In a level a client whose connection timed out keeps both for COOP_SESSION_REJOIN_MS, if the session has
 // an id to come back with; and whoever goes, the others start the level again. With nobody else there is nothing to
-// recover, and the owner ends the session.
+// recover, and the owner ends the session. A split-screen pair owns two seats, and both go or stay together.
 static void Host_Left(CoopSession* s, int peer, CoopSessionEnd end, CoopSessionEvent* ev) {
     bool away = s->started && end == COOP_SESSION_END_TIMEOUT && s->id != 0;
+    Peer* p = &s->peers[peer];
+    uint8_t seats[2];
+    int seatCount = (p->seatCount > 0) ? (int) p->seatCount : 1;
+    int i;
 
-    if (away) {
-        s->away[peer + 1].on = true;
-        s->away[peer + 1].since = s->nowMs;
+    if (p->spectator) {
+        // Follow-up item 1: a spectator holds no seat: nothing to clear or keep, and no recovery.
+        p->spectator = false;
+        Event_Init(ev, COOP_SESSION_EV_LEFT, peer);
+        ev->end = end;
+        ev->spectator = true;
+        ev->text = CoopSession_EndText(ev->end);
+        return;
+    }
+    if (p->seatCount == 0) {
+        seats[0] = (uint8_t) (peer + 1);
     } else {
-        s->roster.character[peer + 1] = COOP_CHARACTER_NO_PLAYER;
-        if (s->names.name[peer + 1][0] != '\0') { // its name goes with it (#258)
-            s->names.name[peer + 1][0] = '\0';
-            Host_PlayerNamesChanged(s);
+        seats[0] = p->seats[0];
+        if (seatCount > 1) {
+            seats[1] = p->seats[1];
         }
-        Host_RosterChanged(s);
+    }
+    if (away) {
+        for (i = 0; i < seatCount; i++) {
+            int seat = seats[i];
+
+            s->away[seat].on = true;
+            s->away[seat].since = s->nowMs;
+            s->away[seat].seats[0] = seats[0];
+            s->away[seat].seats[1] = (uint8_t) ((seatCount > 1) ? seats[1] : 0);
+            s->away[seat].seatCount = (uint8_t) seatCount;
+            s->away[seat].peer = (int8_t) peer;
+        }
+    } else {
+        for (i = 0; i < seatCount; i++) {
+            Host_ClearSeat(s, seats[i]);
+        }
     }
     if (s->started) {
         if (away && s->resume) {
             // Nothing starts again while the slot is kept: the games stand where they are, and the player comes back
             // into the level (Host_Rejoin), or the wait ends (Host_AwayExpiry).
         } else if (Host_JoinedCount(s) > 0 || Host_AnyAway(s)) {
-            Host_RecoverBegin(s, away ? COOP_RECOVER_LOST : COOP_RECOVER_LEFT, (uint8_t) (peer + 1));
+            Host_RecoverBegin(s, away ? COOP_RECOVER_LOST : COOP_RECOVER_LEFT, seats[0]);
         } else {
             s->recovering = false;
         }
     }
+    Host_RoomChanged(s);
     Event_Init(ev, COOP_SESSION_EV_LEFT, peer);
     ev->end = end;
     ev->away = away;
@@ -792,11 +1537,18 @@ static bool Host_Recovery(CoopSession* s, uint32_t nowMs, CoopSessionEvent* ev) 
     }
     for (i = 1; i < COOP_SESSION_PLAYERS; i++) {
         if (s->away[i].on && nowMs - s->away[i].since >= Session_RejoinMs(s)) {
-            s->away[i].on = false;
-            s->roster.character[i] = COOP_CHARACTER_NO_PLAYER;
-            Host_RosterChanged(s);
+            uint8_t seats[2];
+            int count = (s->away[i].seatCount > 0) ? (int) s->away[i].seatCount : 1;
+            int k;
+
+            seats[0] = (s->away[i].seatCount > 0) ? s->away[i].seats[0] : (uint8_t) i;
+            seats[1] = (count > 1) ? s->away[i].seats[1] : 0;
+            for (k = 0; k < count; k++) {
+                s->away[seats[k]].on = false;
+                Host_ClearSeat(s, seats[k]);
+            }
             s->recovering = Host_JoinedCount(s) > 0 || Host_AnyAway(s);
-            Event_Init(ev, COOP_SESSION_EV_LEFT, i - 1);
+            Event_Init(ev, COOP_SESSION_EV_LEFT, (s->away[i].peer >= 0) ? s->away[i].peer : (i - 1));
             ev->end = COOP_SESSION_END_TIMEOUT;
             ev->text = CoopSession_EndText(COOP_SESSION_END_TIMEOUT);
             return true;
@@ -826,13 +1578,22 @@ static bool Host_AwayExpiry(CoopSession* s, uint32_t nowMs, CoopSessionEvent* ev
         if (!s->away[i].on || (nowMs - s->away[i].since) < Session_RejoinMs(s)) {
             continue;
         }
-        s->away[i].on = false;
-        s->roster.character[i] = COOP_CHARACTER_NO_PLAYER;
-        Host_RosterChanged(s);
+        {
+            uint8_t seats[2];
+            int count = (s->away[i].seatCount > 0) ? (int) s->away[i].seatCount : 1;
+            int k;
+
+            seats[0] = (s->away[i].seatCount > 0) ? s->away[i].seats[0] : (uint8_t) i;
+            seats[1] = (count > 1) ? s->away[i].seats[1] : 0;
+            for (k = 0; k < count; k++) {
+                s->away[seats[k]].on = false;
+                Host_ClearSeat(s, seats[k]);
+            }
+        }
         if (Host_JoinedCount(s) > 0 || Host_AnyAway(s)) {
             Host_RecoverBegin(s, COOP_RECOVER_GONE, (uint8_t) i);
         }
-        Event_Init(ev, COOP_SESSION_EV_LEFT, i - 1);
+        Event_Init(ev, COOP_SESSION_EV_LEFT, (s->away[i].peer >= 0) ? s->away[i].peer : (i - 1));
         ev->end = COOP_SESSION_END_TIMEOUT;
         ev->text = CoopSession_EndText(COOP_SESSION_END_TIMEOUT);
         return true;
@@ -857,6 +1618,7 @@ static bool Host_OwedEvent(CoopSession* s, CoopSessionEvent* ev) {
         case COOP_SESSION_EV_JOINED:
             Event_Init(ev, COOP_SESSION_EV_JOINED, q->peer);
             ev->playerIndex = q->player;
+            ev->seatCount = (q->seatCount != 0) ? q->seatCount : 1;
             ev->diff = q->diff;
             ev->rejoined = true;
             ev->resume = q->resume;
@@ -875,6 +1637,9 @@ static bool Host_OwedEvent(CoopSession* s, CoopSessionEvent* ev) {
 
 #define STARTED_TEXT "The level has already started, so nobody can join this game now."
 #define UNKNOWN_TEXT "The host is not running the session this game was in, so it cannot come back to it."
+#define CLOSED_TEXT "The host closed the room to new players."
+#define FULL_TEXT "The room is full, or no wingman is free."
+#define JOIN_CODE_TEXT "This room needs a join code."
 
 static void Host_Refuse(CoopSession* s, int peer, uint32_t reasons, uint32_t nowMs, CoopSessionEvent* ev) {
     Peer* p = &s->peers[peer];
@@ -904,6 +1669,12 @@ static void Host_Refuse(CoopSession* s, int peer, uint32_t reasons, uint32_t now
         snprintf(s->text, sizeof(s->text), "%s", UNKNOWN_TEXT);
     } else if (reasons & COOP_SESSION_REFUSE_STARTED) {
         snprintf(s->text, sizeof(s->text), "%s", STARTED_TEXT);
+    } else if (reasons & COOP_SESSION_REFUSE_CLOSED) {
+        snprintf(s->text, sizeof(s->text), "%s", CLOSED_TEXT);
+    } else if (reasons & COOP_SESSION_REFUSE_FULL) {
+        snprintf(s->text, sizeof(s->text), "%s", FULL_TEXT);
+    } else if (reasons & COOP_SESSION_REFUSE_JOIN_CODE) {
+        snprintf(s->text, sizeof(s->text), "%s", JOIN_CODE_TEXT);
     } else if (reasons == 0) {
         snprintf(s->text, sizeof(s->text), "%s", CoopSession_EndText(COOP_SESSION_END_NO_HANDSHAKE));
     } else {
@@ -926,17 +1697,44 @@ static bool Host_IdentityFits(CoopSession* s, int peer, uint32_t nowMs, CoopSess
     return true;
 }
 
-// The welcome: the player index, the session id, this game's identity. False if it could not go.
-#define WELCOME_HEAD 9
+// Follow-up item 5: HELLO is one flags byte, then the 8-byte join code (zero padded, empty for an open room), then the
+// identity. Both ends read the code with the same strict check: upper-case letters or digits, then zero to the end.
+#define HELLO_HEAD (1 + COOP_SESSION_JOIN_CODE_LEN)
 
-static bool Host_SendWelcome(CoopSession* s, int peer) {
+static bool JoinCode_FromWire(const uint8_t* data, char out[COOP_SESSION_JOIN_CODE_LEN + 1]) {
+    int i;
+    bool ended = false;
+
+    memset(out, 0, COOP_SESSION_JOIN_CODE_LEN + 1);
+    for (i = 0; i < COOP_SESSION_JOIN_CODE_LEN; i++) {
+        uint8_t c = data[i];
+
+        if (c == 0) {
+            ended = true;
+            continue;
+        }
+        if (ended || !(((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9')))) {
+            return false;
+        }
+        out[i] = (char) c;
+    }
+    out[COOP_SESSION_JOIN_CODE_LEN] = '\0';
+    return true;
+}
+
+// The welcome: the first player slot, the session id, the second slot of a split-screen pair (0 for one player),
+// then this game's identity. False if it could not go.
+#define WELCOME_HEAD 10
+
+static bool Host_SendWelcome(CoopSession* s, int peer, uint8_t seat0, uint8_t seat1) {
     uint16_t size;
     int i;
 
-    s->buffer[0] = (uint8_t) (peer + 1);
+    s->buffer[0] = seat0;
     for (i = 0; i < 8; i++) {
         s->buffer[1 + i] = (uint8_t) (s->id >> (8 * i));
     }
+    s->buffer[9] = seat1;
     size = CoopIdentity_Write(&s->local, s->buffer + WELCOME_HEAD, sizeof(s->buffer) - WELCOME_HEAD);
     return size != 0 && s->t->ops->send(s->t, peer, COOP_MSG_SESSION_WELCOME, s->buffer,
                                         (uint16_t) (size + WELCOME_HEAD), COOP_NET_RELIABLE);
@@ -952,18 +1750,45 @@ static uint64_t SessionId_Read(const uint8_t* data) {
     return id;
 }
 
-// SESSION_REJOIN: the session id, the character the player flew, its identity. A player of this session whose slot is
-// kept (or whose old connection still stands: then that one is dropped, as the player says it is dead) gets its
-// character back, in the slot of the connection it came on; if that slot is kept for another player who is away, the
-// two change places. Anyone else is refused: another id as UNKNOWN, a player nothing is kept for as STARTED.
-#define REJOIN_HEAD 9
+// SESSION_REJOIN: the session id, the characters the player flew (one, then a second for a split-screen pair, 0 for
+// one player), its identity. A player of this session whose seats are kept gets them back; if its old connection still
+// stands, that one is dropped, as the player says it is dead. Seats are explicit, not the peer's index. Anyone else
+// is refused: another id as UNKNOWN, characters nothing is kept for as STARTED.
+#define REJOIN_HEAD 10
+
+static int Host_JoinedPeerAt(const CoopSession* s, int seat) {
+    int i, j;
+
+    for (i = 0; i < COOP_NET_MAX_PEERS; i++) {
+        if (s->peers[i].state != PEER_JOINED) {
+            continue;
+        }
+        for (j = 0; j < (int) s->peers[i].seatCount; j++) {
+            if (s->peers[i].seats[j] == seat) {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
+static int Host_AwaySeatOf(const CoopSession* s, uint8_t character) {
+    int i;
+
+    for (i = 1; i < COOP_SESSION_PLAYERS; i++) {
+        if ((s->roster.character[i] == character) && (s->away[i].on || Host_JoinedPeerAt(s, i) >= 0)) {
+            return i;
+        }
+    }
+    return 0;
+}
 
 static void Host_Rejoin(CoopSession* s, int peer, const CoopNetEvent* net, uint32_t nowMs, CoopSessionEvent* ev) {
-    Queued q = { COOP_SESSION_EV_JOINED, (int8_t) peer, 0, 0, (uint8_t) (peer + 1), false, 0 };
+    Queued q = { COOP_SESSION_EV_JOINED, (int8_t) peer, 0, 0, 0, false, 0, 0 };
     uint32_t refuse = 0;
-    uint8_t character = 0;
-    int target = peer + 1;
-    int slot = 0;
+    uint8_t character2 = 0;
+    uint8_t seats[2] = { 0, 0 };
+    int seatCount = 1;
     int i;
 
     if (net->size < REJOIN_HEAD ||
@@ -974,87 +1799,240 @@ static void Host_Rejoin(CoopSession* s, int peer, const CoopNetEvent* net, uint3
     } else if (!s->started || s->id == 0 || SessionId_Read(net->data) != s->id) {
         refuse = COOP_SESSION_REFUSE_UNKNOWN;
     } else {
-        character = net->data[8];
-        for (i = 1; i < COOP_SESSION_PLAYERS; i++) {
-            // A byte that is no wingman finds nobody: a free slot, which holds 0, is no player's and is refused below.
-            if (s->roster.character[i] == character) {
-                slot = i;
-            }
+        character2 = net->data[9];
+        seatCount = (character2 != 0) ? 2 : 1;
+        seats[0] = (uint8_t) Host_AwaySeatOf(s, net->data[8]);
+        if (seatCount == 2) {
+            seats[1] = (uint8_t) Host_AwaySeatOf(s, character2);
         }
-        if (slot != 0 && !s->away[slot].on && s->peers[slot - 1].state == PEER_JOINED) {
-            Queued left = { COOP_SESSION_EV_LEFT, (int8_t) (slot - 1), COOP_SESSION_END_TIMEOUT, 0, 0, true, 0 };
-
-            s->t->ops->disconnect(s->t, slot - 1);
-            s->peers[slot - 1].state = PEER_FREE;
-            s->away[slot].on = true;
-            s->away[slot].since = nowMs;
-            Host_OweEvent(s, &left);
-            if (!s->resume) {
-                Host_RecoverBegin(s, COOP_RECOVER_LOST, (uint8_t) slot);
-            }
-        }
-        if (slot == 0 || !s->away[slot].on) {
+        if ((seats[0] == 0) || (seatCount == 2 && ((seats[1] == 0) || (seats[1] == seats[0])))) {
             refuse = COOP_SESSION_REFUSE_STARTED;
         }
     }
-    if (refuse != 0 || !Host_SendWelcome(s, peer)) {
+    if (refuse != 0) {
         Host_Refuse(s, peer, refuse, nowMs, ev);
         return;
     }
-    // A game that came back in the slot it had can go on where it was; one that took another slot cannot, as the games
-    // number their players by slot.
-    q.resume = s->resume && !s->recovering && (slot == target);
-    if (slot != target) {
-        uint8_t other = s->roster.character[target];
-        Away kept = s->away[target];
+    // An old connection that still stands for these seats is dropped, as the player says it is dead.
+    for (i = 0; i < seatCount; i++) {
+        int oldPeer = Host_JoinedPeerAt(s, seats[i]);
 
-        char swap[COOP_NAME_MAX + 1];
+        if (oldPeer >= 0) {
+            Queued left = { COOP_SESSION_EV_LEFT, (int8_t) oldPeer, COOP_SESSION_END_TIMEOUT, 0, 0, true, 0, 0 };
+            uint8_t oldSeats[2];
+            int oldCount = (int) s->peers[oldPeer].seatCount;
+            int k;
 
-        s->roster.character[target] = character;
-        s->roster.character[slot] = other;
-        s->away[slot] = kept;
-        // A name goes with its player (#258).
-        memcpy(swap, s->names.name[target], sizeof(swap));
-        memcpy(s->names.name[target], s->names.name[slot], sizeof(swap));
-        memcpy(s->names.name[slot], swap, sizeof(swap));
+            oldSeats[0] = s->peers[oldPeer].seats[0];
+            oldSeats[1] = (oldCount > 1) ? s->peers[oldPeer].seats[1] : 0;
+            s->t->ops->disconnect(s->t, oldPeer);
+            s->peers[oldPeer].state = PEER_FREE;
+            for (k = 0; k < oldCount; k++) {
+                int seat = oldSeats[(k < 2) ? k : 0];
+
+                s->away[seat].on = true;
+                s->away[seat].since = nowMs;
+                s->away[seat].seats[0] = oldSeats[0];
+                s->away[seat].seats[1] = (uint8_t) ((oldCount > 1) ? oldSeats[1] : 0);
+                s->away[seat].seatCount = (uint8_t) oldCount;
+                s->away[seat].peer = (int8_t) oldPeer;
+            }
+            Host_OweEvent(s, &left);
+            if (!s->resume) {
+                Host_RecoverBegin(s, COOP_RECOVER_LOST, oldSeats[0]);
+            }
+            break;
+        }
     }
-    s->away[target].on = false;
+    if (!Host_SendWelcome(s, peer, seats[0], (seatCount == 2) ? seats[1] : 0)) {
+        Host_Refuse(s, peer, 0, nowMs, ev);
+        return;
+    }
+    // The seats kept for the player are the same ones; with resume on, the game can go on where it was.
+    q.resume = s->resume && !s->recovering;
+    q.peer = (int8_t) peer;
+    q.player = seats[0];
+    q.seatCount = (uint8_t) seatCount;
+    for (i = 0; i < seatCount; i++) {
+        s->away[seats[i]].on = false;
+    }
     s->peers[peer].state = PEER_JOINED;
+    s->peers[peer].seatCount = (uint8_t) seatCount;
+    s->peers[peer].seats[0] = seats[0];
+    s->peers[peer].seats[1] = (uint8_t) ((seatCount == 2) ? seats[1] : 0);
     Host_PlayerNamesChanged(s); // the new connection starts from no names at all (#258)
-    Host_RosterChanged(s);
-    if (s->resume && !s->recovering && !q.resume) {
-        Host_RecoverBegin(s, COOP_RECOVER_LOST, (uint8_t) target); // another slot: the level starts again
+    if (CoopSessionShips_Any(&s->ships)) {
+        Host_ShipsChanged(s);
     }
+    Host_AvatarsTo(s, peer); // and from no pictures: it is owed every picture there is
+    Host_RoomChanged(s);
+    Host_RosterChanged(s);
     Host_OweEvent(s, &q);
     Host_OwedEvent(s, ev);
+}
+
+// Player seats of clients joined or on their way in, other than exceptPeer: what the room's player limit counts.
+static int Host_BusySeats(const CoopSession* s, int exceptPeer) {
+    int count = 0;
+    int i;
+
+    for (i = 0; i < COOP_NET_MAX_PEERS; i++) {
+        if (i == exceptPeer) {
+            continue;
+        }
+        if (s->peers[i].state == PEER_JOINED) {
+            count += (s->peers[i].seatCount > 0) ? (int) s->peers[i].seatCount : 1;
+        } else if (s->peers[i].state == PEER_WAIT_HELLO) {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+// The first `want` player slots (1 to 3) that nobody owns: not joined, not kept for an away player.
+static int Host_FreeSeats(const CoopSession* s, int want, uint8_t* out) {
+    int count = 0;
+    int i;
+
+    for (i = 1; i < COOP_SESSION_PLAYERS && count < want; i++) {
+        if ((s->roster.character[i] == COOP_CHARACTER_NO_PLAYER) && !s->away[i].on) {
+            out[count++] = (uint8_t) i;
+        }
+    }
+    return count;
+}
+
+// The first `want` wingmen no player holds; returns how many it found.
+static int Host_FreeWingmen(const CoopSession* s, int want, uint8_t* out) {
+    static const uint8_t order[3] = { COOP_CHARACTER_FALCO, COOP_CHARACTER_SLIPPY, COOP_CHARACTER_PEPPY };
+    int count = 0;
+    int c;
+    int i;
+
+    for (c = 0; c < 3 && count < want; c++) {
+        bool used = false;
+
+        for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+            if (s->roster.character[i] == order[c]) {
+                used = true;
+            }
+        }
+        if (!used) {
+            out[count++] = order[c];
+        }
+    }
+    return count;
 }
 
 static void Host_Hello(CoopSession* s, int peer, const CoopNetEvent* net, uint32_t nowMs, CoopSessionEvent* ev) {
     Peer* p = &s->peers[peer];
     uint32_t diff;
+    uint8_t flags;
+    char code[COOP_SESSION_JOIN_CODE_LEN + 1];
+    bool pair;
+    bool late;
+    int want;
+    uint8_t freeSeats[2] = { 0, 0 };
+    uint8_t freeChars[2] = { COOP_CHARACTER_UNPICKED, COOP_CHARACTER_UNPICKED };
+    int k;
 
-    if (!Identity_ReadAll(&p->identity, net->data, net->size)) {
+    if (net->size < HELLO_HEAD) {
         Host_Refuse(s, peer, COOP_SESSION_REFUSE_MALFORMED, nowMs, ev);
         return;
     }
-    if (s->started) {
+    flags = net->data[0];
+    if ((flags & ~3u) != 0 || ((flags & 3u) == 3u) || !JoinCode_FromWire(net->data + 1, code) ||
+        !Identity_ReadAll(&p->identity, net->data + HELLO_HEAD, (uint16_t) (net->size - HELLO_HEAD))) {
+        Host_Refuse(s, peer, COOP_SESSION_REFUSE_MALFORMED, nowMs, ev);
+        return;
+    }
+    if ((s->joinCode[0] != '\0') && (strcmp(code, s->joinCode) != 0)) {
+        Host_Refuse(s, peer, COOP_SESSION_REFUSE_JOIN_CODE, nowMs, ev);
+        return;
+    }
+    pair = (flags & 1u) != 0;
+    want = pair ? 2 : 1;
+    if (s->closed) {
+        Host_Refuse(s, peer, COOP_SESSION_REFUSE_CLOSED, nowMs, ev);
+        return;
+    }
+    if (flags & 2u) {
+        // Follow-up item 1: a live spectator takes no seat, so it may join after the start and needs no wingman.
+        if (!Host_IdentityFits(s, peer, nowMs, ev, &diff)) {
+            return;
+        }
+        if (!Host_SendWelcome(s, peer, 0, 0)) {
+            Host_Refuse(s, peer, 0, nowMs, ev);
+            return;
+        }
+        p->state = PEER_JOINED;
+        p->spectator = true;
+        p->seatCount = 0;
+        p->namesDue = PlayerNames_Any(&s->names);
+        p->shipsDue = CoopSessionShips_Any(&s->ships);
+        Host_AvatarsTo(s, peer);
+        Host_RoomChanged(s);
+        Host_RosterChanged(s);
+        Event_Init(ev, COOP_SESSION_EV_JOINED, peer);
+        ev->playerIndex = 0;
+        ev->seatCount = 0;
+        ev->diff = diff;
+        CoopIdentity_Describe(diff, &s->local, &p->identity, s->text, sizeof(s->text));
+        ev->text = s->text;
+        return;
+    }
+    if (s->started && !s->lateJoin) {
         Host_Refuse(s, peer, COOP_SESSION_REFUSE_STARTED, nowMs, ev);
         return;
+    }
+    if ((Host_BusySeats(s, peer) + want) >= (int) CoopSession_MaxPlayers(s)) {
+        Host_Refuse(s, peer, COOP_SESSION_REFUSE_FULL, nowMs, ev);
+        return;
+    }
+    if (Host_FreeSeats(s, want, freeSeats) < want) {
+        Host_Refuse(s, peer, COOP_SESSION_REFUSE_FULL, nowMs, ev);
+        return;
+    }
+    late = s->started;
+    if (late) {
+        // A late player needs its own free seats and free wingmen; seats kept for a player who is away stay theirs.
+        if (Host_FreeWingmen(s, want, freeChars) < want) {
+            Host_Refuse(s, peer, COOP_SESSION_REFUSE_FULL, nowMs, ev);
+            return;
+        }
     }
     if (!Host_IdentityFits(s, peer, nowMs, ev, &diff)) {
         return;
     }
 
-    if (!Host_SendWelcome(s, peer)) {
+    if (!Host_SendWelcome(s, peer, freeSeats[0], (want == 2) ? freeSeats[1] : 0)) {
         Host_Refuse(s, peer, 0, nowMs, ev);
         return;
     }
     p->state = PEER_JOINED;
-    s->roster.character[peer + 1] = COOP_CHARACTER_UNPICKED;
+    p->seatCount = (uint8_t) want;
+    p->seats[0] = freeSeats[0];
+    p->seats[1] = (uint8_t) ((want == 2) ? freeSeats[1] : 0);
+    for (k = 0; k < want; k++) {
+        s->roster.character[freeSeats[k]] = late ? freeChars[k] : COOP_CHARACTER_UNPICKED;
+    }
     p->namesDue = PlayerNames_Any(&s->names); // a new client starts from no names at all (#258)
+    if (CoopSessionShips_Any(&s->ships)) {
+        p->shipsDue = true; // and from Standard ship colors
+    }
+    Host_AvatarsTo(s, peer);                 // nor any pictures: it is owed every picture there is
+    Host_RoomChanged(s);
     Host_RosterChanged(s);
+    if (late) {
+        // The level starts again for everyone; the new player takes the new save and level start without a RECOVER.
+        if (!s->recovering) {
+            Host_RecoverBegin(s, COOP_RECOVER_LATE_JOIN, freeSeats[0]);
+        }
+        s->peers[peer].recoverDue = false;
+    }
     Event_Init(ev, COOP_SESSION_EV_JOINED, peer);
-    ev->playerIndex = (uint8_t) (peer + 1);
+    ev->playerIndex = freeSeats[0];
+    ev->seatCount = (uint8_t) want;
     ev->diff = diff;
     CoopIdentity_Describe(diff, &s->local, &p->identity, s->text, sizeof(s->text));
     ev->text = s->text;
@@ -1067,7 +2045,7 @@ static bool Host_Tick(CoopSession* s, uint32_t nowMs, CoopSessionEvent* ev) {
     for (i = 0; i < COOP_NET_MAX_PEERS; i++) {
         Peer* p = &s->peers[i];
 
-        if (p->state == PEER_REFUSED) {
+        if ((p->state == PEER_REFUSED) || (p->state == PEER_REMOVING)) {
             CoopNetStats stats;
             bool delivered = s->t->ops->stats(s->t, i, &stats) && stats.pending == 0;
 
@@ -1085,46 +2063,172 @@ static bool Host_Tick(CoopSession* s, uint32_t nowMs, CoopSessionEvent* ev) {
 }
 
 // A character someone else holds, Fox included, is refused and the client stays; one it cannot have sent means a broken
-// peer, as with a hello that cannot be read. True if ev was filled in.
+// peer, as with a hello that cannot be read. One byte pair: player slot, character. The slot has to be one the peer
+// owns. True if ev was filled in.
 static bool Host_Pick(CoopSession* s, int peer, const CoopNetEvent* net, CoopSessionEvent* ev) {
     Peer* p = &s->peers[peer];
+    int slot;
+    uint8_t character;
     int i;
 
-    if (!Character_Read(net)) {
+    if (net->size != 2 || net->data[1] < COOP_CHARACTER_FOX || net->data[1] >= COOP_CHARACTER_COUNT ||
+        !Host_PeerOwnsSeat(s, peer, net->data[0])) {
         s->t->ops->disconnect(s->t, peer);
         p->state = PEER_FREE;
         Host_Left(s, peer, COOP_SESSION_END_BAD_MESSAGE, ev);
         return true;
     }
-    if (s->roster.character[peer + 1] == net->data[0]) {
+    slot = net->data[0];
+    character = net->data[1];
+    if (s->roster.character[slot] == character) {
         return false;
     }
     for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
-        if (s->roster.character[i] == net->data[0]) {
-            p->refusedPick = net->data[0];
-            Event_PickRefused(s, peer, net->data[0], ev);
+        if (s->roster.character[i] == character) {
+            p->refusedPick = character;
+            Event_PickRefused(s, peer, character, ev);
             return true;
         }
     }
-    s->roster.character[peer + 1] = net->data[0];
+    s->roster.character[slot] = character;
     Host_RosterChanged(s);
     return Host_RosterEvent(s, ev);
 }
 
-// A client's own name (#258). One for another slot or one that does not hold to the rule means a broken peer, as a pick
-// it cannot have sent does. True if ev was filled in.
-static bool Host_PlayerName(CoopSession* s, int peer, const CoopNetEvent* net, CoopSessionEvent* ev) {
-    CoopSessionNames got;
+// Follow-up item 9: a client's ready state. Every byte is 0 or 1; its own seats are all the same, and slots it does
+// not own must be 0. True if ev was filled in.
+static bool Host_PlayerReady(CoopSession* s, int peer, const CoopNetEvent* net, CoopSessionEvent* ev) {
+    Peer* p = &s->peers[peer];
+    int i;
+    int value = -1;
+    bool changed = false;
 
-    if (!PlayerNames_Read(net->data, net->size, peer + 1, 1, &got)) {
+    if (net->size != COOP_SESSION_PLAYERS) {
+        goto bad;
+    }
+    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        if (net->data[i] > 1) {
+            goto bad;
+        }
+        if (Host_PeerOwnsSeat(s, peer, i)) {
+            if ((value >= 0) && (value != net->data[i])) {
+                goto bad;
+            }
+            value = net->data[i];
+        } else if (net->data[i] != 0) {
+            goto bad;
+        }
+    }
+    if (value < 0) {
+        goto bad;
+    }
+    for (i = 0; i < (int) p->seatCount; i++) {
+        int seat = p->seats[i];
+
+        if (s->ready[seat] != (uint8_t) value) {
+            s->ready[seat] = (uint8_t) value;
+            changed = true;
+        }
+    }
+    if (changed) {
+        Host_RoomChanged(s);
+    }
+    return false;
+bad:
+    s->t->ops->disconnect(s->t, peer);
+    s->peers[peer].state = PEER_FREE;
+    Host_Left(s, peer, COOP_SESSION_END_BAD_MESSAGE, ev);
+    return true;
+}
+
+// A client's own ship color, for one slot it owns (follow-up item 11: each seat has its own scheme). One for a slot
+// it does not own or a scheme there is not means a broken peer, as a pick it cannot have sent does. True if ev was
+// filled in.
+static bool Host_PlayerShip(CoopSession* s, int peer, const CoopNetEvent* net, CoopSessionEvent* ev) {
+    int seat;
+
+    if (net->size != 2 || !Host_PeerOwnsSeat(s, peer, net->data[0]) || net->data[1] >= COOP_SHIP_SCHEME_COUNT) {
         s->t->ops->disconnect(s->t, peer);
         s->peers[peer].state = PEER_FREE;
         Host_Left(s, peer, COOP_SESSION_END_BAD_MESSAGE, ev);
         return true;
     }
-    if (strcmp(s->names.name[peer + 1], got.name[peer + 1]) != 0) {
-        memcpy(s->names.name[peer + 1], got.name[peer + 1], sizeof(got.name[peer + 1]));
+    seat = net->data[0];
+    if (s->ships.scheme[seat] != net->data[1]) {
+        s->ships.scheme[seat] = net->data[1];
+        Host_ShipsChanged(s);
+    }
+    return false;
+}
+
+// A client's own name (#258), for any one slot it owns (follow-up item 6: each seat has its own name). One for a slot
+// it does not own or one that does not hold to the rule means a broken peer, as a pick it cannot have sent does. True
+// if ev was filled in.
+static bool Host_PlayerName(CoopSession* s, int peer, const CoopNetEvent* net, CoopSessionEvent* ev) {
+    CoopSessionNames got;
+    int seat;
+
+    if ((net->size < 3) || (net->data[0] != 1) || (net->data[1] >= COOP_SESSION_PLAYERS) ||
+        !Host_PeerOwnsSeat(s, peer, net->data[1]) ||
+        !PlayerNames_Read(net->data, net->size, net->data[1], 1, &got)) {
+        s->t->ops->disconnect(s->t, peer);
+        s->peers[peer].state = PEER_FREE;
+        Host_Left(s, peer, COOP_SESSION_END_BAD_MESSAGE, ev);
+        return true;
+    }
+    seat = net->data[1];
+    if (strcmp(s->names.name[seat], got.name[seat]) != 0) {
+        memcpy(s->names.name[seat], got.name[seat], sizeof(s->names.name[seat]));
         Host_PlayerNamesChanged(s);
+    }
+    return false;
+}
+
+// A client's own picture, for any one slot it owns (follow-up item 6: each seat has its own picture). One chunk at a
+// time on the reliable lane; an unreadable chunk, a chunk for a slot the peer does not own, or one out of place
+// means a broken peer, as a pick it cannot have sent does. True if ev was filled in.
+static bool Host_PlayerAvatar(CoopSession* s, int peer, const CoopNetEvent* net, CoopSessionEvent* ev) {
+    Peer* p = &s->peers[peer];
+    uint8_t player;
+    uint8_t chunk;
+    uint8_t count;
+    const uint8_t* payload;
+    uint16_t payloadSize;
+
+    if ((net->size < 3) || (net->data[0] >= COOP_SESSION_PLAYERS) || !Host_PeerOwnsSeat(s, peer, net->data[0]) ||
+        !Avatar_ChunkRead(net->data, net->size, net->data[0], &chunk, &count, &payload, &payloadSize) ||
+        ((count != 0) && (chunk != 0) && ((chunk != p->avatarRecvChunk) || (net->data[0] != p->avatarRecvPlayer)))) {
+        s->t->ops->disconnect(s->t, peer);
+        s->peers[peer].state = PEER_FREE;
+        Host_Left(s, peer, COOP_SESSION_END_BAD_MESSAGE, ev);
+        return true;
+    }
+    player = net->data[0];
+    if (count == 0) {
+        p->avatarRecvChunk = 0;
+        p->avatarRecvPlayer = 0;
+        Host_AvatarClear(s, player);
+        return false;
+    }
+    if (chunk == 0) {
+        memcpy(p->avatarRecv, payload, payloadSize);
+        p->avatarRecvPlayer = player;
+        p->avatarRecvChunk = 1;
+    } else {
+        memcpy(p->avatarRecv + chunk * COOP_SESSION_AVATAR_CHUNK, payload, payloadSize);
+        p->avatarRecvChunk++;
+    }
+    if (p->avatarRecvChunk == COOP_SESSION_AVATAR_CHUNKS) {
+        bool changed = !s->avatars.present[player] ||
+                       (memcmp(s->avatars.rgb[player], p->avatarRecv, COOP_AVATAR_BYTES) != 0);
+
+        p->avatarRecvChunk = 0;
+        p->avatarRecvPlayer = 0;
+        if (changed) {
+            memcpy(s->avatars.rgb[player], p->avatarRecv, COOP_AVATAR_BYTES);
+            s->avatars.present[player] = true;
+            Host_AvatarChanged(s, player);
+        }
     }
     return false;
 }
@@ -1134,7 +2238,10 @@ static bool Host_PlayerName(CoopSession* s, int peer, const CoopNetEvent* net, C
 bool CoopSession_Kick(CoopSession* s, int peer, uint32_t nowMs) {
     Queued left = { COOP_SESSION_EV_LEFT, (int8_t) peer, COOP_SESSION_END_TIMEOUT, 0, 0, false, 0 };
     bool away;
-    int slot;
+    Peer* p;
+    uint8_t seats[2];
+    int seatCount;
+    int i;
 
     if (!s->isHost || !s->started || peer < 0 || peer >= COOP_NET_MAX_PEERS || s->peers[peer].state != PEER_JOINED ||
         (s->id == 0 && Host_JoinedCount(s) < 2 && !Host_AnyAway(s))) {
@@ -1142,30 +2249,131 @@ bool CoopSession_Kick(CoopSession* s, int peer, uint32_t nowMs) {
     }
     nowMs = Session_Clock(s, nowMs);
     away = s->id != 0;
-    slot = peer + 1;
+    p = &s->peers[peer];
+    seatCount = (p->seatCount > 0) ? (int) p->seatCount : 1;
+    seats[0] = (p->seatCount > 0) ? p->seats[0] : (uint8_t) (peer + 1);
+    seats[1] = (seatCount > 1) ? p->seats[1] : 0;
     s->t->ops->disconnect(s->t, peer);
-    s->peers[peer].state = PEER_FREE;
+    p->state = PEER_FREE;
     if (away) {
-        s->away[slot].on = true;
-        s->away[slot].since = nowMs;
-    } else {
-        s->roster.character[slot] = COOP_CHARACTER_NO_PLAYER;
-        if (s->names.name[slot][0] != '\0') { // its name goes with it (#258)
-            s->names.name[slot][0] = '\0';
-            Host_PlayerNamesChanged(s);
+        for (i = 0; i < seatCount; i++) {
+            int seat = seats[i];
+
+            s->away[seat].on = true;
+            s->away[seat].since = nowMs;
+            s->away[seat].seats[0] = seats[0];
+            s->away[seat].seats[1] = seats[1];
+            s->away[seat].seatCount = (uint8_t) seatCount;
+            s->away[seat].peer = (int8_t) peer;
         }
-        Host_RosterChanged(s);
+    } else {
+        for (i = 0; i < seatCount; i++) {
+            Host_ClearSeat(s, seats[i]);
+        }
     }
     left.away = away;
     Host_OweEvent(s, &left);
     if (!(away && s->resume)) { // a session that resumes waits for the player instead (Host_Left)
-        Host_RecoverBegin(s, away ? COOP_RECOVER_LOST : COOP_RECOVER_LEFT, (uint8_t) slot);
+        Host_RecoverBegin(s, away ? COOP_RECOVER_LOST : COOP_RECOVER_LEFT, seats[0]);
+    }
+    return true;
+}
+
+bool CoopSession_RemovePlayer(CoopSession* s, int player, uint32_t nowMs) {
+    Queued left = { COOP_SESSION_EV_LEFT, 0, COOP_SESSION_END_REMOVED, 0, 0, false, 0 };
+    uint8_t seats[2] = { 0, 0 };
+    int seatCount = 1;
+    int peer = -1;
+    int i;
+
+    if (!s->isHost || (player < 1) || (player >= COOP_SESSION_PLAYERS)) {
+        return false;
+    }
+    peer = CoopSession_PlayerPeer(s, player);
+    if (peer >= 0) {
+        Peer* p = &s->peers[peer];
+
+        seatCount = (p->seatCount > 0) ? (int) p->seatCount : 1;
+        seats[0] = (p->seatCount > 0) ? p->seats[0] : (uint8_t) player;
+        seats[1] = (seatCount > 1) ? p->seats[1] : 0;
+    } else if (s->away[player].on) {
+        seatCount = (s->away[player].seatCount > 0) ? (int) s->away[player].seatCount : 1;
+        seats[0] = (s->away[player].seatCount > 0) ? s->away[player].seats[0] : (uint8_t) player;
+        seats[1] = (seatCount > 1) ? s->away[player].seats[1] : 0;
+        left.peer = (int8_t) (player - 1);
+    } else {
+        return false;
+    }
+    nowMs = Session_Clock(s, nowMs);
+    if (peer >= 0) {
+        uint8_t message = 0; // 0: removed by the host
+
+        left.peer = (int8_t) peer;
+        if (s->peers[peer].state == PEER_JOINED) {
+            if (s->t->ops->send(s->t, peer, COOP_MSG_SESSION_REMOVE, &message, 1, COOP_NET_RELIABLE)) {
+                s->peers[peer].state = PEER_REMOVING;
+                s->peers[peer].since = nowMs;
+            } else {
+                s->t->ops->disconnect(s->t, peer);
+                s->peers[peer].state = PEER_FREE;
+            }
+        }
+    }
+    for (i = 0; i < seatCount; i++) {
+        s->away[seats[i]].on = false;
+        Host_ClearSeat(s, seats[i]);
+    }
+    Host_OweEvent(s, &left);
+    if (s->started) {
+        if (Host_JoinedCount(s) > 0 || Host_AnyAway(s)) {
+            if (!s->recovering) {
+                Host_RecoverBegin(s, COOP_RECOVER_LEFT, seats[0]);
+            }
+        } else {
+            s->recovering = false;
+        }
     }
     return true;
 }
 
 void CoopSession_SetResume(CoopSession* s, bool on) {
     s->resume = s->isHost && on;
+}
+
+bool CoopSession_SetMaxPlayers(CoopSession* s, uint8_t players) {
+    if (!s->isHost || players < COOP_SESSION_MIN_PLAYERS || players > COOP_SESSION_PLAYERS) {
+        return false;
+    }
+    s->maxPlayers = players;
+    return true;
+}
+
+uint8_t CoopSession_MaxPlayers(const CoopSession* s) {
+    return (s->maxPlayers >= COOP_SESSION_MIN_PLAYERS) ? s->maxPlayers : (uint8_t) COOP_SESSION_PLAYERS;
+}
+
+bool CoopSession_SetLateJoin(CoopSession* s, bool on) {
+    if (!s->isHost) {
+        return false;
+    }
+    s->lateJoin = on;
+    return true;
+}
+
+bool CoopSession_LateJoin(const CoopSession* s) {
+    return s->isHost && s->lateJoin;
+}
+
+bool CoopSession_SetClosed(CoopSession* s, bool closed) {
+    if (!s->isHost) {
+        return false;
+    }
+    s->closed = closed;
+    return true;
+}
+
+bool CoopSession_IsClosed(const CoopSession* s) {
+    return s->isHost && s->closed;
 }
 
 bool CoopSession_IsAway(const CoopSession* s, int32_t player) {
@@ -1259,6 +2467,24 @@ static bool Host_Poll(CoopSession* s, uint32_t nowMs, CoopSessionEvent* ev) {
                     }
                     break;
                 }
+                if (p->state == PEER_JOINED && net.msgId == COOP_MSG_SESSION_AVATAR) {
+                    if (Host_PlayerAvatar(s, net.peer, &net, ev)) {
+                        return true;
+                    }
+                    break;
+                }
+                if (p->state == PEER_JOINED && net.msgId == COOP_MSG_SESSION_SHIP) {
+                    if (Host_PlayerShip(s, net.peer, &net, ev)) {
+                        return true;
+                    }
+                    break;
+                }
+                if (p->state == PEER_JOINED && net.msgId == COOP_MSG_SESSION_READY) {
+                    if (Host_PlayerReady(s, net.peer, &net, ev)) {
+                        return true;
+                    }
+                    break;
+                }
                 if (p->state == PEER_JOINED && net.msgId >= COOP_MSG_SESSION_END) {
                     Event_Init(ev, COOP_SESSION_EV_MESSAGE, net.peer);
                     ev->msgId = net.msgId;
@@ -1292,11 +2518,17 @@ static void Client_Broken(CoopSession* s, CoopSessionEvent* ev) {
 
 // True if data is a roster this client can be part of: Fox at player 0, everyone else free, without a character or a
 // wingman, no wingman twice, and our own slot taken.
-static bool Roster_Valid(const uint8_t* data, uint16_t size, uint8_t self) {
+static bool Roster_Valid(const uint8_t* data, uint16_t size, uint32_t selfMask, bool spectator) {
     int i, j;
 
-    if (size != COOP_SESSION_PLAYERS || data[0] != COOP_CHARACTER_FOX || data[self] == COOP_CHARACTER_NO_PLAYER) {
+    if (size != COOP_SESSION_PLAYERS || data[0] != COOP_CHARACTER_FOX || (!spectator && selfMask == 0) ||
+        (spectator && selfMask != 0)) {
         return false;
+    }
+    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        if ((selfMask & (1u << i)) && (data[i] == COOP_CHARACTER_NO_PLAYER)) {
+            return false;
+        }
     }
     for (i = 1; i < COOP_SESSION_PLAYERS; i++) {
         if (data[i] == COOP_CHARACTER_FOX || data[i] >= COOP_CHARACTER_COUNT) {
@@ -1313,12 +2545,12 @@ static bool Roster_Valid(const uint8_t* data, uint16_t size, uint8_t self) {
 
 // True if data is a level start this client can enter: a level there is, and a roster as above in which everyone
 // holds a character, as the host starts no other way.
-static bool LevelStart_Valid(const uint8_t* data, uint16_t size, uint8_t self) {
+static bool LevelStart_Valid(const uint8_t* data, uint16_t size, uint32_t selfMask, bool spectator) {
     const uint8_t* roster = data + LEVEL_START_HEAD;
     int i;
 
     if (size != LEVEL_START_SIZE || data[0] >= COOP_LEVEL_START_LEVELS || data[2] == 0 ||
-        !Roster_Valid(roster, COOP_SESSION_PLAYERS, self)) {
+        !Roster_Valid(roster, COOP_SESSION_PLAYERS, selfMask, spectator)) {
         return false;
     }
     for (i = 1; i < COOP_SESSION_PLAYERS; i++) {
@@ -1345,7 +2577,7 @@ static bool Client_Save(CoopSession* s, const CoopNetEvent* net, CoopSessionEven
 // The run number counts the level starts of a session: the first one this session object takes may be any but 0 (a
 // client that came back has missed some), every later one is the next.
 static void Client_LevelStart(CoopSession* s, const CoopNetEvent* net, CoopSessionEvent* ev) {
-    if (!s->saveHeld || !LevelStart_Valid(net->data, net->size, s->player) ||
+    if (!s->saveHeld || !LevelStart_Valid(net->data, net->size, Client_SelfMask(s), s->spectator) ||
         (s->started && net->data[2] != (uint8_t) (s->level.run + 1) && !(s->level.run == 255 && net->data[2] == 1))) {
         Client_Broken(s, ev);
         return;
@@ -1371,13 +2603,23 @@ static void Client_Recover(CoopSession* s, const CoopNetEvent* net, uint32_t now
     Event_Recover(s, net->data[0], net->data[1], ev);
 }
 
+// SESSION_REMOVE: the host removed this player from the room. A bad message ends the session as a broken host does.
+static void Client_Removed(CoopSession* s, const CoopNetEvent* net, CoopSessionEvent* ev) {
+    if (net->size != 1) {
+        Client_Broken(s, ev);
+        return;
+    }
+    s->t->ops->disconnect(s->t, 0);
+    Client_End(s, COOP_SESSION_END_REMOVED, ev);
+}
+
 // True while a save and a level start are due: before the first level, and after SESSION_RECOVER.
 static bool Client_LevelOpen(const CoopSession* s) {
     return !s->started || s->recoverHeard;
 }
 
 static void Client_Roster(CoopSession* s, const CoopNetEvent* net, CoopSessionEvent* ev) {
-    if (!Roster_Valid(net->data, net->size, s->player)) {
+    if (!Roster_Valid(net->data, net->size, Client_SelfMask(s), s->spectator)) {
         Client_Broken(s, ev);
         return;
     }
@@ -1397,20 +2639,213 @@ static bool Client_PlayerNames(CoopSession* s, const CoopNetEvent* net, CoopSess
     return false;
 }
 
+// The host's list of ship colors: one byte per player slot. A bad size or scheme ends the session. True if ev was
+// filled in.
+static bool Client_SessionShips(CoopSession* s, const CoopNetEvent* net, CoopSessionEvent* ev) {
+    int i;
+
+    if (net->size != COOP_SESSION_PLAYERS) {
+        Client_Broken(s, ev);
+        return true;
+    }
+    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        if (net->data[i] >= COOP_SHIP_SCHEME_COUNT) {
+            Client_Broken(s, ev);
+            return true;
+        }
+    }
+    memcpy(s->ships.scheme, net->data, COOP_SESSION_PLAYERS);
+    if (s->client == CLIENT_ACTIVE) {
+        int k;
+
+        for (k = 0; k < (int) s->selfCount; k++) {
+            s->ships.scheme[s->selfSeats[k]] = s->ownShip[k]; // our own pick stays shown while the host catches up
+        }
+    }
+    return false;
+}
+
+// Our own ship colors, per local seat, owed to the host from the welcome on while one differs from what the host
+// holds for us, which starts as Standard; a full window keeps it owed. One seat per poll.
+static void Client_SendShip(CoopSession* s) {
+    uint8_t data[2];
+    int local;
+
+    for (local = 0; local < (int) s->selfCount && local < 2; local++) {
+        if (s->ownShip[local] == s->sentShip[local]) {
+            continue;
+        }
+        data[0] = s->selfSeats[local];
+        data[1] = s->ownShip[local];
+        if (s->t->ops->send(s->t, 0, COOP_MSG_SESSION_SHIP, data, sizeof(data), COOP_NET_RELIABLE)) {
+            s->sentShip[local] = s->ownShip[local];
+        }
+        return;
+    }
+}
+
+// The host's picture transfer: chunks in order on the reliable lane, a clear is count 0. A chunk out of place or a
+// malformed message ends the session as a name list that cannot be read does. True if ev was filled in.
+static bool Client_SessionAvatar(CoopSession* s, const CoopNetEvent* net, CoopSessionEvent* ev) {
+    uint8_t player;
+    uint8_t chunk;
+    uint8_t count;
+    const uint8_t* payload;
+    uint16_t payloadSize;
+
+    if ((net->size < 3) || (net->data[0] >= COOP_SESSION_PLAYERS)) {
+        Client_Broken(s, ev);
+        return true;
+    }
+    player = net->data[0];
+    if (!Avatar_ChunkRead(net->data, net->size, player, &chunk, &count, &payload, &payloadSize)) {
+        Client_Broken(s, ev);
+        return true;
+    }
+    if (count == 0) {
+        s->avatarRecvChunk[player] = 0;
+        Session_ClearAvatar(s, player);
+        return false;
+    }
+    if (chunk == 0) {
+        memcpy(s->avatars.rgb[player], payload, payloadSize);
+        s->avatarRecvChunk[player] = 1;
+    } else {
+        if (chunk != s->avatarRecvChunk[player]) {
+            Client_Broken(s, ev);
+            return true;
+        }
+        memcpy(s->avatars.rgb[player] + chunk * COOP_SESSION_AVATAR_CHUNK, payload, payloadSize);
+        s->avatarRecvChunk[player] = (uint8_t) (chunk + 1);
+    }
+    if (s->avatarRecvChunk[player] == COOP_SESSION_AVATAR_CHUNKS) {
+        s->avatars.present[player] = true;
+        s->avatarRecvChunk[player] = 0;
+    } else {
+        s->avatars.present[player] = false; // a picture shows only when all of it has arrived
+    }
+    return false;
+}
+
+// Follow-up item 9: the host's room state: COOP_SESSION_PLAYERS ready bytes (the host is always ready), then
+// COOP_SESSION_PLAYERS partner bytes (0xFF for none, the other seat of a pair, in a matching pair), then one flags
+// byte (bit 0: ready check is on). A bad state ends the session as a broken host does.
+static bool Client_SessionRoom(CoopSession* s, const CoopNetEvent* net, CoopSessionEvent* ev) {
+    int i;
+
+    if ((net->size != COOP_SESSION_PLAYERS * 2 + 1) || (net->data[COOP_SESSION_PLAYERS * 2] > 1) ||
+        (net->data[0] != 1)) {
+        Client_Broken(s, ev);
+        return true;
+    }
+    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        int partner = net->data[COOP_SESSION_PLAYERS + i];
+
+        if ((net->data[i] > 1) ||
+            ((partner != 0xFF) &&
+             ((partner == 0) || (partner >= COOP_SESSION_PLAYERS) || (partner == i) ||
+              (net->data[COOP_SESSION_PLAYERS + partner] != i)))) {
+            Client_Broken(s, ev);
+            return true;
+        }
+    }
+    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        s->ready[i] = net->data[i];
+        s->partner[i] = (net->data[COOP_SESSION_PLAYERS + i] == 0xFF) ? -1
+                                                                       : (int8_t) net->data[COOP_SESSION_PLAYERS + i];
+    }
+    s->readyCheck = net->data[COOP_SESSION_PLAYERS * 2] != 0;
+    return false;
+}
+
+// Follow-up item 9: our ready state, owed to the host while it differs from what the host last got, one message per
+// poll; a full window keeps it owed. Its own seats carry our value, every other byte 0.
+static void Client_SendReady(CoopSession* s) {
+    int local;
+
+    if ((s->selfCount == 0) || (s->ownReady == s->sentReady)) {
+        return;
+    }
+    memset(s->buffer, 0, COOP_SESSION_PLAYERS);
+    for (local = 0; local < (int) s->selfCount; local++) {
+        int seat = CoopSession_SelfSeat(s, local);
+
+        if (seat >= 0) {
+            s->buffer[seat] = s->ownReady ? 1u : 0u;
+        }
+    }
+    if (s->t->ops->send(s->t, 0, COOP_MSG_SESSION_READY, s->buffer, COOP_SESSION_PLAYERS, COOP_NET_RELIABLE)) {
+        s->sentReady = s->ownReady;
+    }
+}
+
+// Our own pictures, owed to the host from the welcome on while one is set or cleared, one chunk per poll; a full
+// window keeps it owed. Each local seat finishes its transfer before the next one starts.
+static void Client_SendAvatar(CoopSession* s) {
+    int local;
+
+    for (local = 0; local < (int) s->selfCount; local++) {
+        int seat = CoopSession_SelfSeat(s, local);
+        uint8_t chunk;
+        uint16_t offset;
+        uint16_t left;
+        uint16_t length;
+
+        if ((seat < 0) || !s->avatarSendPending[local]) {
+            continue;
+        }
+        if (!s->hasOwnAvatar[local]) {
+            s->buffer[0] = (uint8_t) seat;
+            s->buffer[1] = 0;
+            s->buffer[2] = 0;
+            if (s->t->ops->send(s->t, 0, COOP_MSG_SESSION_AVATAR, s->buffer, 3, COOP_NET_RELIABLE)) {
+                s->avatarSendPending[local] = false;
+                s->sendAvatarChunk[local] = 0;
+            }
+            return;
+        }
+        chunk = s->sendAvatarChunk[local];
+        offset = (uint16_t) (chunk * COOP_SESSION_AVATAR_CHUNK);
+        left = (uint16_t) (COOP_AVATAR_BYTES - offset);
+        length = (left > COOP_SESSION_AVATAR_CHUNK) ? (uint16_t) COOP_SESSION_AVATAR_CHUNK : left;
+        s->buffer[0] = (uint8_t) seat;
+        s->buffer[1] = chunk;
+        s->buffer[2] = (uint8_t) COOP_SESSION_AVATAR_CHUNKS;
+        memcpy(s->buffer + 3, s->ownAvatar[local] + offset, length);
+        if (!s->t->ops->send(s->t, 0, COOP_MSG_SESSION_AVATAR, s->buffer, (uint16_t) (3 + length),
+                             COOP_NET_RELIABLE)) {
+            return;
+        }
+        if ((uint8_t) (chunk + 1) >= COOP_SESSION_AVATAR_CHUNKS) {
+            s->avatarSendPending[local] = false;
+            s->sendAvatarChunk[local] = 0;
+        } else {
+            s->sendAvatarChunk[local] = (uint8_t) (chunk + 1);
+        }
+        return; // one chunk per poll, so a full window holds nothing else back
+    }
+}
+
 // Our own name, owed to the host from the welcome on while it differs from what the host holds for us, which starts as
 // none; a full window keeps it owed.
 static void Client_SendPlayerName(CoopSession* s) {
     CoopSessionNames own;
     uint16_t size;
+    int local;
 
-    if (s->client != CLIENT_ACTIVE || strcmp(s->ownName, s->sentName) == 0) {
+    for (local = 0; local < (int) s->selfCount; local++) {
+        int seat = CoopSession_SelfSeat(s, local);
+
+        if ((seat < 0) || (strcmp(s->ownName[local], s->sentName[local]) == 0)) {
+            continue;
+        }
+        memset(&own, 0, sizeof(own));
+        snprintf(own.name[seat], sizeof(own.name[seat]), "%s", s->ownName[local]);
+        size = PlayerNames_Write(&own, seat, 1, s->buffer);
+        if (s->t->ops->send(s->t, 0, COOP_MSG_SESSION_NAME, s->buffer, size, COOP_NET_RELIABLE)) {
+            snprintf(s->sentName[local], sizeof(s->sentName[local]), "%s", s->ownName[local]);
+        }
         return;
-    }
-    memset(&own, 0, sizeof(own));
-    snprintf(own.name[s->player], sizeof(own.name[s->player]), "%s", s->ownName);
-    size = PlayerNames_Write(&own, s->player, 1, s->buffer);
-    if (s->t->ops->send(s->t, 0, COOP_MSG_SESSION_NAME, s->buffer, size, COOP_NET_RELIABLE)) {
-        snprintf(s->sentName, sizeof(s->sentName), "%s", s->ownName);
     }
 }
 
@@ -1422,18 +2857,23 @@ static void Client_PickRefused(CoopSession* s, const CoopNetEvent* net, CoopSess
     Event_PickRefused(s, 0, net->data[0], ev);
 }
 
-// What goes ahead of the identity: nothing in a hello, the session id and the character in a SESSION_REJOIN. Returns
-// its size, written to the session's buffer.
+// What goes ahead of the identity: in a hello one flags byte (bit 0: a split-screen pair asks for two seats), then the
+// 8-byte join code (zero padded); in a SESSION_REJOIN the session id, the first character and the second character (0
+// for one player). Returns its size, written to the session's buffer.
 static uint16_t Client_HelloHead(CoopSession* s) {
     int i;
 
     if (!s->rejoin) {
-        return 0;
+        s->buffer[0] = (uint8_t) ((s->joinPair ? 1u : 0u) | (s->spectator ? 2u : 0u));
+        memset(s->buffer + 1, 0, COOP_SESSION_JOIN_CODE_LEN);
+        memcpy(s->buffer + 1, s->joinCode, strlen(s->joinCode));
+        return HELLO_HEAD;
     }
     for (i = 0; i < 8; i++) {
         s->buffer[i] = (uint8_t) (s->id >> (8 * i));
     }
     s->buffer[8] = s->rejoinCharacter;
+    s->buffer[9] = s->rejoinCharacter2;
     return REJOIN_HEAD;
 }
 
@@ -1441,8 +2881,22 @@ static void Client_Answer(CoopSession* s, const CoopNetEvent* net, CoopSessionEv
     CoopIdentity* host = &s->peers[0].identity;
 
     if (net->msgId == COOP_MSG_SESSION_WELCOME) {
-        if (net->size < WELCOME_HEAD || net->data[0] < 1 || net->data[0] > COOP_NET_MAX_PEERS ||
+        uint8_t seat0;
+        uint8_t seat1;
+        bool gotPair;
+        int i;
+
+        if (net->size < WELCOME_HEAD || (s->spectator ? (net->data[0] != 0 || net->data[9] != 0)
+                                                       : (net->data[0] < 1 || net->data[0] > COOP_NET_MAX_PEERS)) ||
             !Identity_ReadAll(host, net->data + WELCOME_HEAD, (uint16_t) (net->size - WELCOME_HEAD))) {
+            s->t->ops->disconnect(s->t, 0);
+            Client_End(s, COOP_SESSION_END_BAD_MESSAGE, ev);
+            return;
+        }
+        seat0 = net->data[0];
+        seat1 = net->data[9];
+        gotPair = seat1 != 0;
+        if ((gotPair && ((seat1 > COOP_NET_MAX_PEERS) || (seat1 == seat0))) || (gotPair != s->joinPair)) {
             s->t->ops->disconnect(s->t, 0);
             Client_End(s, COOP_SESSION_END_BAD_MESSAGE, ev);
             return;
@@ -1455,9 +2909,37 @@ static void Client_Answer(CoopSession* s, const CoopNetEvent* net, CoopSessionEv
         }
         s->id = SessionId_Read(net->data + 1);
         s->client = CLIENT_ACTIVE;
-        s->player = net->data[0];
+        s->player = seat0;
+        s->selfSeats[0] = seat0;
+        s->selfSeats[1] = gotPair ? seat1 : 0;
+        s->selfCount = s->spectator ? 0 : (gotPair ? 2 : 1);
+        for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+            s->partner[i] = -1;
+            s->ready[i] = 0;
+        }
+        if (gotPair) {
+            s->partner[seat0] = (int8_t) seat1;
+            s->partner[seat1] = (int8_t) seat0;
+        }
+        for (i = 0; i < (int) s->selfCount; i++) {
+            int seat = s->selfSeats[i];
+
+            if (s->hasOwnAvatar[i]) {
+                memcpy(s->avatars.rgb[seat], s->ownAvatar[i], COOP_AVATAR_BYTES);
+                s->avatars.present[seat] = true;
+            } else {
+                Session_ClearAvatar(s, seat);
+            }
+            s->ready[seat] = s->ownReady;
+            s->ships.scheme[seat] = s->ownShip[i];
+        }
+        s->sentReady = 0;
+        // Send every local seat's scheme again after each welcome, Standard included (the sentinel differs from all).
+        s->sentShip[0] = COOP_SHIP_SCHEME_COUNT;
+        s->sentShip[1] = COOP_SHIP_SCHEME_COUNT;
         Event_Init(ev, COOP_SESSION_EV_JOINED, 0);
-        ev->playerIndex = net->data[0];
+        ev->playerIndex = seat0;
+        ev->seatCount = s->selfCount;
         ev->rejoined = s->rejoin;
         ev->diff = CoopIdentity_Compare(host, &s->local);
         CoopIdentity_Describe(ev->diff, host, &s->local, s->text, sizeof(s->text));
@@ -1486,6 +2968,12 @@ static void Client_Answer(CoopSession* s, const CoopNetEvent* net, CoopSessionEv
         snprintf(s->text, sizeof(s->text), "%s", UNKNOWN_TEXT);
     } else if (ev->diff & COOP_SESSION_REFUSE_STARTED) {
         snprintf(s->text, sizeof(s->text), "%s", STARTED_TEXT);
+    } else if (ev->diff & COOP_SESSION_REFUSE_CLOSED) {
+        snprintf(s->text, sizeof(s->text), "%s", CLOSED_TEXT);
+    } else if (ev->diff & COOP_SESSION_REFUSE_FULL) {
+        snprintf(s->text, sizeof(s->text), "%s", FULL_TEXT);
+    } else if (ev->diff & COOP_SESSION_REFUSE_JOIN_CODE) {
+        snprintf(s->text, sizeof(s->text), "%s", JOIN_CODE_TEXT);
     } else if ((ev->diff & COOP_ID_DIFF_ALL) == 0) {
         snprintf(s->text, sizeof(s->text), "%s", CoopSession_EndText(COOP_SESSION_END_NO_HANDSHAKE));
     } else {
@@ -1505,7 +2993,11 @@ static bool Client_Poll(CoopSession* s, uint32_t nowMs, CoopSessionEvent* ev) {
     if (s->client == CLIENT_ENDED) {
         return false;
     }
+    // Before the welcome selfCount is 0, so none of these sends before the host has let this game in.
     Client_SendPlayerName(s);
+    Client_SendAvatar(s);
+    Client_SendShip(s);
+    Client_SendReady(s);
     if (s->recoverEvent) {
         s->recoverEvent = false;
         Event_Recover(s, s->recoverReason, 0xFF, ev);
@@ -1573,8 +3065,30 @@ static bool Client_Poll(CoopSession* s, uint32_t nowMs, CoopSessionEvent* ev) {
                     }
                     break;
                 }
+                if (s->client == CLIENT_ACTIVE && net.msgId == COOP_MSG_SESSION_AVATAR) {
+                    if (Client_SessionAvatar(s, &net, ev)) {
+                        return true;
+                    }
+                    break;
+                }
+                if (s->client == CLIENT_ACTIVE && net.msgId == COOP_MSG_SESSION_SHIP) {
+                    if (Client_SessionShips(s, &net, ev)) {
+                        return true;
+                    }
+                    break;
+                }
+                if (s->client == CLIENT_ACTIVE && net.msgId == COOP_MSG_SESSION_READY) {
+                    if (Client_SessionRoom(s, &net, ev)) {
+                        return true;
+                    }
+                    break;
+                }
                 if (s->client == CLIENT_ACTIVE && net.msgId == COOP_MSG_SESSION_PICK_REFUSE) {
                     Client_PickRefused(s, &net, ev);
+                    return true;
+                }
+                if (s->client == CLIENT_ACTIVE && net.msgId == COOP_MSG_SESSION_REMOVE) {
+                    Client_Removed(s, &net, ev);
                     return true;
                 }
                 if (s->client == CLIENT_ACTIVE && net.msgId >= COOP_MSG_SESSION_END) {
@@ -1615,7 +3129,13 @@ static bool Log_Pending(void* user, int peer, uint32_t* pending) {
 }
 
 static int Log_Player(const CoopSession* s, int peer) {
-    return s->isHost ? peer + 1 : 0;
+    if (!s->isHost) {
+        return 0;
+    }
+    if ((peer >= 0) && (peer < COOP_NET_MAX_PEERS) && (s->peers[peer].seatCount > 0)) {
+        return s->peers[peer].seats[0];
+    }
+    return peer + 1;
 }
 
 // The transport's counters since the last line: ping, resends, duplicates, what was dropped unread.

@@ -11,7 +11,8 @@ clients. So this script checks the process that makes the tag mean "tested":
   - the commit is on the branch (default origin/coop), not on a side branch, and with --expect-sha it is the commit
     the workflow runs on;
   - docs/coop/releases/<tag>.md exists, with the lines `Gated commit: <hash>` and `Gate result: PASS ...` and the
-    sections `## What you need`, `## How to play together`, `## QA`, `## Known issues` (docs/coop/releases/TEMPLATE.md);
+    sections `## What you need`, `## How to play together`, `## Download and update`, `## QA`, `## Known issues`
+    (docs/coop/releases/TEMPLATE.md);
   - the gated commit is the tagged commit or an ancestor of it, and everything that changed since is documentation
     (docs/ and the README), so the code of the tag is the code of the gate.
 
@@ -26,8 +27,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-TAG = re.compile(r"^v\d+\.\d+\.\d+-coop(?P<suffix>-(?:alpha|beta|rc)\d+)?$")
-SECTIONS = ("## What you need", "## How to play together", "## QA", "## Known issues")
+TAG = re.compile(r"^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}-coop(?P<suffix>-(?:alpha|beta|rc)[0-9]{1,6})?$")
+SECTIONS = ("## What you need", "## How to play together", "## Download and update", "## QA", "## Known issues")
 DOC_ONLY = re.compile(r"^(docs/|README\.md$)")
 
 

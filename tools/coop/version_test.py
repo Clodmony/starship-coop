@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests that the game shows which co-op build it is (#26). Linux only.
+"""Tests that the game shows which co-op build it is (#26). Linux only, except --only text (any OS with a C compiler).
 
     python tools/coop/version_test.py                # unattended; prints PASS or FAIL
     python tools/coop/version_test.py --exe <file>   # that build; its id comes from coop/coop_build_id.h next to it
@@ -7,9 +7,10 @@
     python tools/coop/version_test.py --only label   # just that one
     python tools/coop/version_test.py --only text    # the label's text alone: no game, about a second
 
-  text    The label's text (src/port/coop/ui/version_text.c, compiled alone with a driver): "Co-op <8>" for a clean
-          id, "Co-op <8>-dirty" for one that ends in -dirty, and its short form "<8>-dirty" for a bar with no room;
-          a clean id has no short form (#232). No game.
+  text    The label and window build line (src/port/coop/ui/version_text.c, compiled alone with a driver):
+          "Co-op <8>" for a clean test build, "Co-op <8>-dirty" and its short form "<8>-dirty" for a dirty test build,
+          and "Co-op v0.1.0-a1" / "v0.1.0-a1" for a clean release build with its tag (#232, #358). A dirty build with
+          a release tag never shows the release tag. The Co-op window line shows the full tag and build id. No game.
 
 The other scenarios start one game with the menu bar open, in its own folder, without a window and off the GPU, and
 capture one shown frame with versiontest/frame_shot.c. The check reads the pixels of that frame, so it sees what a
@@ -34,6 +35,7 @@ run: deleted when all hold, kept for reading when one fails.
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -61,19 +63,51 @@ NARROW = 500        # the menus end before this and the label does not fit after
 NO_SHADER = "Failed to load default fragment shader"  # libultraship, gfx_opengl.cpp
 
 
-def label_texts(build_id):
-    """The texts the label may show for build_id, the full one first: the short one only for a dirty id (#232)."""
+RELEASE_TAG = re.compile(r"^v([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})-coop(?:-(alpha|beta|rc)([0-9]{1,6}))?$")
+
+
+def compact_tag(tag):
+    """The compact version shown in the menu bar, as version_text.c makes it, or None for a wrong tag."""
+    found = RELEASE_TAG.match(tag)
+    if not found:
+        return None
+    major, minor, patch, stage, number = found.groups()
+    suffix = {"alpha": "a", "beta": "b", "rc": "rc"}.get(stage, "") + (number or "")
+    return f"v{major}.{minor}.{patch}" + (f"-{suffix}" if suffix else "")
+
+
+def label_texts(build_id, release_tag=""):
+    """The texts the label may show, the full one first: a release tag when clean, else the build id (#232, #358)."""
     ending = DIRTY if build_id.endswith(DIRTY) else ""
+    compact = compact_tag(release_tag) if release_tag and not ending else None
+    if compact:
+        return [LABEL_PREFIX + compact, compact]
     full = LABEL_PREFIX + build_id[:LABEL_ID] + ending
     return [full, build_id[:LABEL_ID] + ending] if ending else [full]
 
 
-# What scenario text asks of version_text.c: id -> (full form, short form or None).
+# What scenario text asks of version_text.c: (build id, release tag) -> (full label, short label or None, window line).
 TEXT_CASES = {
-    "f3eadf7a96fa": ("Co-op f3eadf7a", None),
-    "f3eadf7a96fa-dirty": ("Co-op f3eadf7a-dirty", "f3eadf7a-dirty"),
-    "unknown": ("Co-op unknown", None),
-    "0123456789ab-dirty": ("Co-op 01234567-dirty", "01234567-dirty"),
+    ("f3eadf7a96fa", ""): ("Co-op f3eadf7a", None, "Build f3eadf7a96fa (test build, not a release)"),
+    ("f3eadf7a96fa-dirty", ""): ("Co-op f3eadf7a-dirty", "f3eadf7a-dirty",
+                                    "Build f3eadf7a96fa-dirty (test build, not a release)"),
+    ("unknown", ""): ("Co-op unknown", None, "Build unknown (test build, not a release)"),
+    ("0123456789ab-dirty", ""): ("Co-op 01234567-dirty", "01234567-dirty",
+                                    "Build 0123456789ab-dirty (test build, not a release)"),
+    ("f3eadf7a96fa", "v0.1.0-coop-alpha1"): ("Co-op v0.1.0-a1", "v0.1.0-a1",
+                                             "Release v0.1.0-coop-alpha1, build f3eadf7a96fa"),
+    ("f3eadf7a96fa", "v1.2.3-coop"): ("Co-op v1.2.3", "v1.2.3", "Release v1.2.3-coop, build f3eadf7a96fa"),
+    ("f3eadf7a96fa", "v0.4.0-coop-beta2"): ("Co-op v0.4.0-b2", "v0.4.0-b2",
+                                            "Release v0.4.0-coop-beta2, build f3eadf7a96fa"),
+    ("f3eadf7a96fa", "v0.4.0-coop-rc3"): ("Co-op v0.4.0-rc3", "v0.4.0-rc3",
+                                           "Release v0.4.0-coop-rc3, build f3eadf7a96fa"),
+    ("f3eadf7a96fa-dirty", "v0.1.0-coop-alpha1"): (
+        "Co-op f3eadf7a-dirty", "f3eadf7a-dirty",
+        "Build f3eadf7a96fa-dirty (dirty build of v0.1.0-coop-alpha1, not a release)"),
+    ("f3eadf7a96fa", "not-a-release"): ("Co-op f3eadf7a", None,
+                                         "Build f3eadf7a96fa (test build, not a release)"),
+    ("f3eadf7a96fa", "v1234567.0.0-coop"): ("Co-op f3eadf7a", None,
+                                             "Build f3eadf7a96fa (test build, not a release)"),
 }
 
 TEXT_DRIVER = r"""
@@ -82,13 +116,18 @@ TEXT_DRIVER = r"""
 
 int main(int argc, char** argv) {
     char text[64];
+    char line[192];
     int i;
 
-    for (i = 1; i < argc; i++) {
-        bool full = CoopUi_VersionLabelText(argv[i], false, text, sizeof(text));
-        printf("%s\t%d\t%s", argv[i], full, text);
-        bool brief = CoopUi_VersionLabelText(argv[i], true, text, sizeof(text));
-        printf("\t%d\t%s\n", brief, text);
+    for (i = 1; i + 1 < argc; i += 2) {
+        const char* build = argv[i];
+        const char* tag = argv[i + 1];
+        bool full = CoopUi_VersionLabelText(build, tag, false, text, sizeof(text));
+        printf("%s\t%s\t%d\t%s", build, tag, full, text);
+        bool brief = CoopUi_VersionLabelText(build, tag, true, text, sizeof(text));
+        printf("\t%d\t%s", brief, text);
+        CoopUi_VersionLine(build, tag, line, sizeof(line));
+        printf("\t%s\n", line);
     }
     return 0;
 }
@@ -105,23 +144,26 @@ def scenario_text():
                           capture_output=True, text=True, encoding="utf-8")
     if made.returncode != 0:
         return False, f"version_text.c does not compile alone: {(made.stdout + made.stderr).strip()}"
-    ran = subprocess.run([str(program), *TEXT_CASES], capture_output=True, text=True, encoding="utf-8")
+    args = [value for case in TEXT_CASES for value in case]
+    ran = subprocess.run([str(program), *args], capture_output=True, text=True, encoding="utf-8")
     wrong = []
     for line in ran.stdout.splitlines():
-        build_id, full_ok, full, short_ok, short = line.split("\t")
-        want_full, want_short = TEXT_CASES[build_id]
+        build_id, tag, full_ok, full, short_ok, short, version_line = line.split("\t")
+        want_full, want_short, want_line = TEXT_CASES[(build_id, tag)]
         if (full_ok, full) != ("1", want_full):
-            wrong.append(f"{build_id}: full \"{full}\", wants \"{want_full}\"")
+            wrong.append(f"{build_id} / {tag}: full \"{full}\", wants \"{want_full}\"")
         if (short_ok, short) != (("1", want_short) if want_short else ("0", "")):
-            wrong.append(f"{build_id}: short \"{short}\" ({short_ok}), wants " +
+            wrong.append(f"{build_id} / {tag}: short \"{short}\" ({short_ok}), wants " +
                          (f"\"{want_short}\"" if want_short else "none"))
-        if [want_full] + ([want_short] if want_short else []) != label_texts(build_id):
-            wrong.append(f"{build_id}: label_texts of this tool disagrees with the cases")
+        if version_line != want_line:
+            wrong.append(f"{build_id} / {tag}: line \"{version_line}\", wants \"{want_line}\"")
+        if [want_full] + ([want_short] if want_short else []) != label_texts(build_id, tag):
+            wrong.append(f"{build_id} / {tag}: label_texts of this tool disagrees with the cases")
     if len(ran.stdout.splitlines()) != len(TEXT_CASES):
-        wrong.append(f"the driver printed {len(ran.stdout.splitlines())} lines for {len(TEXT_CASES)} ids")
+        wrong.append(f"the driver printed {len(ran.stdout.splitlines())} lines for {len(TEXT_CASES)} cases")
     if wrong:
         return False, "; ".join(wrong)
-    return True, f"{len(TEXT_CASES)} ids: \"Co-op <8>\" when clean, \"Co-op <8>-dirty\" or \"<8>-dirty\" when dirty"
+    return True, f"{len(TEXT_CASES)} cases: test and release labels, short forms and Co-op window build lines"
 
 
 def shot_env(shot):
@@ -209,13 +251,21 @@ def label_start(rows, width, text):
     return None
 
 
-def other_pattern(build_id):
-    """An id of the same length whose first two characters repeat where build_id's do not, or the other way round."""
-    second = next(c for c in "0123456789abcdef" if c != build_id[0]) if build_id[0] == build_id[1] else build_id[0]
-    return build_id[0] + second + build_id[2:]
+def other_pattern(text):
+    """A text of the same length with one character changed, to show the check can tell them apart."""
+    chars = list(text)
+    for i, char in enumerate(chars):
+        if char.isdigit():
+            chars[i] = "1" if char != "1" else "2"
+            return "".join(chars)
+    for i, char in enumerate(chars):
+        if char.isalpha():
+            chars[i] = "Z" if char.upper() != "Z" else "Y"
+            return "".join(chars)
+    return text
 
 
-def scenario_label(exe, build_id):
+def scenario_label(exe, build_id, release_tag=""):
     """Returns (passed, detail, frame, where the label starts)."""
     frame = game_frame(exe, "label", WIDE)
     if frame is None:
@@ -225,7 +275,7 @@ def scenario_label(exe, build_id):
     if not game_drawn(frame):
         return False, "the game did not draw: the frame is one colour under the menu bar", None, None
     rows = bar_rows(frame)
-    texts = label_texts(build_id)
+    texts = label_texts(build_id, release_tag)
     columns = text_columns(rows, WIDE)
     found = [(text, label_start(rows, WIDE, text)) for text in texts]
     found = [(text, start) for text, start in found if start is not None]
@@ -234,7 +284,7 @@ def scenario_label(exe, build_id):
         wanted = " or ".join(f"\"{text}\"" for text in texts)
         return False, f"no {wanted} in the menu bar (last text column {last} of {WIDE})", frame, WIDE
     text, start = found[0]
-    wrong = text.replace(build_id[:LABEL_ID], other_pattern(build_id[:LABEL_ID]), 1)
+    wrong = other_pattern(text)
     if label_start(rows, WIDE, wrong) is not None:
         return False, f"the check cannot tell \"{text}\" from \"{wrong}\"", None, None
     detail = f"\"{text}\" at x={start}, ends {WIDE - start - len(text) * CELL} px from the edge; not \"{wrong}\""
@@ -291,13 +341,16 @@ def start_packaged(exe, name, rom_archive):
     return read_frame(shot), log_path.read_text(encoding="utf-8", errors="replace")
 
 
-def scenario_packaged(exe, build_id):
+def scenario_packaged(exe, build_id, release_tag=""):
     rom_archive = replay_tool.find_data(exe, "sf64.o2r")
     if rom_archive is None:
         return False, "sf64.o2r not found; run python tools/coop/build.py --assets first"
     out = WORK / "package"
-    made = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "package.py"), "--build-dir", str(exe.parent),
-                           "--out", str(out)], capture_output=True, text=True, encoding="utf-8")
+    pack = [sys.executable, str(Path(__file__).resolve().parent / "package.py"), "--build-dir", str(exe.parent),
+            "--out", str(out)]
+    if release_tag:
+        pack += ["--release-tag", release_tag, "--release-notes", str(ROOT / "docs" / "coop" / "releases" / f"{release_tag}.md")]
+    made = subprocess.run(pack, capture_output=True, text=True, encoding="utf-8")
     if made.returncode != 0:
         return False, f"package.py failed: {(made.stdout + made.stderr).strip().splitlines()[-1]}"
     folder = next(out.iterdir())
@@ -310,9 +363,9 @@ def scenario_packaged(exe, build_id):
     archive = folder / package_tool.PORT_ARCHIVE
     if f"Reading archive: {archive}" not in log:
         return False, f"the game did not read {archive.name} from the package"
-    shown = [text for text in label_texts(build_id) if label_start(bar_rows(frame), frame[0], text) is not None]
+    shown = [text for text in label_texts(build_id, release_tag) if label_start(bar_rows(frame), frame[0], text) is not None]
     if not shown:
-        return False, f"the package started, but shows no \"{label_texts(build_id)[0]}\""
+        return False, f"the package started, but shows no \"{label_texts(build_id, release_tag)[0]}\""
     text = shown[0]
 
     files = sum(1 for path in folder.rglob("*") if path.is_file())
@@ -327,6 +380,21 @@ def scenario_packaged(exe, build_id):
 runs = []
 
 
+def read_release_tag(exe):
+    """The release tag of the build or package next to the executable, or "" when it has none."""
+    header = exe.parent / "coop" / "coop_build_id.h"
+    if header.exists():
+        found = re.search(r'#define COOP_RELEASE_TAG "([^"]*)"', header.read_text(encoding="utf-8"))
+        if found:
+            return found.group(1)
+    version = exe.parent / "version.txt"
+    if version.exists():
+        for line in version.read_text(encoding="utf-8").splitlines():
+            if line.startswith("release_tag="):
+                return line.split("=", 1)[1].strip()
+    return ""
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--exe", help="Starship executable (default: newest build found)")
@@ -336,8 +404,8 @@ def main():
     if args.list:
         print("text\nlabel\nnarrow\npackaged")
         return 0
-    if sys.platform != "linux":
-        sys.exit("version: Linux only")
+    if sys.platform != "linux" and args.only != "text":
+        sys.exit("version: Linux only (except --only text)")
 
     global WORK
     WORK = make_run_folder(ROOT / "local", "test-version-")
@@ -347,18 +415,19 @@ def main():
     if args.only in (None, "label"):
         exe = replay_tool.find_exe(args.exe)
         build_id = package_tool.read_build_id(exe.parent)
+        release_tag = read_release_tag(exe)
         source = Path(__file__).resolve().parent / "versiontest" / "frame_shot.c"
         subprocess.run([os.environ.get("CC", "cc"), "-shared", "-fPIC", "-O1", "-o", str(WORK / "frame_shot.so"),
                         str(source), "-ldl"], check=True)
-        print(f"version: build id {build_id}, exe {exe}")
-        passed, detail, wide, label_x = scenario_label(exe, build_id)
+        print(f"version: build id {build_id}, release tag {release_tag or 'none'}, exe {exe}")
+        passed, detail, wide, label_x = scenario_label(exe, build_id, release_tag)
         results.append(("label", passed, detail))
     if args.only is None:
         if wide is None:
             results.append(("narrow", False, "needs the frame of label"))
         else:
             results.append(("narrow", *scenario_narrow(exe, wide, label_x)))
-        results.append(("packaged", *scenario_packaged(exe, build_id)))
+        results.append(("packaged", *scenario_packaged(exe, build_id, release_tag)))
 
     for name, passed, detail in results:
         print(f"version: {name}: {'ok' if passed else 'FAIL'}: {detail}")

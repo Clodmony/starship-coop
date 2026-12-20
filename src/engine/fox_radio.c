@@ -532,6 +532,8 @@ void func_radio_800BB388(void) {
 s32 D_radio_80178748; // set to 1, never used
 s32 sRadioCheckMouthFlag;
 
+static s32 sCoopDrawOnly = 0; // COOP: draw the box only, for the second view of local split screen (WP-15)
+
 void Radio_Draw(void) {
     s32 idx;
     RadioCharacterId radioCharId;
@@ -542,6 +544,7 @@ void Radio_Draw(void) {
         return;
     }
 
+    if (!sCoopDrawOnly) { // COOP: the radio state machine runs once a frame, not once per view
     if (gRadioStateTimer > 0) {
         gRadioStateTimer--;
     }
@@ -722,6 +725,7 @@ void Radio_Draw(void) {
         case 0:
             break;
     }
+    } // COOP: end of the state machine
 
     if (((gRadioState > 0) && (gRadioState != 100)) && !gHideRadio) {
         func_radio_800BAAE8();
@@ -827,6 +831,16 @@ void Radio_Draw(void) {
     if (gHideRadio == true) {
         func_radio_800BA760();
     }
+}
+
+// COOP: the radio box alone, for the second view of local split screen: Radio_Draw ran the state machine once (WP-15).
+void Radio_DrawOnly(void) {
+    if ((gPlayState == PLAY_PAUSE) && (gGameState != GSTATE_ENDING)) {
+        return;
+    }
+    sCoopDrawOnly = 1;
+    Radio_Draw();
+    sCoopDrawOnly = 0;
 }
 
 // Unused in VERSION_US and absent in VERSION_EU, probably a leftover from VERSION_JP ?

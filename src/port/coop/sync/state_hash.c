@@ -50,6 +50,7 @@
 #endif
 #include "port/coop/game/team.h"
 #include "port/coop/game/aim.h"
+#include "port/coop/game/modes.h" // COOP: the game mode in the hash
 #include "port/coop/sync/voice_clock.h"
 #include "port/coop/test/switches.h"
 
@@ -625,6 +626,7 @@ static void HashGlobals(uint64_t* h) {
     HASH_VAR_EQUAL(h, gCamCount);
     HASH_VAR_EQUAL(h, gCurrentLevel);
     HASH_VAR(h, gLevelPhase);
+    HASH_VAR(h, gCoopGameMode); // COOP: Endless survival, Boss Rush or Arcade
     HASH_VAR(h, gLevelType);
     HASH_VAR(h, gMissionStatus);
     HASH_VAR(h, gBossActive);

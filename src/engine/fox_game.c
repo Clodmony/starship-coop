@@ -9,6 +9,7 @@
 #include "port/coop/game/players.h" // COOP: the local player is drawn (#96)
 #include "port/coop/game/view.h"    // COOP
 #include "port/coop/game/level_start.h" // COOP: the scene hold of a level start (#375)
+#include "port/coop/game/split.h"   // COOP: local split screen: two viewports, HUD per view (WP-13, WP-15)
 
 f32 gNextVsViewScale;
 f32 gVsViewScale;
@@ -272,6 +273,27 @@ void Game_InitViewport(Gfx** dList, u8 camCount, u8 camIndex) {
     gSPViewport((*dList)++, gViewport++);
 }
 
+// COOP: local split screen: the viewport of view `view` (0 top, 1 bottom), each the full width and half the height,
+// with its scissor. Not overlay: the 3D view of WP-13, whose projection is Lib_InitPerspectiveAspect with
+// SCREEN_WIDTH / (SCREEN_HEIGHT / 2). Overlay: the 2D HUD and radio of WP-15 at 1:1 inside that half: mesh HUD goes
+// through it under Lib_InitOrtho; the top view uses the full screen, cut to its half by the scissor, and the bottom
+// view is moved down by half a screen (vtrans 960). Texture rectangles bypass the viewport, so
+// CoopSplit_SetTextureYOffset moves them down for the bottom view instead.
+static void Game_InitSplitViewport(Gfx** dList, s32 view, bool overlay) {
+    s32 yScissor = (view == 0) ? 0 : (SCREEN_HEIGHT / 2);
+
+    gViewport->vp.vscale[0] = SCREEN_WIDTH * 2;
+    gViewport->vp.vscale[1] = overlay ? (SCREEN_HEIGHT * 2) : SCREEN_HEIGHT;
+    gViewport->vp.vscale[2] = G_MAXZ / 2;
+    gViewport->vp.vscale[3] = 0;
+    gViewport->vp.vtrans[0] = SCREEN_WIDTH * 2;
+    gViewport->vp.vtrans[1] = SCREEN_HEIGHT * ((view == 0) ? 1 : 3) + (overlay ? SCREEN_HEIGHT : 0);
+    gViewport->vp.vtrans[2] = G_MAXZ / 2;
+    gViewport->vp.vtrans[3] = 0;
+    gSPViewport((*dList)++, gViewport++);
+    gDPSetScissor((*dList)++, G_SC_NON_INTERLACE, 0, yScissor, SCREEN_WIDTH, yScissor + (SCREEN_HEIGHT / 2));
+}
+
 void Game_Draw(s32 playerNum) {
     FrameInterpolation_StartRecord();
     switch (gDrawMode) {
@@ -351,6 +373,7 @@ void Game_Update(void) {
     s32 i;
     u8 partialFill;
     u8 soundMode;
+    bool coopSplitDrawn = false; // COOP: local split screen drew both views and their overlays this frame
 
     // @port: @event: Call GamePreUpdateEvent
     CALL_EVENT(GamePreUpdateEvent);
@@ -520,9 +543,66 @@ void Game_Update(void) {
                 break;
         }
 
-        CoopView_BeginDraw();                // COOP (#96)
-        Game_Draw(CoopPlayers_ViewIndex());  // COOP: was 0; the same outside co-op (#96)
-        CoopView_EndDraw();                  // COOP
+        if (CoopSplit_Active() && (gDrawMode == DRAW_PLAY) && (gPlayer != NULL)) { // COOP: local split screen (WP-13)
+            coopSplitDrawn = true;
+            FrameInterpolation_StartRecord(); // COOP: one recording around both views, as Game_Draw has for one
+            CoopView_BeginDraw();             // COOP
+            for (i = 0; i < COOP_SPLIT_VIEWS; i++) {
+                s32 coopViewPlayer = CoopSplit_ViewPlayer(i);
+                s32 coopTop = (i == 0) ? 0 : (SCREEN_HEIGHT / 2);
+
+                CoopSplit_SetView(i);
+                gPlayerNum = coopViewPlayer;
+                Lib_InitPerspectiveAspect(&gMasterDisp, (f32) SCREEN_WIDTH / (SCREEN_HEIGHT / 2.0f)); // COOP
+                Game_InitSplitViewport(&gMasterDisp, i, false);
+                Display_Update();
+                Game_InitSplitViewport(&gMasterDisp, i, true); // COOP: 2D overlay at 1:1 inside this half
+                CoopSplit_SetTextureYOffset(coopTop); // COOP: texture rectangles bypass the viewport
+                if (gPlayerGlareAlphas[coopViewPlayer] != 0) {
+                    Graphics_FillRectangle(&gMasterDisp, OTRGetRectDimensionFromLeftEdge(0), coopTop,
+                                           OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH), coopTop + (SCREEN_HEIGHT / 2),
+                                           gPlayerGlareReds[coopViewPlayer], gPlayerGlareGreens[coopViewPlayer],
+                                           gPlayerGlareBlues[coopViewPlayer], gPlayerGlareAlphas[coopViewPlayer]);
+                }
+                if (gPlayState != PLAY_PAUSE) { // COOP: in pause the full-screen pause screen is drawn once below
+                    if (i == 0) {
+                        Radio_Draw();
+                    } else {
+                        Radio_DrawOnly(); // COOP: the radio state machine ran for the first view
+                    }
+                    if (gShowHud) {
+                        HUD_Draw();
+                        CALL_CANCELLABLE_EVENT(DrawEdgeArrowsHUDEvent) {
+                            HUD_EdgeArrows_Update();
+                        }
+                    }
+                    CALL_CANCELLABLE_EVENT(DrawBossHealthHUDEvent) {
+                        HUD_DrawBossHealth();
+                    }
+                }
+                CoopView_DrawHitFlash(); // COOP: the hit flash of the player in this view
+                CoopSplit_ClearView();
+            }
+            CoopView_EndDraw(); // COOP
+            gDPPipeSync(gMasterDisp++);
+            // COOP: full viewport back for divider and status screens (one process, so gCamCount stays 1 in split)
+            Game_InitViewport(&gMasterDisp, 1, 0);
+            gDPSetScissor(gMasterDisp++, G_SC_NON_INTERLACE, SCREEN_MARGIN, SCREEN_MARGIN, SCREEN_WIDTH - SCREEN_MARGIN,
+                          SCREEN_HEIGHT - SCREEN_MARGIN);
+            Graphics_FillRectangle(&gMasterDisp, OTRGetRectDimensionFromLeftEdge(0), SCREEN_HEIGHT / 2 - 1,
+                                   OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH), SCREEN_HEIGHT / 2 + 1, 0, 0, 0, 255);
+            FrameInterpolation_StopRecord();
+            if ((gPlayState == PLAY_PAUSE) && gShowHud) { // COOP: one full-screen pause screen over both views
+                HUD_Draw();
+                CALL_CANCELLABLE_EVENT(DrawBossHealthHUDEvent) {
+                    HUD_DrawBossHealth();
+                }
+            }
+        } else {
+            CoopView_BeginDraw();                // COOP (#96)
+            Game_Draw(CoopPlayers_ViewIndex());  // COOP: was 0; the same outside co-op (#96)
+            CoopView_EndDraw();                  // COOP
+        }
 
         if (gCamCount == 2) {
             Game_InitViewport(&gMasterDisp, gCamCount, 1);
@@ -567,22 +647,24 @@ void Game_Update(void) {
         partialFill = false;
 
         if (gCamCount == 1) {
-            Graphics_FillRectangle(&gMasterDisp, OTRGetRectDimensionFromLeftEdge(0), 0,
-                                   OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH - 1), SCREEN_HEIGHT - 1,
-                                   gPlayerGlareReds[CoopPlayers_ViewIndex()], // COOP: the glare is per camera (#30)
-                                   gPlayerGlareGreens[CoopPlayers_ViewIndex()],
-                                   gPlayerGlareBlues[CoopPlayers_ViewIndex()],
-                                   gPlayerGlareAlphas[CoopPlayers_ViewIndex()]);
-            if ((gDrawMode == DRAW_PLAY) || (gDrawMode == DRAW_ENDING)) {
-                Radio_Draw();
-                if (gShowHud) {
-                    HUD_Draw();
-                    CALL_CANCELLABLE_EVENT(DrawEdgeArrowsHUDEvent) {
-                        HUD_EdgeArrows_Update();
+            if (!coopSplitDrawn) { // COOP: the split loop drew each view's fill and HUD (WP-13, WP-15)
+                Graphics_FillRectangle(&gMasterDisp, OTRGetRectDimensionFromLeftEdge(0), 0,
+                                       OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH - 1), SCREEN_HEIGHT - 1,
+                                       gPlayerGlareReds[CoopPlayers_ViewIndex()], // COOP: the glare is per camera (#30)
+                                       gPlayerGlareGreens[CoopPlayers_ViewIndex()],
+                                       gPlayerGlareBlues[CoopPlayers_ViewIndex()],
+                                       gPlayerGlareAlphas[CoopPlayers_ViewIndex()]);
+                if ((gDrawMode == DRAW_PLAY) || (gDrawMode == DRAW_ENDING)) {
+                    Radio_Draw();
+                    if (gShowHud) {
+                        HUD_Draw();
+                        CALL_CANCELLABLE_EVENT(DrawEdgeArrowsHUDEvent) {
+                            HUD_EdgeArrows_Update();
+                        }
                     }
-                }
-                CALL_CANCELLABLE_EVENT(DrawBossHealthHUDEvent) {
-                    HUD_DrawBossHealth();
+                    CALL_CANCELLABLE_EVENT(DrawBossHealthHUDEvent) {
+                        HUD_DrawBossHealth();
+                    }
                 }
             }
         } else {
@@ -622,7 +704,9 @@ void Game_Update(void) {
                                    OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH), SCREEN_HEIGHT, coopFillRed,
                                    coopFillGreen, coopFillBlue, gFillScreenAlpha); // COOP: was gFillScreenRed, ..
         }
-        CoopView_DrawHitFlash(); // COOP: a hit shows on the client of the player hit (#30)
+        if (!coopSplitDrawn) { // COOP: split drew each view's hit flash in its own view
+            CoopView_DrawHitFlash(); // COOP: a hit shows on the client of the player hit (#30)
+        }
         Audio_dummy_80016A50();
 
         // @port: @event: Call GamePostUpdateEvent

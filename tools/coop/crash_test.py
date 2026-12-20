@@ -53,7 +53,22 @@ STAND_IN = textwrap.dedent(f"""\
                     % (("record", "RECORDED") if record else ("play", "PASS")))
     if os.environ.get("{ENDING}") == "crash":
         sys.exit(1)
-    time.sleep({STAY_SECONDS})
+    deadline = time.monotonic() + {STAY_SECONDS}
+    parent = None
+    if os.name == "nt":
+        # On Windows the tool stops the wrapper (cmd.exe), not this program. Leave when the wrapper is gone, so that
+        # the stand-in's files are free at once, as they are on other systems.
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        parent = k32.OpenProcess(0x00100000, False, os.getppid())  # SYNCHRONIZE
+    while time.monotonic() < deadline:
+        if parent:
+            if k32.WaitForSingleObject(parent, 50) == 0:  # the wrapper ended
+                break
+        else:
+            time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+    if parent:
+        k32.CloseHandle(parent)
 """)
 
 # tool and its arguments ({replay} is the stand-in replay file); ending of the stand-in; exit code the tool must end

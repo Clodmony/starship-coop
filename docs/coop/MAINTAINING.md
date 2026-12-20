@@ -204,19 +204,26 @@ Before the first one, decision 0002 and the roadmap (M3) name two conditions: a 
 2. **Gate on that commit, on the owner's PC:** `python tools/coop/test_all.py --mixed --base-ref <previous gated commit>` must end in
    `RESULT: PASS`. Put the record in `docs/coop/QA.md`.
 3. **Notes:** copy `docs/coop/releases/TEMPLATE.md` to `docs/coop/releases/<tag>.md`, fill in every `TODO`, write the gated commit's
-   hash and the gate's result into its first two lines, and merge it. Only documentation (`docs/`, `README.md`) may change between the
-   gated commit and the tag; `release_check.py` fails on any other file and says to gate again. Also edit the README's "no download yet"
-   text when the first release is published.
+   hash and the gate's result into its first two lines, and merge it. The notes need the sections `## What you need`,
+   `## How to play together`, `## Download and update`, `## QA` and `## Known issues`. Only documentation (`docs/`, `README.md`) may
+   change between the gated commit and the tag; `release_check.py` fails on any other file and says to gate again. Also edit the
+   README's "no download yet" text when the first release is published.
 4. **Tag and push** (the owner's word): `git tag -a vX.Y.Z-coop-alpha1 <commit>` then `git push origin vX.Y.Z-coop-alpha1`. The name is
    `vX.Y.Z-coop` for a release, `vX.Y.Z-coop-alpha1` (or `beta`, `rc`) for a pre-release.
 5. **The workflow** (`Release`, runs on that tag, or by hand from the tag with `gh workflow run release.yml --ref <tag> -f tag=<tag>`):
-   checks the tag and notes, builds Linux and Windows through `coop-build.yml` (the same steps and tests as a test build), scans both
-   packages for game data once more, and makes a draft release `<tag>` with `starship-coop-<id>-windows-x64.zip`,
-   `starship-coop-<id>-linux-x64.tar.gz` (keeps the executable flag) and `SHA256SUMS.txt`, the notes as its text, and the pre-release
-   flag set from the name. A run made again replaces its own draft and never a published release.
+   checks the tag and notes, builds Linux and Windows through `coop-build.yml` (the same steps and tests as a test build, now with the
+   release tag in the game and the package), scans both packages for game data once more, and runs `tools/coop/release_bundle.py`.
+   That checks both packages have one build id, the right tag, `update.py`, `version.txt` and the same `RELEASE-NOTES.txt` as the
+   notes, then makes a draft release `<tag>` with `starship-coop-<id>-windows-x64.zip`, `starship-coop-<id>-linux-x64.tar.gz` (keeps
+   the executable flag) and `SHA256SUMS.txt`, the notes as its text, and the pre-release flag set from the name. A run made again
+   replaces its own draft and never a published release.
 6. **Try the draft on a PC that has never seen the repository:** unpack, give it the ROM, host from one PC and join from another. That run is
    also the two-PC run of #2 and the Windows check. Fix what it finds with a new tag (a tag is never moved).
-7. **Publish** the draft on GitHub. Nothing else makes a release public.
+7. **Publish** the draft on GitHub. Nothing else makes a release public. Then open an older package, click **Check for updates** in the
+   Co-op window and try the download and install on a copy of the game folder. Also run `update.py --check` from an older package
+   against the published release, and try `update.py` on a copy of a game folder, to check the real GitHub download path. Until this
+   has happened the in-game update center and `update.py` have only run against local test servers (`tools/coop/update_center_test.py`,
+   `tools/coop/update_test.py`).
 
 **Setup once, before the first tag (the owner's action, in the repository's settings):** apply the ruleset `release-tags` (the command above),
 and make the environment `release` wait for you. The job that creates the draft names that environment, so with a required reviewer
@@ -233,7 +240,8 @@ The actions the workflows use are pinned to commit hashes (a tag of someone else
 the hash of the new tag, never by writing `@v5`.
 
 The workflow is new and has not been run on GitHub when this was written: expect to fix it on its first run, which is why step 6
-exists. The other workflows stay disabled; `release.yml` runs on tags only, so it makes no noise on a pull request.
+exists. `release_check_test.py` checks the workflow files keep these steps, but only a real run proves GitHub runs them. The other
+workflows stay disabled; `release.yml` runs on tags only, so it makes no noise on a pull request.
 
 Limits to say in the notes: the Linux package needs the libraries of Ubuntu 24.04; there is no macOS build (upstream's macOS jobs target a
 runner image GitHub retired); `starship.o2r` holds shaders and nine HUD textures of unknown origin that the owner accepted

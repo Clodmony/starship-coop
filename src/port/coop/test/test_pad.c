@@ -3,6 +3,7 @@
 #include <SDL2/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "global.h"
 #include "port/hooks/Events.h"
@@ -29,7 +30,11 @@ static const struct {
 } sButtons[] = {
     { A_BUTTON, SDL_CONTROLLER_BUTTON_A },          { B_BUTTON, SDL_CONTROLLER_BUTTON_X },
     { START_BUTTON, SDL_CONTROLLER_BUTTON_START },  { R_TRIG, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER },
-    { Z_TRIG, SDL_CONTROLLER_BUTTON_LEFTSHOULDER },
+    { Z_TRIG, SDL_CONTROLLER_BUTTON_LEFTSHOULDER }, { L_TRIG, SDL_CONTROLLER_BUTTON_LEFTSTICK },
+    { U_JPAD, SDL_CONTROLLER_BUTTON_DPAD_UP },
+    { D_JPAD, SDL_CONTROLLER_BUTTON_DPAD_DOWN },    { L_JPAD, SDL_CONTROLLER_BUTTON_DPAD_LEFT },
+    { R_JPAD, SDL_CONTROLLER_BUTTON_DPAD_RIGHT },   { L_CBUTTONS, SDL_CONTROLLER_BUTTON_Y },
+    { D_CBUTTONS, SDL_CONTROLLER_BUTTON_B },
 };
 
 static TestPadStep* sSteps = NULL;
@@ -64,6 +69,38 @@ static void CoopTestPad_PressPort0(const TestPadStep* step) {
     // Up on a stick is positive here and negative on a gamepad.
     SDL_JoystickSetVirtualAxis(sJoystick, SDL_CONTROLLER_AXIS_LEFTY,
                                (Sint16) (-step->stickY * SDL_JOYSTICK_AXIS_MAX / TEST_PAD_STICK_RANGE));
+}
+
+bool CoopTestPad_LivePress(const char* button, bool pressed) {
+    static const struct {
+        const char* name;
+        SDL_GameControllerButton sdl;
+    } kButtons[] = {
+        { "a", SDL_CONTROLLER_BUTTON_A },          { "b", SDL_CONTROLLER_BUTTON_B },
+        { "x", SDL_CONTROLLER_BUTTON_X },          { "y", SDL_CONTROLLER_BUTTON_Y },
+        { "l3", SDL_CONTROLLER_BUTTON_LEFTSTICK },
+        { "up", SDL_CONTROLLER_BUTTON_DPAD_UP },    { "down", SDL_CONTROLLER_BUTTON_DPAD_DOWN },
+        { "left", SDL_CONTROLLER_BUTTON_DPAD_LEFT }, { "right", SDL_CONTROLLER_BUTTON_DPAD_RIGHT },
+        { "start", SDL_CONTROLLER_BUTTON_START },   { "back", SDL_CONTROLLER_BUTTON_BACK },
+    };
+    size_t i;
+
+    if (button == NULL) {
+        return false;
+    }
+    if (sJoystick == NULL) {
+        CoopTestPad_Attach();
+    }
+    if (sJoystick == NULL) {
+        return false;
+    }
+    for (i = 0; i < ARRAY_COUNT(kButtons); i++) {
+        if (strcmp(button, kButtons[i].name) == 0) {
+            SDL_JoystickSetVirtualButton(sJoystick, kButtons[i].sdl, pressed ? 1 : 0);
+            return true;
+        }
+    }
+    return false;
 }
 
 static void CoopTestPad_OnGamePreUpdate(IEvent* event) {

@@ -1,6 +1,8 @@
 #include "global.h"
 #include "assets/ast_text.h"
 #include "sf64_tagging.h"
+#include "port/coop/game/split.h" // COOP: local split screen: 2D texture rectangle shift per view (WP-15)
+#include "port/coop/chat/chat_font.h" // COOP: extra chat glyphs (lower case, punctuation, accents)
 
 char D_801619A0[100];
 
@@ -628,6 +630,7 @@ s32 Math_PursueVec3f(Vec3f* pos, Vec3f* target, Vec3f* rot, f32 stepSize, f32 sc
 
 void Lib_TextureRect_CI4(Gfx** gfxPtr, u8* texture, u16* palette, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                          f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTLUT_pal16((*gfxPtr)++, 0, palette);
     gDPLoadTextureBlock_4b((*gfxPtr)++, texture, G_IM_FMT_CI, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                            G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
@@ -638,6 +641,7 @@ void Lib_TextureRect_CI4(Gfx** gfxPtr, u8* texture, u16* palette, u32 width, u32
 
 void Lib_TextureRect_CI4_Flip(Gfx** gfxPtr, u8* texture, u16* palette, u32 width, u32 height, f32 xPos, f32 yPos,
                               f32 xScale, f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTLUT_pal16((*gfxPtr)++, 0, palette);
     gDPLoadTextureBlock_4b((*gfxPtr)++, texture, G_IM_FMT_CI, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                            G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
@@ -648,6 +652,7 @@ void Lib_TextureRect_CI4_Flip(Gfx** gfxPtr, u8* texture, u16* palette, u32 width
 
 void Lib_TextureRect_CI4_MirX(Gfx** gfxPtr, u8* texture, u16* palette, u32 width, u32 height, f32 xPos, f32 yPos,
                               f32 xScale, f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTLUT_pal16((*gfxPtr)++, 0, palette);
     gDPLoadTextureBlock_4b((*gfxPtr)++, texture, G_IM_FMT_CI, width, height, 0, G_TX_MIRROR | G_TX_WRAP,
                            G_TX_MIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
@@ -659,6 +664,7 @@ void Lib_TextureRect_CI4_MirX(Gfx** gfxPtr, u8* texture, u16* palette, u32 width
 
 void Lib_TextureRect_CI4_MirY(Gfx** gfxPtr, u8* texture, u16* palette, u32 width, u32 height, f32 xPos, f32 yPos,
                               f32 xScale, f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTLUT_pal16((*gfxPtr)++, 0, palette);
     gDPLoadTextureBlock_4b((*gfxPtr)++, texture, G_IM_FMT_CI, width, height, 0, G_TX_MIRROR | G_TX_WRAP,
                            G_TX_MIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
@@ -670,6 +676,7 @@ void Lib_TextureRect_CI4_MirY(Gfx** gfxPtr, u8* texture, u16* palette, u32 width
 
 void Lib_TextureRect_CI8(Gfx** gfxPtr, u8* texture, u16* palette, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                          f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTLUT_pal256((*gfxPtr)++, palette);
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_CI, G_IM_SIZ_8b, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                         G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
@@ -680,6 +687,7 @@ void Lib_TextureRect_CI8(Gfx** gfxPtr, u8* texture, u16* palette, u32 width, u32
 
 void Lib_TextureRect_RGBA16(Gfx** gfxPtr, u16* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                             f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPSetTileCustom((*gfxPtr)++, G_IM_FMT_RGBA, G_IM_SIZ_16b, width, height, 0, G_TX_NOMIRROR | G_TX_CLAMP,
                      G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
 
@@ -694,6 +702,7 @@ void Lib_TextureRect_RGBA16(Gfx** gfxPtr, u16* texture, u32 width, u32 height, f
 
 void Lib_TextureRect_RGBA16_MirX(Gfx** gfxPtr, u16* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                                  f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPSetTileCustom((*gfxPtr)++, G_IM_FMT_RGBA, G_IM_SIZ_16b, width, height, 0, G_TX_NOMIRROR | G_TX_CLAMP,
                      G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
 
@@ -708,6 +717,7 @@ void Lib_TextureRect_RGBA16_MirX(Gfx** gfxPtr, u16* texture, u32 width, u32 heig
 }
 
 void Lib_TextureRect_IA8(Gfx** gfxPtr, u8* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale, f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPSetTileCustom((*gfxPtr)++, G_IM_FMT_IA, G_IM_SIZ_8b, width, height, 0, G_TX_NOMIRROR | G_TX_CLAMP,
                      G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
 
@@ -722,6 +732,7 @@ void Lib_TextureRect_IA8(Gfx** gfxPtr, u8* texture, u32 width, u32 height, f32 x
 
 void Lib_TextureRect_IA8_FlipMirX(Gfx** gfxPtr, u8* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                                   f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_8b, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                         G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
     gSPTextureRectangleFlip((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
@@ -732,6 +743,7 @@ void Lib_TextureRect_IA8_FlipMirX(Gfx** gfxPtr, u8* texture, u32 width, u32 heig
 
 void Lib_TextureRect_IA8_FlipMirY(Gfx** gfxPtr, u8* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                                   f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_8b, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                         G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
     gSPTextureRectangleFlip((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
@@ -742,6 +754,7 @@ void Lib_TextureRect_IA8_FlipMirY(Gfx** gfxPtr, u8* texture, u32 width, u32 heig
 
 void Lib_TextureRect_IA8_MirX(Gfx** gfxPtr, u8* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                               f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_8b, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                         G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
     gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
@@ -752,6 +765,7 @@ void Lib_TextureRect_IA8_MirX(Gfx** gfxPtr, u8* texture, u32 width, u32 height, 
 
 void Lib_TextureRect_IA8_MirY(Gfx** gfxPtr, u8* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                               f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_8b, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                         G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
     gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
@@ -762,6 +776,7 @@ void Lib_TextureRect_IA8_MirY(Gfx** gfxPtr, u8* texture, u32 width, u32 height, 
 
 void Lib_TextureRect_IA16(Gfx** gfxPtr, u16* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                           f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_16b, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                         G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
     gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
@@ -771,6 +786,7 @@ void Lib_TextureRect_IA16(Gfx** gfxPtr, u16* texture, u32 width, u32 height, f32
 
 void Lib_TextureRect_IA16_MirX(Gfx** gfxPtr, u16* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                                f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_16b, width, height, 0, G_TX_MIRROR | G_TX_WRAP,
                         G_TX_MIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
     gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
@@ -781,6 +797,7 @@ void Lib_TextureRect_IA16_MirX(Gfx** gfxPtr, u16* texture, u32 width, u32 height
 
 void Lib_TextureRect_IA16_MirY(Gfx** gfxPtr, u16* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                                f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_16b, width, height, 0, G_TX_MIRROR | G_TX_WRAP,
                         G_TX_MIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
     gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
@@ -791,6 +808,7 @@ void Lib_TextureRect_IA16_MirY(Gfx** gfxPtr, u16* texture, u32 width, u32 height
 
 void Lib_TextureRect_IA16_MirXY(Gfx** gfxPtr, u16* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                                 f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_16b, width, height, 0, G_TX_MIRROR | G_TX_WRAP,
                         G_TX_MIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
     gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
@@ -801,6 +819,7 @@ void Lib_TextureRect_IA16_MirXY(Gfx** gfxPtr, u16* texture, u32 width, u32 heigh
 
 void Lib_TextureRect_RGBA32(Gfx** gfxPtr, u32* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                             f32 yScale) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_RGBA, G_IM_SIZ_32b, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                         G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
     gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
@@ -1230,13 +1249,17 @@ void Graphics_DisplaySmallText(s32 xPos, s32 yPos, f32 xScale, f32 yScale, char*
     u32 var_t0;
     f32 xPosCurrent = xPos;
     s32 width;
+    const char* p = text;
+    uint32_t codepoint;
 
-    while (text[0] != 0) {
+    while ((codepoint = CoopText_Next(&p)) != 0) {
         var_t0 = 0;
-        while ((var_t0 < ARRAY_COUNT(sSmallChars)) && sSmallChars[var_t0] != text[0]) {
-            var_t0++;
+        if (codepoint < 128) {
+            while ((var_t0 < ARRAY_COUNT(sSmallChars)) && ((u8) sSmallChars[var_t0] != (u8) codepoint)) {
+                var_t0++;
+            }
         }
-        if (sSmallChars[var_t0] == text[0]) {
+        if ((codepoint < 128) && (var_t0 < ARRAY_COUNT(sSmallChars))) {
             if (sSmallCharTex[var_t0] != NULL) {
                 width = 8;
                 if (var_t0 > 30) {
@@ -1245,55 +1268,38 @@ void Graphics_DisplaySmallText(s32 xPos, s32 yPos, f32 xScale, f32 yScale, char*
                 Lib_TextureRect_IA8(&gMasterDisp, sSmallCharTex[var_t0], width, 8, xPosCurrent, yPos, xScale, yScale);
                 if (1) {}
             }
-            switch (text[0]) {
-                case '!':
-                case ':':
-                case 'I':
-                    xPosCurrent += 4.0f * xScale;
-                    break;
-                case '-':
-                    xPosCurrent += 6.0f * xScale;
-                    break;
-                default:
-                    if (var_t0 >= 30) {
-                        xPosCurrent += 9.0f * xScale;
-                    } else {
-                        xPosCurrent += 8.0f * xScale;
-                    }
+            xPosCurrent += (f32) CoopText_Advance(codepoint) * xScale;
+        } else if (CoopExtraFont_Enabled()) {
+            // COOP: lower case, the rest of ASCII and accented letters for chat (chat_font.c).
+            u8* texture = CoopExtraFont_Texture(codepoint);
+
+            if (texture != NULL) {
+                Lib_TextureRect_IA8(&gMasterDisp, texture, 8, 8, xPosCurrent, yPos, xScale, yScale);
+                xPosCurrent += (f32) CoopText_Advance(codepoint) * xScale;
             }
         }
-        text++;
     }
 }
 
 s32 Graphics_GetSmallTextWidth(char* text) {
     u32 charIndex;
     s32 xPos = 0;
+    const char* p = text;
+    uint32_t codepoint;
 
-    while (text[0] != 0) {
+    while ((codepoint = CoopText_Next(&p)) != 0) {
         charIndex = 0;
-        while ((charIndex < ARRAY_COUNT(sSmallChars)) && sSmallChars[charIndex] != text[0]) {
-            charIndex++;
-        }
-        if (sSmallChars[charIndex] == text[0]) {
-            switch (text[0]) {
-                case '!':
-                case ':':
-                case 'I':
-                    xPos += 4.0f;
-                    break;
-                case '-':
-                    xPos += 6.0f;
-                    break;
-                default:
-                    if (charIndex >= 30) {
-                        xPos += 9.0f;
-                    } else {
-                        xPos += 8.0f;
-                    }
+        if (codepoint < 128) {
+            while ((charIndex < ARRAY_COUNT(sSmallChars)) && ((u8) sSmallChars[charIndex] != (u8) codepoint)) {
+                charIndex++;
             }
         }
-        text++;
+        if ((codepoint < 128) && (charIndex < ARRAY_COUNT(sSmallChars))) {
+            xPos += CoopText_Advance(codepoint);
+        } else if (CoopExtraFont_Enabled()) {
+            // COOP: extra chat glyphs (chat_font.c), only while the chat box draws.
+            xPos += CoopText_Advance(codepoint);
+        }
     }
     return xPos;
 }

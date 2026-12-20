@@ -67,6 +67,7 @@ static u32 sConnectFrame = 0;
 static u32 sConnectTitle = 0; // frames in a row at the title screen before the session opens
 static u32 sTitleRun = 0;
 static bool sPokeTeam = false;
+static bool sHostAlone = false;
 static bool sKeepOwn = false;
 static bool sKeepOwnSave = false;
 static const char* sLeaveFile = NULL;
@@ -548,6 +549,11 @@ static void Host_TryStart(void) {
     if (sPokeTeam) {
         Team_Poke();
     }
+    if (sHostAlone) {
+        // #343: a host that flew alone before hosting has used gClearPlayerInfo and holds its own lives.
+        gClearPlayerInfo = 0;
+        gLifeCount[0] = 7;
+    }
     CoopLevelStart_FromGame(&start, (u8) sLevel, (u8) sPhase);
     if (sCheckpoint > 0) {
         CoopLevelStart_SetAllRangeCheckpoint(&start, sCheckpoint);
@@ -664,6 +670,7 @@ void CoopJoinDriver_Init(void) {
     sConnectFrame = (connectFrame != NULL) ? (u32) atoi(connectFrame) : 0;
     sConnectTitle = (connectTitle != NULL) ? (u32) atoi(connectTitle) : 0;
     sPokeTeam = Env_Text("SF64_COOP_JOIN_POKE_TEAM") != NULL;
+    sHostAlone = Env_Text("SF64_COOP_JOIN_HOST_ALONE") != NULL;
     sKeepOwn = Env_Text("SF64_COOP_JOIN_KEEP_OWN") != NULL;
     sKeepOwnSave = Env_Text("SF64_COOP_JOIN_KEEP_OWN_SAVE") != NULL;
     sLeaveFile = Env_Text("SF64_COOP_JOIN_LEAVE_FILE");

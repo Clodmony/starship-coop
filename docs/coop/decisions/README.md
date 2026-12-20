@@ -27,3 +27,4 @@ One file per architecture decision: `NNNN-short-title.md`, numbered in order. Co
 | [0015](0015-level-start-settles-the-sound.md) | A session's level start plays the sound ahead until no audio reset is running | Accepted (2026-11-13) |
 | [0016](0016-resume-and-repair.md) | The session resumes after a short drop and repairs a desync in place | Proposed (2026-11-15; waits for the owner) |
 | [0017](0017-what-a-session-earns.md) | What a session earns: keep nothing, or merge the planets a session cleared into each player's own save | Accepted (2026-11-17, K2; built in #373) |
+| [0018](0018-spectator-and-host-migration.md) | Live spectators as seatless peers; host migration by relay re-host | Accepted (2026-12-19, follow-up items 1 and 2) |

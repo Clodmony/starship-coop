@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "port/coop/sync/lockstep.h"
+#include "port/coop/sync/session_record.h"
 
 #define NODES 4
 #define QUEUE 8192
@@ -40,6 +41,8 @@ typedef struct {
     uint32_t nextFrameMs;
     uint32_t frameMs;
     uint32_t started;
+    uint32_t localMask; // follow-up item 8: local player slots (0: 1 << node index)
+    bool spectator;     // follow-up item 1: watches with no seat and sends no input
 } Node;
 
 static Packet sQueue[QUEUE];
@@ -53,6 +56,8 @@ static uint32_t sFailures;
 static uint32_t sChecks;
 static uint32_t sDropped;
 static uint32_t sLastFrame;
+static uint32_t sSpectatorSent;
+static uint32_t sSpectatorBlocks;
 
 static uint32_t Random(uint32_t below) {
     sRandom = sRandom * 1664525u + 1013904223u;
@@ -121,6 +126,14 @@ static bool Send(void* user, int peer, const void* data, uint16_t size) {
     if (sNodes[from].dead || (to >= sCount)) {
         return false;
     }
+    if (sNodes[from].spectator) {
+        const uint8_t* bytes = data;
+
+        sSpectatorSent++;
+        if ((size != 4 * COOP_PLAYERS_MAX + 1) || (bytes[4 * COOP_PLAYERS_MAX] != 0)) {
+            sSpectatorBlocks++;
+        }
+    }
     if (Random(100) < sNet.lossPercent) {
         sDropped++;
         return true;
@@ -164,7 +177,7 @@ static void Node_CheckFrame(const Node* node, uint32_t delay) {
         CoopInputFrame want;
 
         memset(&want, 0, sizeof(want));
-        if ((player < sCount) && (frame >= delay)) {
+        if (((node->lockstep.config.present & (1u << player)) != 0) && (frame >= delay)) {
             Input_Of(player, frame - delay, &want);
         }
         CoopLockstep_Read(&node->lockstep, frame, player, &got);
@@ -184,6 +197,8 @@ static void World_Reset(int count, const Network* net, uint32_t seed) {
     sRandom = seed;
     sDropped = 0;
     sLastFrame = 0;
+    sSpectatorSent = 0;
+    sSpectatorBlocks = 0;
     for (i = 0; i < count; i++) {
         sNodes[i].up = true;
         sNodes[i].frameMs = FRAME_MS;
@@ -201,6 +216,7 @@ static void Node_Start(int i, uint32_t delay) {
     config.present = (1u << sCount) - 1;
     config.delay = delay;
     CoopLockstep_Start(&sNodes[i].lockstep, &config, sNow);
+    sNodes[i].localMask = 1u << i;
     sNodes[i].started = 1;
 }
 
@@ -227,11 +243,18 @@ static uint32_t World_Step(uint32_t delay) {
         }
         CoopLockstep_Tick(&node->lockstep, sNow);
         if ((sNow >= node->nextFrameMs) && (CoopLockstep_Waiting(&node->lockstep) < 0)) {
-            CoopInputFrame local;
+            CoopInputFrame locals[COOP_PLAYERS_MAX];
+            uint32_t local = node->spectator ? 0u : ((node->localMask != 0) ? node->localMask : (1u << i));
+            int32_t count = 0;
+            int32_t p;
 
             Node_CheckFrame(node, delay);
-            Input_Of(i, node->lockstep.frame, &local);
-            CoopLockstep_Advance(&node->lockstep, &local, sNow);
+            for (p = 0; p < COOP_PLAYERS_MAX; p++) {
+                if ((local & (1u << p)) != 0) {
+                    Input_Of(p, node->lockstep.frame, &locals[count++]);
+                }
+            }
+            CoopLockstep_AdvanceSeats(&node->lockstep, locals, count, sNow);
             node->nextFrameMs = sNow + node->frameMs;
         }
         if (node->lockstep.frame < lowest) {
@@ -485,6 +508,259 @@ static void Sc_Reopen(void) {
     }
 }
 
+// Follow-up item 8: a client that is a local split-screen pair owns slots 1 and 2 at one peer, while the host owns
+// slot 0. Both local slots' input reaches the host, the host's input reaches the pair, and all games read the same.
+static void Sc_Pair(void) {
+    static const Network net = { 20, 10, 3, 1 };
+    CoopLockstepConfig config;
+
+    World_Reset(2, &net, 11);
+    memset(&config, 0, sizeof(config));
+    config.send = Send;
+    config.user = (void*) (intptr_t) 0;
+    config.self = 0;
+    config.host = true;
+    config.present = (1u << 0) | (1u << 1) | (1u << 2);
+    config.delay = COOP_LOCKSTEP_INPUT_DELAY;
+    config.localMask = 1u << 0;
+    config.peerMask[0] = (1u << 1) | (1u << 2);
+    CoopLockstep_Start(&sNodes[0].lockstep, &config, sNow);
+    sNodes[0].localMask = 1u << 0;
+    sNodes[0].started = 1;
+
+    memset(&config, 0, sizeof(config));
+    config.send = Send;
+    config.user = (void*) (intptr_t) 1;
+    config.self = 1;
+    config.host = false;
+    config.present = (1u << 0) | (1u << 1) | (1u << 2);
+    config.delay = COOP_LOCKSTEP_INPUT_DELAY;
+    config.localMask = (1u << 1) | (1u << 2);
+    CoopLockstep_Start(&sNodes[1].lockstep, &config, sNow);
+    sNodes[1].localMask = (1u << 1) | (1u << 2);
+    sNodes[1].started = 1;
+
+    Check(World_Run(600, COOP_LOCKSTEP_INPUT_DELAY, 120000), "the frames were not reached", sLastFrame, sNow);
+    Check(CoopLockstep_StalledOn(&sNodes[0].lockstep, sNow) < 0, "the host stalled on a split pair", 0, sNow);
+    Check(CoopLockstep_StalledOn(&sNodes[1].lockstep, sNow) < 0, "the pair client stalled", 1, sNow);
+    Check(sNodes[0].lockstep.frame == sNodes[1].lockstep.frame, "the host and split pair parted",
+          sNodes[0].lockstep.frame, sNodes[1].lockstep.frame);
+}
+
+// Follow-up item 10: a session record round-trips level starts, restarts (runs) and every player's input frame, and
+// the recorded frames replay through CoopLockstep with no sockets, which is the offline spectator path.
+static bool Record_Send(void* user, int peer, const void* data, uint16_t size) {
+    (void) user;
+    (void) peer;
+    (void) data;
+    (void) size;
+    return true;
+}
+
+static void Sc_Record(void) {
+    static const char* const path = "coop_lockstep_record.tmp";
+    CoopSessionRecordWriter w;
+    CoopSessionRecordReader r;
+    CoopLevelStart start;
+    CoopRecordEvent ev;
+    CoopRecordKind kind;
+    CoopLockstep replay;
+    CoopLockstepConfig config;
+    uint8_t present = 0x07;
+    int32_t frame;
+    int32_t p;
+    int32_t i;
+    uint32_t frames = 0;
+    bool hasStart = false;
+
+    remove(path);
+    memset(&start, 0, sizeof(start));
+    start.level = 1;
+    start.phase = 2;
+    start.run = 1;
+    start.roster[0] = 2;
+    start.roster[1] = 3;
+    start.roster[2] = 4;
+    start.roster[3] = 0;
+    for (i = 0; i < COOP_LEVEL_START_VALUES; i++) {
+        start.values[i] = (i * 37) - 500;
+    }
+    for (i = 0; i < COOP_SAVE_SIZE; i++) {
+        start.save[i] = (uint8_t) (i * 3 + 1);
+    }
+
+    Check(CoopSessionRecord_Open(&w, path, 0, 3), "record file did not open", 0, 0);
+    Check(CoopSessionRecord_Start(&w, &start, present), "level start 1 did not write", 0, 0);
+    for (frame = 0; frame < 80; frame++) {
+        CoopInputFrame inputs[COOP_PLAYERS_MAX];
+
+        memset(inputs, 0, sizeof(inputs));
+        for (p = 0; p < COOP_PLAYERS_MAX; p++) {
+            if ((present & (1u << p)) != 0) {
+                Input_Of(p, (uint32_t) frame, &inputs[p]);
+            }
+        }
+        Check(CoopSessionRecord_Inputs(&w, 1, (uint32_t) frame, present, inputs), "record frame 1 did not write",
+              (uint32_t) frame, 1);
+    }
+    start.level = 4;
+    start.phase = 1;
+    start.run = 2;
+    start.values[0] = 123456;
+    Check(CoopSessionRecord_Start(&w, &start, present), "level start 2 did not write", 0, 0);
+    for (frame = 0; frame < 40; frame++) {
+        CoopInputFrame inputs[COOP_PLAYERS_MAX];
+
+        memset(inputs, 0, sizeof(inputs));
+        for (p = 0; p < COOP_PLAYERS_MAX; p++) {
+            if ((present & (1u << p)) != 0) {
+                Input_Of(p, (uint32_t) (frame + 1000), &inputs[p]);
+            }
+        }
+        Check(CoopSessionRecord_Inputs(&w, 2, (uint32_t) frame, present, inputs), "record frame 2 did not write",
+              (uint32_t) frame, 2);
+    }
+    Check(CoopSessionRecord_Close(&w), "record file did not close", 0, 0);
+
+    Check(CoopSessionRecord_OpenRead(&r, path), "record file did not open for reading", 0, 0);
+    Check(r.self == 0 && r.localMask == 3, "record header is wrong", r.self, r.localMask);
+    memset(&config, 0, sizeof(config));
+    config.send = Record_Send;
+    config.self = 0;
+    config.host = true;
+    config.delay = 0; // the record already holds each player's input for the frame it runs on
+    memset(&replay, 0, sizeof(replay));
+    for (;;) {
+        kind = CoopSessionRecord_Next(&r, &ev);
+        if (kind == COOP_RECORD_KIND_END) {
+            break;
+        }
+        Check(kind != COOP_RECORD_KIND_ERROR, "record entry could not be read", frames, 0);
+        if (kind == COOP_RECORD_KIND_ERROR) {
+            break;
+        }
+        if (kind == COOP_RECORD_KIND_START) {
+            Check(ev.start.level == ((frames >= 80) ? 4 : 1) && ev.start.run == ((frames >= 80) ? 2 : 1),
+                  "replayed level start is wrong", ev.start.level, ev.start.run);
+            Check(ev.present == present && ev.start.roster[1] == 3 && ev.start.roster[2] == 4,
+                  "replayed level roster is wrong", ev.present, ev.start.roster[0]);
+            Check(ev.start.values[0] == ((frames >= 80) ? 123456 : -500) && ev.start.save[255] == (uint8_t) (255 * 3 + 1),
+                  "replayed level start values or save are wrong", (uint32_t) ev.start.values[0], ev.start.save[255]);
+            config.present = ev.present;
+            config.localMask = ev.present;
+            CoopLockstep_Start(&replay, &config, 0);
+            hasStart = true;
+            continue;
+        }
+        Check(kind == COOP_RECORD_KIND_INPUT && hasStart, "input without a level start", frames, 0);
+        if (kind != COOP_RECORD_KIND_INPUT) {
+            continue;
+        }
+        Check(ev.frame == replay.frame && ev.present == present, "replayed frame number is wrong", ev.frame,
+              replay.frame);
+        {
+            CoopInputFrame local[COOP_PLAYERS_MAX];
+            int32_t count = 0;
+
+            for (p = 0; p < COOP_PLAYERS_MAX; p++) {
+                if ((ev.present & (1u << p)) != 0) {
+                    local[count++] = ev.inputs[p];
+                }
+            }
+            CoopLockstep_AdvanceSeats(&replay, local, count, ev.frame * 33u);
+        }
+        for (p = 0; p < COOP_PLAYERS_MAX; p++) {
+            CoopInputFrame got;
+
+            if ((ev.present & (1u << p)) == 0) {
+                continue;
+            }
+            CoopLockstep_Read(&replay, ev.frame, p, &got);
+            Check(Same_Pad(&got.hold, &ev.inputs[p].hold) && Same_Pad(&got.press, &ev.inputs[p].press),
+                  "replayed input is not the recorded input", ev.frame, (uint32_t) p);
+        }
+        frames++;
+    }
+    Check(frames == 120 && r.starts == 2 && r.frames == 120, "record did not hold both runs", frames, r.frames);
+    CoopSessionRecord_CloseRead(&r);
+    {
+        FILE* bad = fopen(path, "wb");
+        uint8_t header[COOP_RECORD_HEADER_SIZE];
+
+        memset(header, 0, sizeof(header));
+        if (bad != NULL) {
+            fwrite(header, 1, sizeof(header), bad);
+            fclose(bad);
+        }
+    }
+    Check(!CoopSessionRecord_OpenRead(&r, path), "a record with a bad header was taken", 0, 0);
+    remove(path);
+}
+
+// Follow-up item 1: a live spectator receives every player's input, sends only confirmations and never holds the
+// players back. On the host, a spectator link is open with peerMask all players worth of traffic, but any input block
+// from that link is refused.
+static void Sc_Spectator(void) {
+    static const Network net = { 20, 10, 3, 1 };
+    CoopLockstepConfig config;
+    uint8_t m[MESSAGE_MAX];
+    uint16_t n;
+    uint32_t present = (1u << 0) | (1u << 1);
+
+    World_Reset(3, &net, 12);
+    memset(&config, 0, sizeof(config));
+    config.send = Send;
+    config.user = (void*) (intptr_t) 0;
+    config.self = 0;
+    config.host = true;
+    config.present = present;
+    config.delay = COOP_LOCKSTEP_INPUT_DELAY;
+    config.localMask = 1u << 0;
+    config.peerMask[0] = 1u << 1;
+    config.spectatorPeers = 1u << 1;
+    CoopLockstep_Start(&sNodes[0].lockstep, &config, sNow);
+    sNodes[0].localMask = 1u << 0;
+    sNodes[0].started = 1;
+
+    memset(&config, 0, sizeof(config));
+    config.send = Send;
+    config.user = (void*) (intptr_t) 1;
+    config.self = 1;
+    config.host = false;
+    config.present = present;
+    config.delay = COOP_LOCKSTEP_INPUT_DELAY;
+    config.localMask = 1u << 1;
+    CoopLockstep_Start(&sNodes[1].lockstep, &config, sNow);
+    sNodes[1].localMask = 1u << 1;
+    sNodes[1].started = 1;
+
+    memset(&config, 0, sizeof(config));
+    config.send = Send;
+    config.user = (void*) (intptr_t) 2;
+    config.self = -1;
+    config.host = false;
+    config.present = present;
+    config.delay = COOP_LOCKSTEP_INPUT_DELAY;
+    config.spectator = true;
+    CoopLockstep_Start(&sNodes[2].lockstep, &config, sNow);
+    sNodes[2].started = 1;
+    sNodes[2].spectator = true;
+
+    Check(sNodes[0].lockstep.links[0].open && sNodes[0].lockstep.links[1].open,
+          "the host did not open the player and spectator links", 0, 0);
+    Check(World_Run(600, COOP_LOCKSTEP_INPUT_DELAY, 120000), "the frames were not reached", sLastFrame, sNow);
+    Check(sNodes[0].lockstep.frame >= 600 && sNodes[1].lockstep.frame >= 600 && sNodes[2].lockstep.frame >= 600,
+          "the spectator or a player was left behind", sNodes[0].lockstep.frame, sNodes[2].lockstep.frame);
+    Check(CoopLockstep_StalledOn(&sNodes[0].lockstep, sNow) < 0, "the host stalled on a spectator", 0, sNow);
+    Check(CoopLockstep_StalledOn(&sNodes[1].lockstep, sNow) < 0, "a player stalled on a spectator", 1, sNow);
+    Check(CoopLockstep_StalledOn(&sNodes[2].lockstep, sNow) < 0, "the spectator stalled", 2, sNow);
+    Check(sSpectatorSent > 0 && sSpectatorBlocks == 0, "a spectator sent an input block", sSpectatorSent,
+          sSpectatorBlocks);
+
+    n = Put_Block(m, Put_Header(m, 1), 1, 0, 1);
+    Check(!CoopLockstep_Receive(&sNodes[0].lockstep, 1, m, n, sNow), "the host took input from a spectator", 0, 1);
+}
+
 typedef struct {
     const char* name;
     void (*run)(void);
@@ -494,7 +770,8 @@ static const Scenario sScenarios[] = {
     { "clean", Sc_Clean }, { "lossy", Sc_Lossy },          { "hell", Sc_Hell },
     { "slow", Sc_Slow },   { "late_start", Sc_LateStart }, { "never_starts", Sc_NeverStarts },
     { "stall", Sc_Stall }, { "delays", Sc_Delays },        { "malformed", Sc_Malformed },
-    { "reopen", Sc_Reopen },
+    { "reopen", Sc_Reopen }, { "pair", Sc_Pair },          { "record", Sc_Record },
+    { "spectator", Sc_Spectator },
 };
 
 int main(int argc, char** argv) {

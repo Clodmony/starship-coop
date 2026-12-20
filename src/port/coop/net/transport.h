@@ -92,6 +92,30 @@ CoopTransport* CoopNetSdl_Host(uint16_t port, const CoopNetConfig* config);
 CoopTransport* CoopNetSdl_Connect(const char* host, uint16_t port, const CoopNetConfig* config);
 uint16_t CoopNetSdl_Port(CoopTransport* t);
 
+// Relay server transport (relay.h): the same UDP transport, routed through a relay server so no player needs port
+// forwarding. server is a host name or IPv4 address, port is the relay's UDP port and room is 8 upper-case letters or
+// digits. Both return at once; poll gives the outcome.
+CoopTransport* CoopNetSdl_HostRelay(const char* server, uint16_t port, const char* room, const CoopNetConfig* config);
+CoopTransport* CoopNetSdl_ConnectRelay(const char* server, uint16_t port, const char* room,
+                                       const CoopNetConfig* config);
+// True once the relay server accepted a relay host transport. Always true for other transports.
+bool CoopNetSdl_RelayReady(const CoopTransport* t);
+// How the relay join or host registration went, as CoopRelayJoinResult / CoopRelayHostResult (relay.h). Returns
+// PENDING for a transport that does not use that relay side, or when the backend keeps no such state.
+int CoopNetSdl_RelayJoinState(const CoopTransport* t);
+int CoopNetSdl_RelayHostState(const CoopTransport* t);
+
+// One-click relay check: asks a relay server whether it is up and, when room is given, whether that room is open, full
+// or missing. Nothing blocks after Start: call Tick until Result stops returning COOP_RELAY_CHECK_RUNNING. Result is a
+// CoopRelayCheckResult (relay.h); Clients is the room's client count from the last reply (0 when unknown).
+typedef struct CoopRelayProbe CoopRelayProbe;
+CoopRelayProbe* CoopRelayProbe_Create(void);
+bool CoopRelayProbe_Start(CoopRelayProbe* probe, const char* server, uint16_t port, const char* room);
+void CoopRelayProbe_Tick(CoopRelayProbe* probe, uint32_t nowMs);
+int CoopRelayProbe_Result(const CoopRelayProbe* probe);
+int CoopRelayProbe_Clients(const CoopRelayProbe* probe);
+void CoopRelayProbe_Destroy(CoopRelayProbe* probe);
+
 #ifdef __cplusplus
 }
 #endif

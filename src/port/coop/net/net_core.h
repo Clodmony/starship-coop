@@ -23,10 +23,16 @@ void CoopNetCore_Destroy(CoopNetCore* core);
 void CoopNetCore_Receive(CoopNetCore* core, CoopNetAddr from, const uint8_t* data, uint32_t size, uint32_t nowMs);
 // Resends, pings, acks and timeouts. Call it at least once per frame.
 void CoopNetCore_Update(CoopNetCore* core, uint32_t nowMs);
+// Restarts the connect time-out and retry clock of every link still connecting (a transport calls this when its
+// channel becomes ready, so room setup time does not eat the handshake time-out).
+void CoopNetCore_BeginConnect(CoopNetCore* core, uint32_t nowMs);
 bool CoopNetCore_Send(CoopNetCore* core, int peer, uint16_t msgId, const void* data, uint16_t size, CoopNetLane lane,
                       uint32_t nowMs);
 bool CoopNetCore_Poll(CoopNetCore* core, CoopNetEvent* ev);
 void CoopNetCore_Disconnect(CoopNetCore* core, int peer);
+// Marks the link to addr ended without sending anything (the transport saw the peer leave). The link's queued messages
+// are still handed out before its DISCONNECTED event. Does nothing when no link has that address.
+void CoopNetCore_AddrLost(CoopNetCore* core, CoopNetAddr addr, CoopNetEnd end);
 bool CoopNetCore_Stats(const CoopNetCore* core, int peer, CoopNetStats* out);
 
 // The checksum of the wire format, for tests that build their own datagrams.

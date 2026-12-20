@@ -41,6 +41,9 @@ Rules, on the frames they talk about:
                   SF64_COOP_TEST_NAMES and shows player 0's; client 0 has none and shows FALCO, the character's name
                   (player 1 is the Falco of the debug player count). The hash rule then shows that names on one client
                   and none on the other, and other names drawn, are one game
+  speaking_mark   the speaking mark beside the name follows SF64_COOP_TEST_SPEAKING (mask 2: player 1 speaks): client 0
+                  marks player 1's tag, client 1 marks none (player 0 is not speaking); a mark never appears without a
+                  tag or for a slot the mask does not mark
   reticle_own     R in the pause menu (#140): player 1's R hides and shows player 1's reticle on both clients and is
                   heard on client 1 only, player 0's the same for player 0; neither touches the other's
   billboards_own  Corneria's poles, trees and facades face the eye a client draws (#140): client 0, which looks through
@@ -111,6 +114,8 @@ PRESS_R_140 = ((ACTIVE + 806, 1), (ACTIVE + 811, 0), (ACTIVE + 816, 1), (ACTIVE 
 # #257, #258: client 1 has names (player 0's typed, player 1 none, as a game that typed nothing holds), client 0 none.
 NAMES_258 = {1: "CAPTAIN,"}
 NAMES_SHOWN_258 = {0: {1: "FALCO"}, 1: {0: "CAPTAIN"}}  # by client, then by player marked
+# The speaking mask forced for the view trace: bit 1 (player 1) speaks, player 0 does not.
+SPEAKING_TEST_MASK = 2
 PAUSE_MIN_ROWS = 15
 ALL_RANGE_NUMBERS = 2300  # both players fly all-range by then
 ALL_RANGE_DOWN = 3060  # player 1 is ACTIVE here; a U-turn has no down check
@@ -128,7 +133,7 @@ TIMEOUT = 1500
 Client = namedtuple("Client", "index rows by_frame")
 Slot = namedtuple("Slot", "state parked shields bombs lives alternate sfx pos")
 Row = namedtuple("Row", "frame mode local view eye at shield bombs cockpit fill flash bars players noise paused sfx "
-                       "seen guns tags reticles turned heat hudlives")
+                       "seen guns tags reticles turned heat hudlives speaks")
 
 
 def floats(text):
@@ -155,10 +160,12 @@ def parse_row(line):
     heat = None if "heat" not in f else () if f["heat"] == "-" else tuple(int(v) for v in f["heat"].split(","))
     # #335: the lives number the HUD drew, -1 for none drawn; None from a build before it.
     hudlives = None if "hudlives" not in f else -1 if f["hudlives"] == "-" else int(f["hudlives"])
+    speaks = None if "speaks" not in f else frozenset() if f["speaks"] == "-" else {
+        int(v) for v in f["speaks"].split(",")}
     return Row(int(f["frame"]), int(f["mode"]), int(f["local"]), int(f["view"]), floats(f["eye"]), floats(f["at"]), float(f["shield"]),
                int(f["bombs"]), int(f["cockpit"]) != 0, tuple(int(v) for v in f["fill"].split(",")), int(f["flash"]),
                bars, players, tuple(int(v) for v in f["noise"].split(",")), int(f["pause"]) != 0, sfx,
-               tuple(int(v) != 0 for v in f["seen"].split(",")), guns, tags, reticles, turned, heat, hudlives)
+               tuple(int(v) != 0 for v in f["seen"].split(",")), guns, tags, reticles, turned, heat, hudlives, speaks)
 
 
 def read_trace(index, path):
@@ -434,6 +441,29 @@ def rule_names_shown(clients):
     return bool(good), "; ".join(results)
 
 
+def rule_speaking_mark(clients):
+    """The speaking mark appears only on a tagged other player whose slot the voice mask marks as speaking."""
+    results = []
+    good = True
+    for client in clients:
+        if any(row.tags is None or row.speaks is None for row in client.rows):
+            return False, f"client {client.index}: the trace has no tags or speaks (a build before the speaking mark)"
+        other = 1 - client.index
+        want = bool(SPEAKING_TEST_MASK & (1 << other))
+        tagged = [row for row in client.rows if other in row.tags]
+        marked = [row for row in tagged if other in row.speaks]
+        wrong = [row.frame for row in client.rows if not row.speaks <= set(row.tags) or
+                 any((SPEAKING_TEST_MASK & (1 << p)) == 0 for p in row.speaks)]
+        if want:
+            good = good and len(tagged) > 0 and len(marked) == len(tagged) and not wrong
+            detail = f"player {other} marked on {len(marked)} of {len(tagged)} tagged frames"
+        else:
+            good = good and not marked and not wrong
+            detail = f"player {other} marked on {len(marked)} of {len(tagged)} tagged frames, mask says no"
+        results.append(f"client {client.index}: {detail}; wrong {len(wrong)}")
+    return bool(good), "; ".join(results)
+
+
 def reticle_changes_258(client):
     """Every change of gShowReticles in a client's trace, in order: (player, now shown, the sounds of reticles on and off
     heard on that row). A paused game does not count its frames, so this goes by rows."""
@@ -489,6 +519,7 @@ RULES = {
         "guns": rule_guns,
         "pause": rule_pause,
         "names_shown": rule_names_shown,
+        "speaking_mark": rule_speaking_mark,
         "reticle_own": rule_reticle_own,
         "billboards_own": rule_billboards_own,
     },
@@ -502,6 +533,7 @@ RULES = {
         "sound-source": rule_sound_source,
         "player-down": rule_player_down,
         "names_shown": rule_names_shown,
+        "speaking_mark": rule_speaking_mark,
     },
 }
 
@@ -548,6 +580,7 @@ def play_section(section, exe, args):
                             env_extra={"SF64_COOP_TEST_LOCAL_INDEX": str(index),
                                        "SF64_COOP_VIEW_TRACE": "view-trace.txt",
                                        "SF64_COOP_VIEW_POKE": pokes(section),
+                                       "SF64_COOP_TEST_SPEAKING": str(SPEAKING_TEST_MASK),
                                        **({"SF64_COOP_TEST_NAMES": NAMES_258[index]} if index in NAMES_258 else {})})
                 for index in (0, 1)]
         results = [job.result() for job in jobs]

@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "global.h"
+#include "port/coop/game/app_folder.h"
 #include "port/coop/log/coop_log.h"
 
 // src/engine/fox_save.c
@@ -52,10 +53,22 @@ _Static_assert(ARRAY_COUNT(sPlanetNames) == PLANETS && ARRAY_COUNT(sPlanetOrder)
 _Static_assert(PLANET_CORNERIA == 9 && PLANET_FORTUNA == 12 && SAVE_SLOT_SOLAR == 13 && SAVE_SLOT_VENOM_2 == 15,
                "the save slots are not where the names have them");
 
+#define COOP_RANK_FILE "coop_ranking.dat"
+#define COOP_RANK_HEAD 12
+static const char sRankMagic[8] = { 'S', 'F', 'C', 'R', 'A', 'N', 'K', '1' };
+
 static bool sEntered = false;
 // What a session earns (decision 0017, K2). The planet bytes the session began with: what the first CoopSave_Enter of
 // the session put into memory. A level start that comes again in the same session (a recovery) leaves them alone.
 static u8 sBegan[PLANETS];
+// What the session's own play earned, noted by the game's save hooks (played, clear, medal): ORed with the flags new
+// since sBegan, so a planet the host had already cleared is still earned by the players who play it.
+static u8 sEarned[PLANETS];
+// Follow-up item 7: separate co-op ranking rows and ending flag. The session-start snapshot is taken at the first
+// CoopSave_Enter of a session, as for sBegan.
+static u8 sBeganRanks[COOP_SAVE_RANKS][COOP_SAVE_RANK_ROW_SIZE];
+static bool sBeganEnding;
+static bool sEndingEarned;
 // "Kept from this session: Corneria (medal), Meteo." after a session that added something to this game's own save,
 // "" otherwise and from the next session's start on.
 static char sKept[768];
@@ -89,12 +102,181 @@ static void Planets_Text(const u8* raw, char* out, size_t cap) {
     }
 }
 
+// One ranking row as 21 bytes: 3 name bytes, route, lives, medal (2 bytes, little-endian), 7 PlanetStats (14 bytes).
+static void Rank_Row(const SaveData* data, int row, u8 out[COOP_SAVE_RANK_ROW_SIZE]) {
+    memcpy(out, data->rankNameEntry[row], 3);
+    out[3] = data->rankingRoute[row];
+    out[4] = data->rankingLives[row];
+    out[5] = (u8) data->rankingMedal[row];
+    out[6] = (u8) (data->rankingMedal[row] >> 8);
+    memcpy(out + 7, (const u8*) data->stats[row], 14);
+}
+
+static bool Rank_Any(const u8 row[COOP_SAVE_RANK_ROW_SIZE]) {
+    int i;
+
+    for (i = 0; i < COOP_SAVE_RANK_ROW_SIZE; i++) {
+        if (row[i] != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool Rank_Same(const u8 a[COOP_SAVE_RANK_ROW_SIZE], const u8 b[COOP_SAVE_RANK_ROW_SIZE]) {
+    return memcmp(a, b, COOP_SAVE_RANK_ROW_SIZE) == 0;
+}
+
+static bool Rank_FileRead(u8 rows[COOP_SAVE_RANKS][COOP_SAVE_RANK_ROW_SIZE], int32_t* count) {
+    char folder[512];
+    char path[768];
+    u8 head[COOP_RANK_HEAD];
+    FILE* f;
+    int32_t i;
+
+    *count = 0;
+    memset(rows, 0, COOP_SAVE_RANKS * COOP_SAVE_RANK_ROW_SIZE);
+    CoopAppFolder_Path(folder, sizeof(folder));
+    if (folder[0] == '\0') {
+        return false;
+    }
+    snprintf(path, sizeof(path), "%s/%s", folder, COOP_RANK_FILE);
+    f = fopen(path, "rb");
+    if (f == NULL) {
+        return false;
+    }
+    if ((fread(head, 1, sizeof(head), f) != sizeof(head)) || (memcmp(head, sRankMagic, 8) != 0) ||
+        (head[8] != 1) || (head[9] > COOP_SAVE_RANKS)) {
+        fclose(f);
+        return false;
+    }
+    *count = head[9];
+    for (i = 0; i < *count; i++) {
+        if (fread(rows[i], 1, COOP_SAVE_RANK_ROW_SIZE, f) != COOP_SAVE_RANK_ROW_SIZE) {
+            *count = 0;
+            memset(rows, 0, COOP_SAVE_RANKS * COOP_SAVE_RANK_ROW_SIZE);
+            fclose(f);
+            return false;
+        }
+    }
+    fclose(f);
+    return true;
+}
+
+static bool Rank_FileWrite(const u8 rows[COOP_SAVE_RANKS][COOP_SAVE_RANK_ROW_SIZE], int32_t count) {
+    char folder[512];
+    char path[768];
+    u8 head[COOP_RANK_HEAD];
+    FILE* f;
+    int32_t i;
+    bool ok;
+
+    CoopAppFolder_Path(folder, sizeof(folder));
+    if ((folder[0] == '\0') || (count < 0) || (count > COOP_SAVE_RANKS)) {
+        return false;
+    }
+    snprintf(path, sizeof(path), "%s/%s", folder, COOP_RANK_FILE);
+    f = fopen(path, "wb");
+    if (f == NULL) {
+        return false;
+    }
+    memset(head, 0, sizeof(head));
+    memcpy(head, sRankMagic, 8);
+    head[8] = 1;
+    head[9] = (u8) count;
+    ok = fwrite(head, 1, sizeof(head), f) == sizeof(head);
+    for (i = 0; ok && (i < count); i++) {
+        ok = fwrite(rows[i], 1, COOP_SAVE_RANK_ROW_SIZE, f) == COOP_SAVE_RANK_ROW_SIZE;
+    }
+    if (fclose(f) != 0) {
+        ok = false;
+    }
+    return ok;
+}
+
+// The session's ranking rows that are not rows the session began with (and not duplicates of each other), merged in
+// front of the rows already in the separate co-op ranking file, up to 10. Returns how many new rows were written.
+static int32_t Rank_Collect(const SaveData* session) {
+    u8 stored[COOP_SAVE_RANKS][COOP_SAVE_RANK_ROW_SIZE];
+    u8 added[COOP_SAVE_RANKS][COOP_SAVE_RANK_ROW_SIZE];
+    u8 merged[COOP_SAVE_RANKS][COOP_SAVE_RANK_ROW_SIZE];
+    int32_t storedCount = 0;
+    int32_t addedCount = 0;
+    int32_t mergedCount = 0;
+    int32_t r, i;
+
+    Rank_FileRead(stored, &storedCount);
+    for (r = 0; r < COOP_SAVE_RANKS; r++) {
+        u8 row[COOP_SAVE_RANK_ROW_SIZE];
+        bool old = false;
+        bool dup = false;
+
+        Rank_Row(session, r, row);
+        if (!Rank_Any(row)) {
+            continue;
+        }
+        for (i = 0; i < COOP_SAVE_RANKS; i++) {
+            if (Rank_Same(row, sBeganRanks[i])) {
+                old = true;
+                break;
+            }
+        }
+        if (old) {
+            continue;
+        }
+        for (i = 0; i < addedCount; i++) {
+            if (Rank_Same(row, added[i])) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup && (addedCount < COOP_SAVE_RANKS)) {
+            memcpy(added[addedCount++], row, COOP_SAVE_RANK_ROW_SIZE);
+        }
+    }
+    if (addedCount == 0) {
+        return 0;
+    }
+    for (i = 0; (i < addedCount) && (mergedCount < COOP_SAVE_RANKS); i++) {
+        memcpy(merged[mergedCount++], added[i], COOP_SAVE_RANK_ROW_SIZE);
+    }
+    for (i = 0; (i < storedCount) && (mergedCount < COOP_SAVE_RANKS); i++) {
+        bool dup = false;
+        int32_t j;
+
+        for (j = 0; j < mergedCount; j++) {
+            if (Rank_Same(stored[i], merged[j])) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) {
+            memcpy(merged[mergedCount++], stored[i], COOP_SAVE_RANK_ROW_SIZE);
+        }
+    }
+    return Rank_FileWrite(merged, mergedCount) ? addedCount : 0;
+}
+
+int32_t CoopSave_CoopRanks(uint8_t rows[COOP_SAVE_RANKS][COOP_SAVE_RANK_ROW_SIZE]) {
+    int32_t count = 0;
+
+    Rank_FileRead(rows, &count);
+    return count;
+}
+
+void CoopSave_NoteEnding(void) {
+    if (sEntered) {
+        sEndingEarned = true;
+    }
+}
+
 void CoopSave_Enter(const uint8_t save[COOP_SAVE_SIZE]) {
     Save merged = gSaveFile.save; // this game's own, so its settings stay
     Save sent;
     u16 sentChecksum = (u16) (save[SAVE_DATA_SIZE] | (save[SAVE_DATA_SIZE + 1] << 8));
     char planets[64];
     size_t i;
+    int r;
 
     memcpy(sent.raw, save, SAVE_DATA_SIZE);
     for (i = 0; i < ARRAY_COUNT(sProgress); i++) {
@@ -106,6 +288,12 @@ void CoopSave_Enter(const uint8_t save[COOP_SAVE_SIZE]) {
     gSaveFile.backup = merged;
     if (!sEntered) {
         memcpy(sBegan, merged.raw, sizeof(sBegan));
+        memset(sEarned, 0, sizeof(sEarned));
+        sEndingEarned = false;
+        sBeganEnding = merged.data.padEE[0] == 1;
+        for (r = 0; r < COOP_SAVE_RANKS; r++) {
+            Rank_Row(&merged.data, r, sBeganRanks[r]);
+        }
         sKept[0] = '\0';
     }
     sEntered = true;
@@ -115,6 +303,39 @@ void CoopSave_Enter(const uint8_t save[COOP_SAVE_SIZE]) {
                   "save: this session plays on the host's progress, planets %s%s; this game keeps its own sound "
                   "settings, and no save is written until the session ends",
                   planets, (Save_Checksum(&sent) == sentChecksum) ? "" : " (its checksum does not match)");
+}
+
+void CoopSave_NoteEarn(int32_t slot, CoopSaveEarn what, int32_t expert) {
+    union {
+        PlanetData flags;
+        u8 raw;
+    } planet = { 0 };
+
+    if (!sEntered || (slot < 0) || (slot >= PLANETS)) {
+        return;
+    }
+    switch (what) {
+        case COOP_SAVE_EARN_PLAYED:
+            planet.flags.played = 1;
+            break;
+        case COOP_SAVE_EARN_CLEAR:
+            if (expert) {
+                planet.flags.expertClear = 1;
+            } else {
+                planet.flags.normalClear = 1;
+            }
+            break;
+        case COOP_SAVE_EARN_MEDAL:
+            if (expert) {
+                planet.flags.expertMedal = 1;
+            } else {
+                planet.flags.normalMedal = 1;
+            }
+            break;
+        default:
+            break;
+    }
+    sEarned[slot] |= planet.raw;
 }
 
 // The five flags of a planet byte (PlanetData, include/sf64save.h); the three bits below them are unused.
@@ -183,7 +404,10 @@ void CoopSave_Leave(void) {
     u8 flags = Planet_Flags();
     char planets[64];
     char names[sizeof(sKept) - 32];
+    size_t used;
     bool any = false;
+    bool ending;
+    int32_t rankRows;
     s32 i;
 
     if (!sEntered) {
@@ -203,24 +427,39 @@ void CoopSave_Leave(void) {
         return;
     }
     Planets_Text(gSaveFile.save.raw, planets, sizeof(planets));
-    // What the session earned (decision 0017, K2): the flags its copy holds now and did not begin with, so not what
-    // the host had before. Of those, the ones this game's own save does not have yet are kept: an OR, which cannot
-    // take a flag away. The ranking table, the ending-seen byte and everything else of the session's copy are dropped.
+    // What the session earned (decision 0017, K2): the flags its copy holds now and did not begin with, plus the
+    // events the session's own play noted (so a planet the host had cleared before still counts). Of those, the ones
+    // this game's own save does not have yet are kept: an OR, which cannot take a flag away. The ranking table is not
+    // written into the single-player save; its new rows go to the separate co-op ranking file.
     for (i = 0; i < PLANETS; i++) {
-        kept[i] = (u8) (session.raw[i] & ~sBegan[i] & ~gSaveFile.save.raw[i] & flags);
+        u8 earned = (u8) ((session.raw[i] & ~sBegan[i]) | sEarned[i]);
+
+        kept[i] = (u8) (earned & ~gSaveFile.save.raw[i] & flags);
         any = any || (kept[i] != 0);
     }
-    if (!any) {
+    ending = ((session.data.padEE[0] == 1 && !sBeganEnding) || sEndingEarned) && (gSaveFile.save.data.padEE[0] != 1);
+    rankRows = Rank_Collect(&session.data);
+    Kept_Text(kept, names, sizeof(names));
+    used = strlen(names);
+    if (ending) {
+        snprintf(names + used, sizeof(names) - used, "%sending", (used != 0) ? ", " : "");
+    }
+    if (!any && !ending) {
         CoopLog_Write(COOP_LOG_SESSION, false,
                       "save: the session is over, this game's own save is back from its file, planets %s; the "
                       "session earned nothing this save does not have, so nothing is written",
                       planets);
+        if (rankRows > 0) {
+            CoopLog_Write(COOP_LOG_SESSION, false, "save: co-op ranking rows kept: %d", rankRows);
+        }
         return;
     }
     for (i = 0; i < PLANETS; i++) {
         gSaveFile.save.raw[i] |= kept[i];
     }
-    Kept_Text(kept, names, sizeof(names));
+    if (ending) {
+        gSaveFile.save.data.padEE[0] = 1;
+    }
     // The one real write of a session, after it: the game's own Save_Write, with its checksum and its backup copy.
     // It returns Save_WriteData's answer, true when the file was written (src/sys/sys_joybus.c).
     if (!Save_Write()) {
@@ -236,4 +475,7 @@ void CoopSave_Leave(void) {
                   "save: the session is over, this game's own save is back from its file and keeps what the session "
                   "earned: %s; planets now %s, written to the save file",
                   names, planets);
+    if (rankRows > 0) {
+        CoopLog_Write(COOP_LOG_SESSION, false, "save: co-op ranking rows kept: %d", rankRows);
+    }
 }

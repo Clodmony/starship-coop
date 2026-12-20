@@ -19,6 +19,8 @@
 //   SF64_COOP_JOIN_CONNECT_TITLE=<n> the same, and only once the title screen has shown n frames in a row: a frame
 //                                    count cannot say a game is back at the title when the boot logo waits on the clock
 //   SF64_COOP_JOIN_POKE_TEAM=1       host: test only, gives the values no level start clears something to carry
+//   SF64_COOP_JOIN_HOST_ALONE=1      host: test only, before the first level start its game has flown alone
+//                                    (gClearPlayerInfo 0, seven lives), as a host that played before it hosted (#343)
 //   SF64_COOP_JOIN_KEEP_OWN=1        client: test only, goes to the level but keeps its own values and save, as a
 //                                    control
 //   SF64_COOP_JOIN_KEEP_OWN_SAVE=1   client: test only, takes the host's values but keeps its own save: the session's

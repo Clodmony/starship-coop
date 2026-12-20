@@ -7,6 +7,8 @@
 #include "port/coop/game/players.h" // COOP: the HUD shows the client's own player (#30)
 #include "port/coop/game/score.h"   // COOP: the team's pool of lives (#210)
 #include "port/coop/game/team.h"    // COOP: no boss-fight wingman for a human-flown character (#15)
+#include "port/coop/game/split.h"   // COOP: local split screen: HUD per view (WP-15)
+#include "port/coop/game/save.h"    // COOP: Bolse and Area 6 clear and medal count as earned in a session
 
 Vec3f D_801616A0;
 Vec3f D_801616B0;
@@ -108,6 +110,14 @@ s32 sHudBombCount = 0;
 BombCounterStates sBombCounterState = BOMB_COUNTER_INIT;
 
 s32 D_800D19FC = 0;
+
+// COOP: local split screen (WP-15): 1 on the first HUD draw of a frame, 0 on the second view's. HUD state that must
+// step once a frame runs only when this is 1; the second view draws what it holds for its own player.
+static s32 sCoopHudUpdate = 1;
+// COOP: the bomb counter's animation state of the second view, kept apart from the first view's.
+static s32 sCoopBombCountTwo = 0;
+static s32 sCoopBombStateTwo = BOMB_COUNTER_INIT;
+static f32 sCoopBombD19F0Two = 0.0f;
 
 Vtx D_800D1A00[] = {
     { 10, 10, 0, 0, 0, 0, 255, 255, 255, 255 },
@@ -247,6 +257,7 @@ void HUD_TeamDownWrench_Draw(s32 arg0) {
 
 void TextureRect_CI8_2(Gfx** gfxP, u8* texture, u16* palette, u32 tWidth, u32 tHeight, f32 xPos, f32 yPos, f32 xScale,
                        f32 yScale, f32 xWidth, f32 yWidth) {
+    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPPipeSync((*gfxP)++);
     gDPLoadTLUT((*gfxP)++, 256, 256, palette);
     gDPLoadTextureBlock((*gfxP)++, texture, G_IM_FMT_CI, G_IM_SIZ_8b, tWidth, tHeight, 0, G_TX_NOMIRROR, G_TX_NOMIRROR,
@@ -349,6 +360,7 @@ void HUD_GoldRings_Draw(void) {
     f32 y;
     s32 goldRingFrameIdx;
 
+    if (sCoopHudUpdate) { // COOP: the gold ring animation steps once a frame in split screen
     sGoldRingsFwork[6] += 0.7f;
     if (sGoldRingsFwork[6] >= 12.0f) {
         sGoldRingsFwork[6] = 0.0f;
@@ -385,6 +397,7 @@ void HUD_GoldRings_Draw(void) {
             D_80161900[4] += 28;
         }
     }
+    } // COOP: end of the gold ring animation
 
     Lib_InitOrtho(&gMasterDisp);
 
@@ -1309,11 +1322,14 @@ void HUD_Bolse_Area6_SaveData(void) {
         }
 
         gSaveFile.save.data.planet[planetId].played = 1;
+        CoopSave_NoteEarn(planetId, COOP_SAVE_EARN_PLAYED, 0); // COOP: earned even if the host had it (0017)
 
         if (gExpertMode) {
             gSaveFile.save.data.planet[planetId].expertClear = 1;
+            CoopSave_NoteEarn(planetId, COOP_SAVE_EARN_CLEAR, 1);
         } else {
             gSaveFile.save.data.planet[planetId].normalClear = 1;
+            CoopSave_NoteEarn(planetId, COOP_SAVE_EARN_CLEAR, 0);
         }
 
         if (gLeveLClearStatus[gCurrentLevel] == 2) {
@@ -1321,8 +1337,10 @@ void HUD_Bolse_Area6_SaveData(void) {
 
             if (gExpertMode) {
                 gSaveFile.save.data.planet[planetId].expertMedal = 1;
+                CoopSave_NoteEarn(planetId, COOP_SAVE_EARN_MEDAL, 1);
             } else {
                 gSaveFile.save.data.planet[planetId].normalMedal = 1;
+                CoopSave_NoteEarn(planetId, COOP_SAVE_EARN_MEDAL, 0);
             }
         }
 
@@ -2407,7 +2425,7 @@ void HUD_IncomingMsg_Draw(void) {
 }
 
 void HUD_IncomingMsg(void) {
-    if (gPlayState != PLAY_PAUSE) {
+    if ((gPlayState != PLAY_PAUSE) && sCoopHudUpdate) { // COOP: the call timer steps once a frame in split screen
         HUD_IncomingMsg_Update();
     }
     if (gCallTimer != 0) {
@@ -2421,6 +2439,15 @@ s32 D_800D1EBC = 255;
 
 void HUD_PlayerShieldGauge_Update(void) {
     f32 shields;
+
+    if (!sCoopHudUpdate) { // COOP: second view of split screen: the gauge timer ran on the first; show this view's shields
+        shields = gPlayer[CoopPlayers_ViewIndex()].shields;
+        if (shields > (256.0f * D_801617A8) - 1.0f) {
+            shields = (256.0f * D_801617A8) - 1.0f;
+        }
+        D_801617AC = shields / ((256.0f * D_801617A8) - 1.0f);
+        return;
+    }
 
     switch (D_hud_80161730) {
         case 0:
@@ -2700,7 +2727,9 @@ void HUD_RadioDamage_Draw(void) {
 
 void HUD_RadioDamage(void) {
     if (gPlayState != PLAY_PAUSE) {
-        HUD_RadioDamage_Update();
+        if (sCoopHudUpdate) { // COOP: the radio damage timers step once a frame in split screen
+            HUD_RadioDamage_Update();
+        }
         HUD_RadioDamage_Draw();
     }
 }
@@ -3098,10 +3127,12 @@ void HUD_BoostGauge_Draw(f32 xPos, f32 yPos) {
     temp_fv0 = 1.0f - temp_fs0;
     temp2 = sp68 * temp_fs0;
 
-    if (!gPlayer[CoopPlayers_HudIndex()].boostCooldown) { // COOP: was gPlayerNum
-        Math_SmoothStepToF(&D_800D19AC[playerNum], 255.0f, 0.4f, 100.0f, 0.01f);
-    } else {
-        Math_SmoothStepToF(&D_800D19AC[playerNum], 100.0f, 0.4f, 100.0f, 0.01f);
+    if (sCoopHudUpdate) { // COOP: the gauge's colour steps once a frame in split screen
+        if (!gPlayer[CoopPlayers_HudIndex()].boostCooldown) { // COOP: was gPlayerNum
+            Math_SmoothStepToF(&D_800D19AC[playerNum], 255.0f, 0.4f, 100.0f, 0.01f);
+        } else {
+            Math_SmoothStepToF(&D_800D19AC[playerNum], 100.0f, 0.4f, 100.0f, 0.01f);
+        }
     }
 
     temp_t9 = D_800D19AC[playerNum];
@@ -3430,13 +3461,15 @@ void HUD_Score_Update(f32 xPos, f32 yPos) {
             break;
     }
 
-    if (gMedalFlashTimer != 0) {
-        gMedalFlashTimer--;
-    }
+    if (sCoopHudUpdate) { // COOP: the medal flash timer steps once a frame in split screen
+        if (gMedalFlashTimer != 0) {
+            gMedalFlashTimer--;
+        }
 
-    if (medalStatus != gMedalStatus) {
-        gMedalFlashTimer = 30;
-        gMedalStatus = medalStatus;
+        if (medalStatus != gMedalStatus) {
+            gMedalFlashTimer = 30;
+            gMedalStatus = medalStatus;
+        }
     }
 
     if ((gMedalFlashTimer % 2) != 0) {
@@ -3467,6 +3500,19 @@ void HUD_BombCounter_Draw(f32 x, f32 y) {
     s32 sp68;
     f32 temp_fv0;
     f32 temp;
+    s32 coopSplitDraw = CoopSplit_Active() && !sCoopHudUpdate; // COOP: second view of split screen
+    s32 coopKeepCount = 0;
+    s32 coopKeepState = 0;
+    f32 coopKeepD19F0 = 0.0f;
+
+    if (coopSplitDraw) { // COOP: the animation steps once a frame; the second view keeps its own state
+        coopKeepCount = sHudBombCount;
+        coopKeepState = (s32) sBombCounterState;
+        coopKeepD19F0 = D_800D19F0;
+        sHudBombCount = sCoopBombCountTwo;
+        sBombCounterState = (BombCounterStates) sCoopBombStateTwo;
+        D_800D19F0 = sCoopBombD19F0Two;
+    }
 
     x = OTRGetDimensionFromRightEdgeOverride(x);
 
@@ -3669,6 +3715,15 @@ void HUD_BombCounter_Draw(f32 x, f32 y) {
                                 1.0f);
             break;
     }
+
+    if (coopSplitDraw) { // COOP: save the second view's bomb counter state and put the first view's back
+        sCoopBombCountTwo = sHudBombCount;
+        sCoopBombStateTwo = (s32) sBombCounterState;
+        sCoopBombD19F0Two = D_800D19F0;
+        sHudBombCount = coopKeepCount;
+        sBombCounterState = (BombCounterStates) coopKeepState;
+        D_800D19F0 = coopKeepD19F0;
+    }
 }
 
 void HUD_VS_Radar(void) {
@@ -3720,6 +3775,7 @@ void HUD_Draw(void) {
     bool medalStatus;
     CALL_CANCELLABLE_RETURN_EVENT(DrawGlobalHUDPreEvent);
 
+    sCoopHudUpdate = CoopSplit_HudFirst(); // COOP: HUD state steps once a frame, on the first view of split screen
     gDPSetTextureFilter(gMasterDisp++, G_TF_POINT);
 
     if (D_hud_80161730 == 0) {
@@ -3753,6 +3809,9 @@ void HUD_Draw(void) {
         }
 
         sBombCounterState = BOMB_COUNTER_INIT;
+        sCoopBombStateTwo = BOMB_COUNTER_INIT; // COOP: the second view's bomb counter starts with the first
+        sCoopBombCountTwo = 0;
+        sCoopBombD19F0Two = 0.0f;
         D_80161788 = 0;
         D_8016178C = 0;
         gMedalStatus = 0;
@@ -3815,7 +3874,7 @@ void HUD_Draw(void) {
         }
     }
 
-    if ((D_hud_80161704 != 0) && (gPlayState != PLAY_PAUSE)) {
+    if ((D_hud_80161704 != 0) && (gPlayState != PLAY_PAUSE) && sCoopHudUpdate) { // COOP: steps once a frame in split
         D_hud_80161708 += 16;
         if (D_hud_80161708 >= D_hud_80161704) {
             D_hud_80161708 = D_hud_80161704;

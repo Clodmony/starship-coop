@@ -10,6 +10,8 @@ extern "C" {
 
 // The git commit this game was built from; every use of the id goes through here.
 const char* CoopIdentity_BuildId(void);
+// The release tag built into this game (for example "v0.1.0-coop-alpha1"), or "" for a local/test build.
+const char* CoopIdentity_ReleaseTag(void);
 
 void CoopIdentity_FromGame(CoopIdentity* out);
 

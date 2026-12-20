@@ -1,7 +1,7 @@
 # Roadmap
 
-**Priority: online co-op.** Each player plays on their own PC. Local split screen is deferred until after the first
-release (see "Later").
+**Priority: online co-op.** Each player plays on their own PC. Local split screen for two players on one PC (WP-13,
+WP-15) is built; it is tested by scripts only and waits for a hand play.
 
 **Two players first.** M1 and M2 are for two players. [Decision 0005](decisions/0005-players-and-characters.md) allows
 up to four, so nothing built for M1 and M2 may block that. Three and four players have no work package of their own:
@@ -82,22 +82,19 @@ Two players on two PCs fly Corneria together, start to finish, with matching sta
 | WP-31 | [#27](https://github.com/Clodmony/starship-coop/issues/27) | Player docs: install, host, join, known issues | docs | M2 | README "How to play" section written from a real run |
 | WP-32 | [#28](https://github.com/Clodmony/starship-coop/issues/28) | Full campaign co-op playthrough (scripted where possible) | test | M2 | QA level `automated` or `verified-playthrough` in QA.md |
 | WP-33 | [#29](https://github.com/Clodmony/starship-coop/issues/29) | Co-op Anything write-up and directory entry | docs | | PR to the hub, see HUB.md |
+| WP-13 | [#11](https://github.com/Clodmony/starship-coop/issues/11) | Local split screen: cameras and viewports for 2 players on one PC | render | WP-10, WP-28 | Two viewports, each following its own player. Built 2026-12-17 and tested by scripts (QA.md); a hand play is open |
+| WP-15 | [#13](https://github.com/Clodmony/starship-coop/issues/13) | Local split screen: HUD per viewport | ui | WP-13 | Both HUDs drawn in their viewports. Built 2026-12-17 and tested by scripts (QA.md); a hand play is open |
 
 ## Later
 
-Deferred work packages keep their issues, in the GitHub milestone "Later".
+Deferred work packages keep their issues, in the GitHub milestone "Later". No work package waits there now.
 
-| WP | Issue | Title | Area | Needs | Done when |
-|---|---|---|---|---|---|
-| WP-13 | [#11](https://github.com/Clodmony/starship-coop/issues/11) | Local split screen: cameras and viewports for 2 players on one PC | render | WP-10, WP-28 | Two viewports, each following its own player |
-| WP-15 | [#13](https://github.com/Clodmony/starship-coop/issues/13) | Local split screen: HUD per viewport | ui | WP-13 | Both HUDs drawn in their viewports |
-
-- Three and four players beyond what is tested. Decision 0005 sets the rules and the game layer seats up to four
-  players; `campaign.py --players 3|4` flies a level with three or four real clients
-  ([#322](https://github.com/Clodmony/starship-coop/issues/322)). Open: the levels not yet flown that way, the rules
-  written for one extra player (which wingman a third or fourth player gets, their share of the lives), what the
-  camera, the HUD and the name tags show with three other ships, and a session of three or four PCs. The list of what
-  ran is in QA.md.
+- Three and four players beyond what is tested. Decision 0005 sets the rules (players 2-4 pick a wingman), decision
+  0007 rule 1 sets the pool (4 lives for three, 5 for four), and the tags of three other ships stay on the screen,
+  off the HUD, the radar and each other; `campaign.py --players 3|4` flies a level with three or four real clients
+  ([#322](https://github.com/Clodmony/starship-coop/issues/322), [#7](https://github.com/Clodmony/starship-coop/issues/7)).
+  Open: the levels not yet flown that way, a session of three or four PCs, and nobody has looked at the screen with
+  three other ships. The list of what ran is in QA.md.
 - Rollback instead of plain lockstep, if input delay hurts (decision 0002).
 - Cross-platform play (Windows with Linux), if determinism holds across compilers. A platform difference warns and the
   session runs (decision 0010); the desync check shows whether the two stay in step.

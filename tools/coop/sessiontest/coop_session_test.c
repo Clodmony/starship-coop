@@ -245,6 +245,7 @@ typedef struct {
     CoopSessionEnd end;
     CoopSessionEnd refusedEnd; // of the REFUSED event; on a client ENDED follows with an end of its own
     uint8_t playerIndex;
+    uint8_t seatCount; // JOINED: 1, or 2 for a split-screen pair
     uint32_t messages;      // TEST_SESSION with its payload
     uint32_t otherMessages; // anything else above the session range
     uint32_t rosters;       // ROSTER events. Not in `events`: they come along with JOINED and LEFT.
@@ -275,6 +276,7 @@ static void Side_Record(Side* side, const CoopSessionEvent* ev) {
     EXPECT(ev->type == COOP_SESSION_EV_LEFT || !ev->away, "events", "a stale away flag in an event");
     EXPECT(ev->type == COOP_SESSION_EV_JOINED || !ev->rejoined, "events", "a stale rejoined flag in an event");
     EXPECT((ev->type == COOP_SESSION_EV_JOINED && ev->rejoined) || !ev->resume, "events", "a stale resume flag in an event");
+    EXPECT(ev->type == COOP_SESSION_EV_JOINED || ev->seatCount == 0, "events", "a stale seat count in an event");
     EXPECT(ev->type == COOP_SESSION_EV_MESSAGE || (ev->msgId == 0 && ev->size == 0 && ev->data == NULL), "events",
            "a stale field in an event");
     EXPECT(ev->type == COOP_SESSION_EV_PICK_REFUSED || ev->character == 0, "events", "a stale field in an event");
@@ -291,6 +293,7 @@ static void Side_Record(Side* side, const CoopSessionEvent* ev) {
             side->rejoined += ev->rejoined;
             side->resumed += ev->resume;
             side->playerIndex = ev->playerIndex;
+            side->seatCount = ev->seatCount;
             side->diff = ev->diff;
             snprintf(side->text, sizeof(side->text), "%s", ev->text);
             break;
@@ -800,17 +803,22 @@ static void Raw_Game(CoopTransport* raw, const char* name) {
 
 // The handshake messages as a peer would send them. Return the size.
 // The session id a raw host's welcome carries, low byte first; the tests of a client that comes back set it.
-#define WELCOME_HEAD 9
+#define WELCOME_HEAD 10
 static uint64_t sWireId = 0;
 
-static uint16_t Wire_Welcome(const CoopIdentity* id, uint8_t player, uint8_t* out) {
+static uint16_t Wire_WelcomePair(const CoopIdentity* id, uint8_t player, uint8_t player2, uint8_t* out) {
     int i;
 
     out[0] = player;
     for (i = 0; i < 8; i++) {
         out[1 + i] = (uint8_t) (sWireId >> (8 * i));
     }
+    out[9] = player2;
     return (uint16_t) (WELCOME_HEAD + CoopIdentity_Write(id, out + WELCOME_HEAD, COOP_NET_MAX_MESSAGE - WELCOME_HEAD));
+}
+
+static uint16_t Wire_Welcome(const CoopIdentity* id, uint8_t player, uint8_t* out) {
+    return Wire_WelcomePair(id, player, 0, out);
 }
 
 static uint16_t Wire_Refuse(const CoopIdentity* id, uint32_t reasons, uint8_t* out) {
@@ -912,7 +920,9 @@ static void Sim_RawClient(void) {
     uint16_t size;
 
     Id_Default(&a);
-    size = CoopIdentity_Write(&a, buf, sizeof(buf));
+    memset(buf, 0, 9);
+    buf[0] = 0;
+    size = (uint16_t) (9 + CoopIdentity_Write(&a, buf + 9, sizeof(buf) - 9));
     host = Raw_ClientUp(&raw, &a, 10, sides, name);
     EXPECT(!CoopSession_Send(host, 0, COOP_MSG_TEST_SESSION, TEST_PAYLOAD, sizeof(TEST_PAYLOAD), COOP_NET_RELIABLE),
            name, "the host could send before the hello");
@@ -933,7 +943,9 @@ static void Sim_RawClient(void) {
     // A message behind a hello that gets refused does not get in, and the host stays silent towards this client.
     other = a;
     snprintf(other.build, sizeof(other.build), "other-build");
-    size = CoopIdentity_Write(&other, buf, sizeof(buf));
+    memset(buf, 0, 9);
+    buf[0] = 0;
+    size = (uint16_t) (9 + CoopIdentity_Write(&other, buf + 9, sizeof(buf) - 9));
     host = Raw_ClientUp(&raw, &a, 11, sides, name);
     Raw_Send(raw, name, COOP_MSG_SESSION_HELLO, buf, size);
     Raw_Game(raw, name);
@@ -1087,16 +1099,43 @@ static void Script_Game(Script* t, int peer) {
     Script_Message(t, peer, COOP_MSG_TEST_SESSION, TEST_PAYLOAD, sizeof(TEST_PAYLOAD));
 }
 
-static void Script_Hello(Script* t, int peer, const CoopIdentity* id) {
+// Follow-up item 5: HELLO is one flags byte, 8 bytes of join code (zero padded), then the identity.
+#define TEST_HELLO_HEAD 9
+
+static void Script_HelloCode(Script* t, int peer, const CoopIdentity* id, uint8_t flags, const char* code) {
     uint8_t buf[COOP_NET_MAX_MESSAGE];
 
-    Script_Message(t, peer, COOP_MSG_SESSION_HELLO, buf, CoopIdentity_Write(id, buf, sizeof(buf)));
+    memset(buf, 0, TEST_HELLO_HEAD);
+    buf[0] = flags;
+    if (code != NULL) {
+        size_t n = strlen(code);
+
+        EXPECT(n <= COOP_SESSION_JOIN_CODE_LEN, "script", "test join code too long");
+        memcpy(buf + 1, code, n);
+    }
+    Script_Message(t, peer, COOP_MSG_SESSION_HELLO, buf,
+                   (uint16_t) (TEST_HELLO_HEAD + CoopIdentity_Write(id, buf + TEST_HELLO_HEAD,
+                                                                    sizeof(buf) - TEST_HELLO_HEAD)));
+}
+
+static void Script_HelloFlags(Script* t, int peer, const CoopIdentity* id, uint8_t flags) {
+    Script_HelloCode(t, peer, id, flags, NULL);
+}
+
+static void Script_Hello(Script* t, int peer, const CoopIdentity* id) {
+    Script_HelloFlags(t, peer, id, 0);
 }
 
 static void Script_Welcome(Script* t, const CoopIdentity* id, uint8_t player) {
     uint8_t buf[COOP_NET_MAX_MESSAGE];
 
     Script_Message(t, 0, COOP_MSG_SESSION_WELCOME, buf, Wire_Welcome(id, player, buf));
+}
+
+static void Script_WelcomePair(Script* t, const CoopIdentity* id, uint8_t player, uint8_t player2) {
+    uint8_t buf[COOP_NET_MAX_MESSAGE];
+
+    Script_Message(t, 0, COOP_MSG_SESSION_WELCOME, buf, Wire_WelcomePair(id, player, player2, buf));
 }
 
 static void Script_Refuse(Script* t, const CoopIdentity* id, uint32_t reasons) {
@@ -1153,6 +1192,18 @@ static CoopSession* Script_Client(Script* t, Side* side, const CoopIdentity* id)
     Script_Init(t);
     memset(side, 0, sizeof(*side));
     s = CoopSession_Join(&t->base, id, SCRIPT_T0);
+    Script_Connected(t, 0);
+    Drain(s, SCRIPT_T0, side);
+    return s;
+}
+
+// Follow-up item 8: a split-screen pair client at SCRIPT_T0: connected, hello with the pair flag sent.
+static CoopSession* Script_ClientPair(Script* t, Side* side, const CoopIdentity* id) {
+    CoopSession* s;
+
+    Script_Init(t);
+    memset(side, 0, sizeof(*side));
+    s = CoopSession_JoinPair(&t->base, id, SCRIPT_T0);
     Script_Connected(t, 0);
     Drain(s, SCRIPT_T0, side);
     return s;
@@ -1379,10 +1430,19 @@ static void Script_HostBadHellos(void) {
     uint16_t size;
 
     Id_Default(&a);
-    size = CoopIdentity_Write(&a, buf, sizeof(buf));
+    memset(buf, 0, 9);
+    size = (uint16_t) (9 + CoopIdentity_Write(&a, buf + 9, sizeof(buf) - 9));
     Expect_BadHello("hello_empty", NULL, 0);
     Expect_BadHello("hello_cut", buf, (uint16_t) (size - 1));
     Expect_BadHello("hello_trailing", buf, (uint16_t) (size + 1));
+    buf[4] = 'a';
+    Expect_BadHello("hello_code_lower", buf, size);
+    buf[4] = 0;
+    buf[5] = 'A';
+    Expect_BadHello("hello_code_gap", buf, size);
+    buf[5] = 0;
+    buf[1] = '-';
+    Expect_BadHello("hello_code_char", buf, size);
 }
 
 // The transport can refuse a send at any moment; a peer must not be left half in.
@@ -1611,7 +1671,9 @@ static void Script_ClientHello(void) {
     Id_Default(&a);
     s = Script_Client(&t, &side, &a);
     EXPECT(side.events == 0 && t.sentCount == 1, name, "the client did not say hello once");
-    Expect_Sent(name, &t, 0, COOP_MSG_SESSION_HELLO, 0, &a);
+    Expect_Sent(name, &t, 0, COOP_MSG_SESSION_HELLO, TEST_HELLO_HEAD, &a);
+    EXPECT(t.sent[0].data[0] == 0 && memcmp(t.sent[0].data + 1, "\0\0\0\0\0\0\0\0", 8) == 0, name,
+           "a single client did not send flags 0 and an open join code");
     CoopSession_Close(s);
 
     // The hello cannot go out.
@@ -1730,8 +1792,9 @@ static void Script_ClientRefused(void) {
         { COOP_ID_DIFF_PLATFORM, "Different platforms: host " },
         { COOP_SESSION_REFUSE_MALFORMED, "could not read this game's handshake" },
         { 0, "did not finish in time" },
-        // All four bytes count: bit 2 is a reason, and the others are not ours to drop.
-        { 0x04030804u, "These settings change the game" },
+        // All four bytes count: bit 2 is a reason, and the others are not ours to drop (bits 11 and 12 are the
+        // closed-room and full-room refusal bits now, so this uses bits 16, 18 and 26).
+        { 0x04050004u, "These settings change the game" },
     };
     const char* name = "client_refused";
     CoopIdentity a, other;
@@ -1901,8 +1964,14 @@ static void Expect_RosterTo(const char* name, const Script* t, uint32_t from, in
     EXPECT(n == 1, name, "a peer did not get the roster exactly once");
 }
 
+static void Script_PickSeat(Script* t, int peer, uint8_t slot, uint8_t character) {
+    uint8_t data[2] = { slot, character };
+
+    Script_Message(t, peer, COOP_MSG_SESSION_PICK, data, sizeof(data));
+}
+
 static void Script_Pick(Script* t, int peer, uint8_t character) {
-    Script_Message(t, peer, COOP_MSG_SESSION_PICK, &character, 1);
+    Script_PickSeat(t, peer, (uint8_t) (peer + 1), character);
 }
 
 static void Script_RosterMsg(Script* t, uint8_t p0, uint8_t p1, uint8_t p2, uint8_t p3) {
@@ -1979,12 +2048,12 @@ static void Script_HostRoster(void) {
     EXPECT(t.sentCount == 2 && t.sent[0].msgId == COOP_MSG_SESSION_WELCOME, name, "no roster right after the welcome");
     Expect_RosterTo(name, &t, 0, 0, r);
 
-    // By slot, and everyone who joined hears of it.
+    // By slot: a client gets the first free player slot, not its peer index, and everyone who joined hears of it.
     sent = t.sentCount;
     Script_Connected(&t, 2);
     Script_Hello(&t, 2, &a);
     Drain(s, SCRIPT_T0, sides);
-    Expect_Roster(name, r, FOX, UNPICKED, NO_PLAYER, UNPICKED);
+    Expect_Roster(name, r, FOX, UNPICKED, UNPICKED, NO_PLAYER);
     EXPECT(sides[0].rosters == 2, name, "the host's game did not hear of the second client");
     Expect_RosterTo(name, &t, sent, 0, r);
     Expect_RosterTo(name, &t, sent, 2, r);
@@ -1997,7 +2066,7 @@ static void Script_HostRoster(void) {
     Drain(s, SCRIPT_T0, sides);
     Script_Gone(&t, 1, COOP_NET_END_CLOSED);
     Drain(s, SCRIPT_T0, sides);
-    Expect_Roster(name, r, FOX, UNPICKED, NO_PLAYER, UNPICKED);
+    Expect_Roster(name, r, FOX, UNPICKED, UNPICKED, NO_PLAYER);
     EXPECT(sides[0].rosters == 2 && Sent_Since(&t, sent, COOP_MSG_SESSION_ROSTER) == 0, name,
            "a refused client changed the roster");
     CoopSession_Close(s);
@@ -2340,8 +2409,8 @@ static void Script_ClientPick(void) {
 
         EXPECT(CoopSession_Pick(s, (CoopCharacter) wingmen[i]), name, "a wingman could not be picked");
         m = &t.sent[t.sentCount - 1];
-        EXPECT(m->peer == 0 && m->msgId == COOP_MSG_SESSION_PICK && m->lane == COOP_NET_RELIABLE && m->size == 1 &&
-                   m->data[0] == wingmen[i],
+        EXPECT(m->peer == 0 && m->msgId == COOP_MSG_SESSION_PICK && m->lane == COOP_NET_RELIABLE && m->size == 2 &&
+                   m->data[0] == 1 && m->data[1] == wingmen[i],
                name, "the pick sent is wrong");
     }
 
@@ -2941,7 +3010,8 @@ static void Expect_BadLevel(const char* name, const uint8_t* data, uint16_t size
 
 #define TEST_ID 0x0123456789ABCDEFull
 
-static void Script_RejoinMsg(Script* t, int peer, uint64_t id, uint8_t character, const CoopIdentity* identity) {
+static void Script_RejoinMsgPair(Script* t, int peer, uint64_t id, uint8_t character, uint8_t character2,
+                                 const CoopIdentity* identity) {
     uint8_t buf[COOP_NET_MAX_MESSAGE];
     uint16_t size;
     int i;
@@ -2950,8 +3020,13 @@ static void Script_RejoinMsg(Script* t, int peer, uint64_t id, uint8_t character
         buf[i] = (uint8_t) (id >> (8 * i));
     }
     buf[8] = character;
-    size = (uint16_t) (9 + CoopIdentity_Write(identity, buf + 9, sizeof(buf) - 9));
+    buf[9] = character2;
+    size = (uint16_t) (10 + CoopIdentity_Write(identity, buf + 10, sizeof(buf) - 10));
     Script_Message(t, peer, COOP_MSG_SESSION_REJOIN, buf, size);
+}
+
+static void Script_RejoinMsg(Script* t, int peer, uint64_t id, uint8_t character, const CoopIdentity* identity) {
+    Script_RejoinMsgPair(t, peer, id, character, 0, identity);
 }
 
 // A host with an id, `clients` clients holding Falco, Slippy, Peppy in that order, and the level started and sent.
@@ -3184,7 +3259,7 @@ static void Script_HostAway(void) {
 // A player comes back: its character, in the slot of the connection it comes on.
 // Decision 0016 part A: in a session that resumes a lost connection starts nothing again. The slot is kept for
 // COOP_SESSION_RESUME_MS to the millisecond; a player who comes back in its own slot is told to go on (JOINED with
-// `resume`), one who comes back in another slot, or after the wait, starts the level again as before.
+// `resume`), one who comes back while a recovery is under way, or after the wait, starts the level again as before.
 static void Script_HostResume(void) {
     const char* name = "host_resume";
     uint8_t bytes[LEVEL_BYTES];
@@ -3215,6 +3290,7 @@ static void Script_HostResume(void) {
     Drain(s, SCRIPT_T0 + 20000, sides);
     EXPECT(sides[1].joined == 2 && sides[1].rejoined == 1 && sides[1].resumed == 1 && sides[1].playerIndex == 2, name,
            "the player who came back in its slot was not told to go on");
+
     EXPECT(Sent_Since(&t, sent, COOP_MSG_SESSION_RECOVER) == 0 && Sent_Since(&t, sent, COOP_MSG_SESSION_SAVE) == 0 &&
                Sent_Since(&t, sent, COOP_MSG_SESSION_LEVEL_START) == 0 && sides[0].levelStarts == 1 &&
                !CoopSession_Recovering(s),
@@ -3224,6 +3300,31 @@ static void Script_HostResume(void) {
     Drain(s, SCRIPT_T0 + 21000, sides);
     EXPECT(sides[1].left == 2 && sides[1].leftAway == 2 && CoopSession_IsAway(s, 2) && sides[0].recovers == 0, name,
            "a second loss was not waited for");
+    CoopSession_Close(s);
+
+    // A player who comes back while a recovery is already under way does not resume; the level starts again.
+    s = Script_HostInLevel(&t, sides, &a, 2, TEST_ID);
+    CoopSession_SetResume(s, true);
+    Script_Gone(&t, 0, COOP_NET_END_TIMEOUT);
+    Drain(s, SCRIPT_T0 + 100, sides);
+    Drain(s, SCRIPT_T0 + 100, sides);
+    EXPECT(sides[0].leftAway == 1 && !CoopSession_Recovering(s), name,
+           "the lost player was not just waited for");
+    Script_Gone(&t, 1, COOP_NET_END_CLOSED);
+    Drain(s, SCRIPT_T0 + 200, sides);
+    Drain(s, SCRIPT_T0 + 200, sides);
+    EXPECT(sides[1].left == 1 && CoopSession_Recovering(s), name,
+           "the second player leaving did not start a recovery");
+    Script_Connected(&t, 0);
+    Script_RejoinMsg(&t, 0, TEST_ID, FALCO, &a);
+    Drain(s, SCRIPT_T0 + 300, sides);
+    Drain(s, SCRIPT_T0 + 300, sides);
+    Drain(s, SCRIPT_T0 + 400, sides);
+    Drain(s, SCRIPT_T0 + 400, sides);
+    EXPECT(sides[0].rejoined == 1 && sides[0].resumed == 0 && sides[0].playerIndex == 1, name,
+           "a rejoin during a recovery said it could go on");
+    EXPECT(!CoopSession_Recovering(s) && sides[0].levelStarts == 2, name,
+           "the level did not start again after a rejoin during a recovery");
     CoopSession_Close(s);
 
     // The wait is over: to the millisecond, and then the others start the level again, saying the player is gone.
@@ -3251,7 +3352,8 @@ static void Script_HostResume(void) {
            "the level did not start again after the wait");
     CoopSession_Close(s);
 
-    // In another slot: the games number their players by slot, so nothing goes on where it was: the level starts again.
+    // Seats are explicit: the player whose character is SLIPPY comes back to seat 2 on the first connection, not to the
+    // seat of the connection it comes on, so the games go on.
     s = Script_HostInLevel(&t, sides, &a, 2, TEST_ID);
     CoopSession_SetResume(s, true);
     Script_Gone(&t, 0, COOP_NET_END_TIMEOUT);
@@ -3265,13 +3367,14 @@ static void Script_HostResume(void) {
     Script_RejoinMsg(&t, 0, TEST_ID, SLIPPY, &a); // the second player comes back first, on the first connection
     Drain(s, SCRIPT_T0 + 5000, sides);
     Drain(s, SCRIPT_T0 + 5000, sides);
-    EXPECT(sides[0].rejoined == 1 && sides[0].resumed == 0, name, "a player in another slot was told to go on");
-    EXPECT(sides[0].recovers == 1 && sides[0].recoverReason == COOP_RECOVER_LOST, name,
-           "no RECOVER for a player who came back in another slot");
+    EXPECT(sides[0].rejoined == 1 && sides[0].resumed == 1, name, "a player in its own seat was not told to go on");
+    EXPECT(sides[0].recovers == 0 && Sent_Since(&t, sent, COOP_MSG_SESSION_RECOVER) == 0 &&
+               !CoopSession_Recovering(s),
+           name, "a RECOVER for a player who came back in its own seat");
     CoopSession_Close(s);
 
-    // A player who says its old connection is dead while the host still holds it: that one is dropped, the new one is
-    // another peer, so the level starts again, once.
+    // A player who says its old connection is dead while the host still holds it: that one is dropped, the new one takes
+    // the same seat, and the games go on.
     s = Script_HostInLevel(&t, sides, &a, 1, TEST_ID);
     CoopSession_SetResume(s, true);
     Script_Connected(&t, 1);
@@ -3279,9 +3382,9 @@ static void Script_HostResume(void) {
     Drain(s, SCRIPT_T0 + 100, sides);
     Drain(s, SCRIPT_T0 + 100, sides);
     Drain(s, SCRIPT_T0 + 100, sides);
-    EXPECT(sides[1].rejoined == 1 && sides[1].resumed == 0, name, "a player on another peer was told to go on");
-    EXPECT(sides[0].recovers == 1 && sides[0].recoverReason == COOP_RECOVER_LOST && sides[0].recoverPlayer == 2, name,
-           "the level did not start again exactly once for a player whose old connection was still held");
+    EXPECT(sides[1].rejoined == 1 && sides[1].resumed == 1, name, "a player on another peer was not told to go on");
+    EXPECT(sides[0].recovers == 0 && CoopSession_PeerPlayer(s, 1) == 1, name,
+           "the level did not stay as it was for a player whose old connection was still held");
     CoopSession_Close(s);
 
     // Nobody is left to start the level again for: when the wait is over the owner hears it on LEFT, and nothing else.
@@ -3349,8 +3452,9 @@ static void Script_HostRejoin(void) {
     Script_RejoinMsg(&t, 1, TEST_ID, SLIPPY, &a);
     Drain(s, SCRIPT_T0 + 5000, sides);
     Drain(s, SCRIPT_T0 + 5000, sides);
-    EXPECT(sides[1].joined == 2 && sides[1].rejoined == 1 && sides[1].playerIndex == 2 && sides[1].refused == 0, name,
-           "the player who came back was not let in as player 3");
+    EXPECT(sides[1].joined == 2 && sides[1].rejoined == 1 && sides[1].resumed == 0 && sides[1].playerIndex == 2 &&
+               sides[1].refused == 0,
+           name, "the player who came back was not let in as player 3");
     m = Last_Sent(&t, COOP_MSG_SESSION_WELCOME);
     EXPECT(m->peer == 1 && m->data[0] == 2 && m->data[1] == (uint8_t) TEST_ID, name, "the wrong welcome for a rejoin");
     Expect_Sent(name, &t, 1, COOP_MSG_SESSION_WELCOME, WELCOME_HEAD, &a);
@@ -3362,7 +3466,7 @@ static void Script_HostRejoin(void) {
     EXPECT(CoopSession_PeerPlayer(s, 1) == 2 && Session_CanSend(s, 1), name, "the player who came back is no peer");
     CoopSession_Close(s);
 
-    // Two are lost and come back the other way round: each gets its character, in the slot of its new connection.
+    // Two are lost and come back in reverse order: each gets the seat of the character it names, not its peer index.
     s = Script_HostInLevel(&t, sides, &a, 3, TEST_ID);
     Script_Gone(&t, 0, COOP_NET_END_TIMEOUT);
     Script_Gone(&t, 1, COOP_NET_END_TIMEOUT);
@@ -3373,17 +3477,17 @@ static void Script_HostRejoin(void) {
     Script_Connected(&t, 0);
     Script_RejoinMsg(&t, 0, TEST_ID, SLIPPY, &a);
     Drain(s, SCRIPT_T0 + 1000, sides);
-    Expect_Roster(name, CoopSession_Roster(s), FOX, SLIPPY, FALCO, PEPPY);
-    EXPECT(sides[0].rejoined == 1 && sides[0].playerIndex == 1, name, "Slippy did not come back as player 2");
+    Expect_Roster(name, CoopSession_Roster(s), FOX, FALCO, SLIPPY, PEPPY);
+    EXPECT(sides[0].rejoined == 1 && sides[0].playerIndex == 2, name, "Slippy did not come back as player 2");
     EXPECT(Sent_Since(&t, sent, COOP_MSG_SESSION_LEVEL_START) == 0 && CoopSession_Recovering(s), name,
            "the level started again while Falco was still waited for");
     Script_Connected(&t, 1);
     Script_RejoinMsg(&t, 1, TEST_ID, FALCO, &a);
     Drain(s, SCRIPT_T0 + 2000, sides);
     Drain(s, SCRIPT_T0 + 2000, sides);
-    Expect_Roster(name, CoopSession_Roster(s), FOX, SLIPPY, FALCO, PEPPY);
-    EXPECT(sides[1].rejoined == 1 && sides[1].playerIndex == 2, name, "Falco did not come back as player 3");
-    Level_Bytes(bytes, TEST_LEVEL, TEST_PHASE, FOX, SLIPPY, FALCO, PEPPY);
+    Expect_Roster(name, CoopSession_Roster(s), FOX, FALCO, SLIPPY, PEPPY);
+    EXPECT(sides[1].rejoined == 1 && sides[1].playerIndex == 1, name, "Falco did not come back as player 1");
+    Level_Bytes(bytes, TEST_LEVEL, TEST_PHASE, FOX, FALCO, SLIPPY, PEPPY);
     Level_Run(bytes, 2);
     Expect_RestartTo(name, &t, sent, 0, false, 0, 0, bytes);
     Expect_RestartTo(name, &t, sent, 1, false, 0, 0, bytes);
@@ -3399,11 +3503,11 @@ static void Script_HostRejoin(void) {
     Drain(s, SCRIPT_T0, sides);
     EXPECT(t.disconnects[0] == 1 && sides[0].left == 1 && sides[0].leftAway == 1, name,
            "the old connection of a player who came back was not dropped");
-    EXPECT(sides[1].rejoined == 1 && sides[1].playerIndex == 2 && sides[0].recovers == 1, name,
+    EXPECT(sides[1].rejoined == 1 && sides[1].playerIndex == 1 && sides[0].recovers == 1, name,
            "the player was not let in on its new connection");
-    Expect_Roster(name, CoopSession_Roster(s), FOX, NO_PLAYER, FALCO, NO_PLAYER);
-    EXPECT(CoopSession_PeerPlayer(s, 0) < 0 && CoopSession_PeerPlayer(s, 1) == 2, name, "the old peer still counts");
-    Level_Bytes(bytes, TEST_LEVEL, TEST_PHASE, FOX, NO_PLAYER, FALCO, NO_PLAYER);
+    Expect_Roster(name, CoopSession_Roster(s), FOX, FALCO, NO_PLAYER, NO_PLAYER);
+    EXPECT(CoopSession_PeerPlayer(s, 0) < 0 && CoopSession_PeerPlayer(s, 1) == 1, name, "the old peer still counts");
+    Level_Bytes(bytes, TEST_LEVEL, TEST_PHASE, FOX, FALCO, NO_PLAYER, NO_PLAYER);
     Level_Run(bytes, 2);
     Expect_RestartTo(name, &t, sent, 1, false, 0, 0, bytes);
     CoopSession_Close(s);
@@ -3872,7 +3976,8 @@ static void Script_ClientRejoin(void) {
     EXPECT(CoopSession_Id(s) == TEST_ID, name, "a client set the session id");
     CoopSession_Close(s);
 
-    // What goes out: the id low byte first, the character, the identity; no hello.
+    // What goes out: the id low byte first, the character, the second character (0 for one player), the identity; no
+    // hello.
     Script_Init(&t);
     memset(&side, 0, sizeof(side));
     s = CoopSession_Rejoin(&t.base, &a, SCRIPT_T0, TEST_ID, SLIPPY);
@@ -3880,13 +3985,13 @@ static void Script_ClientRejoin(void) {
     Script_Connected(&t, 0);
     Drain(s, SCRIPT_T0, &side);
     m = Last_Sent(&t, COOP_MSG_SESSION_REJOIN);
-    EXPECT(m != NULL && t.sentCount == 1 && m->peer == 0 && m->lane == COOP_NET_RELIABLE && m->size > 9, name,
+    EXPECT(m != NULL && t.sentCount == 1 && m->peer == 0 && m->lane == COOP_NET_RELIABLE && m->size > 10, name,
            "a client that comes back did not send SESSION_REJOIN, or sent more");
     for (i = 0; i < 8; i++) {
         EXPECT(m->data[i] == (uint8_t) (TEST_ID >> (8 * i)), name, "the rejoin does not carry the session id");
     }
-    EXPECT(m->data[8] == SLIPPY, name, "the rejoin does not carry the character");
-    EXPECT(CoopIdentity_Read(&got, m->data + 9, (uint16_t) (m->size - 9)) == m->size - 9 &&
+    EXPECT(m->data[8] == SLIPPY && m->data[9] == 0, name, "the rejoin does not carry the characters");
+    EXPECT(CoopIdentity_Read(&got, m->data + 10, (uint16_t) (m->size - 10)) == m->size - 10 &&
                CoopIdentity_Compare(&got, &a) == 0,
            name, "the rejoin does not carry the identity");
 
@@ -4775,20 +4880,20 @@ static void Script_HostNames(void) {
     Expect_NamesTo(name, &t, sent, 0, 0, NULL, NULL, NULL, NULL);
     sent = t.sentCount;
     t.failSends = 1;
-    Script_NameMsg(&t, 2, 3, "AL");
+    Script_NameMsg(&t, 2, 2, "AL");
     Drain(s, SCRIPT_T0, sides);
     Expect_NamesTo(name, &t, sent, 0, 0, NULL, NULL, NULL, NULL);
     Drain(s, SCRIPT_T0, sides);
     Drain(s, SCRIPT_T0, sides);
-    Expect_NamesTo(name, &t, sent, 0, 1, "HOST ONE", "SAM", "", "AL");
-    Expect_NamesTo(name, &t, sent, 2, 1, "HOST ONE", "SAM", "", "AL");
+    Expect_NamesTo(name, &t, sent, 0, 1, "HOST ONE", "SAM", "AL", "");
+    Expect_NamesTo(name, &t, sent, 2, 1, "HOST ONE", "SAM", "AL", "");
 
     // One who goes takes its name along.
     sent = t.sentCount;
     Script_Gone(&t, 0, COOP_NET_END_CLOSED);
     Drain(s, SCRIPT_T0, sides);
-    Expect_Names(name, CoopSession_Names(s), "HOST ONE", "", "", "AL");
-    Expect_NamesTo(name, &t, sent, 2, 1, "HOST ONE", "", "", "AL");
+    Expect_Names(name, CoopSession_Names(s), "HOST ONE", "", "AL", "");
+    Expect_NamesTo(name, &t, sent, 2, 1, "HOST ONE", "", "AL", "");
     CoopSession_Close(s);
 }
 
@@ -4869,8 +4974,8 @@ static void Script_HostKickNames(void) {
     Expect_Names(name, CoopSession_Names(s), "", "", "SAM", "");
     CoopSession_Close(s);
 
-    // Two players come back the other way round: each name goes with its character, and the new connections are owed
-    // the list.
+    // Two players come back with each other's characters: explicit seats keep each character in its own seat, with the
+    // name that was there, and the new connections are owed the list.
     {
         uint32_t sent;
 
@@ -4892,8 +4997,8 @@ static void Script_HostKickNames(void) {
         Drain(s, SCRIPT_T0 + 5000, sides);
         Drain(s, SCRIPT_T0 + 5000, sides);
         Drain(s, SCRIPT_T0 + 5000, sides);
-        Expect_Roster(name, CoopSession_Roster(s), FOX, SLIPPY, FALCO, NO_PLAYER);
-        Expect_Names(name, CoopSession_Names(s), "", "SAM", "AL", "");
+        Expect_Roster(name, CoopSession_Roster(s), FOX, FALCO, SLIPPY, NO_PLAYER);
+        Expect_Names(name, CoopSession_Names(s), "", "AL", "SAM", "");
         EXPECT(Sent_Since(&t, sent, COOP_MSG_SESSION_NAME) >= 2, name, "the players who came back were not sent the names");
         CoopSession_Close(s);
     }
@@ -4992,6 +5097,1510 @@ static void Script_ClientBadNames(void) {
     Expect_BadNames("names_order", buf, size);
 }
 
+// ---- Players' pictures ----
+
+static void Script_AvatarMsg(Script* t, int peer, uint8_t player, uint8_t chunk, uint8_t count, const uint8_t* rgb) {
+    uint8_t buf[COOP_NET_MAX_MESSAGE];
+    uint16_t off, left, len;
+
+    buf[0] = player;
+    buf[1] = chunk;
+    buf[2] = count;
+    if (count == 0) {
+        Script_Message(t, peer, COOP_MSG_SESSION_AVATAR, buf, 3);
+        return;
+    }
+    off = (uint16_t) (chunk * COOP_SESSION_AVATAR_CHUNK);
+    left = (uint16_t) (COOP_AVATAR_BYTES - off);
+    len = (left > COOP_SESSION_AVATAR_CHUNK) ? (uint16_t) COOP_SESSION_AVATAR_CHUNK : left;
+    memcpy(buf + 3, rgb + off, len);
+    Script_Message(t, peer, COOP_MSG_SESSION_AVATAR, buf, (uint16_t) (3 + len));
+}
+
+static uint32_t Avatar_SentTo(const Script* t, uint32_t from, int peer) {
+    uint32_t n = 0, i;
+
+    for (i = from; i < t->sentCount; i++) {
+        if (t->sent[i].peer == peer && t->sent[i].msgId == COOP_MSG_SESSION_AVATAR) {
+            n++;
+        }
+    }
+    return n;
+}
+
+// Since from, peer got one whole picture for player (or one clear when rgb is NULL), on the reliable lane, in order.
+static void Expect_AvatarTo(const char* test, const Script* t, uint32_t from, int peer, uint8_t player,
+                            const uint8_t* rgb) {
+    uint8_t got[COOP_AVATAR_BYTES];
+    uint8_t chunk = 0;
+    uint8_t count = (rgb != NULL) ? (uint8_t) COOP_SESSION_AVATAR_CHUNKS : 0;
+    uint32_t n = 0, i;
+
+    memset(got, 0, sizeof(got));
+    for (i = from; i < t->sentCount; i++) {
+        const ScriptSent* m = &t->sent[i];
+        uint16_t off, left, len;
+
+        if (m->peer != peer || m->msgId != COOP_MSG_SESSION_AVATAR) {
+            continue;
+        }
+        EXPECT(m->lane == COOP_NET_RELIABLE, test, "avatar on the unreliable lane");
+        EXPECT(m->size >= 3, test, "avatar message too short");
+        if (m->size < 3 || m->data[0] != player) {
+            continue;
+        }
+        EXPECT(m->data[1] == chunk && m->data[2] == count, test, "avatar chunk out of order");
+        if (count == 0) {
+            EXPECT(m->size == 3, test, "clear has a payload");
+        } else {
+            off = (uint16_t) (chunk * COOP_SESSION_AVATAR_CHUNK);
+            left = (uint16_t) (COOP_AVATAR_BYTES - off);
+            len = (left > COOP_SESSION_AVATAR_CHUNK) ? (uint16_t) COOP_SESSION_AVATAR_CHUNK : left;
+            EXPECT(m->size == (uint16_t) (3 + len), test, "avatar chunk size wrong");
+            if (m->size == (uint16_t) (3 + len)) {
+                memcpy(got + off, m->data + 3, len);
+            }
+            chunk++;
+        }
+        n++;
+    }
+    EXPECT(n == (uint32_t) ((count == 0) ? 1 : count), test, "wrong avatar message count");
+    if (rgb != NULL) {
+        EXPECT(n == count && memcmp(got, rgb, COOP_AVATAR_BYTES) == 0, test, "avatar bytes wrong");
+    }
+}
+
+static void Script_Avatars(void) {
+    const char* name = "avatars";
+    static uint8_t A[COOP_AVATAR_BYTES], B[COOP_AVATAR_BYTES], C[COOP_AVATAR_BYTES];
+    CoopIdentity id;
+    Script t;
+    Side sides[COOP_NET_MAX_PEERS];
+    CoopSession* s;
+    const CoopSessionAvatars* av;
+    uint32_t sent, i;
+
+    for (i = 0; i < COOP_AVATAR_BYTES; i++) {
+        A[i] = (uint8_t) (i * 3 + 1);
+        B[i] = (uint8_t) (i * 5 + 2);
+        C[i] = (uint8_t) (255 - (i & 255));
+    }
+    Id_Default(&id);
+
+    // The host's picture is held, and goes out to a client only once it has joined. A second client gets it too; the
+    // first gets nothing new.
+    s = Script_Host(&t, sides, &id);
+    CoopSession_SetAvatar(s, A);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(t.sentCount == 0, name, "host sent a picture to nobody");
+    av = CoopSession_Avatars(s);
+    EXPECT(av != NULL && av->present[0] && memcmp(av->rgb[0], A, COOP_AVATAR_BYTES) == 0, name,
+           "host picture not held");
+    Script_Connected(&t, 0);
+    Script_Hello(&t, 0, &id);
+    for (i = 0; i < 5; i++) {
+        Drain(s, SCRIPT_T0, sides);
+    }
+    sent = 0;
+    for (i = 0; i < t.sentCount; i++) {
+        if (t.sent[i].msgId == COOP_MSG_SESSION_AVATAR) {
+            sent = i;
+            break;
+        }
+    }
+    Expect_AvatarTo(name, &t, sent, 0, 0, A);
+    sent = t.sentCount;
+    Script_Connected(&t, 1);
+    Script_Hello(&t, 1, &id);
+    for (i = 0; i < 5; i++) {
+        Drain(s, SCRIPT_T0, sides);
+    }
+    Expect_AvatarTo(name, &t, sent, 1, 0, A);
+    EXPECT(Avatar_SentTo(&t, sent, 0) == 0, name, "a joined client got the picture again");
+
+    // Client 0's picture: the host holds it and shares it with client 1, not back to client 0. Then client 0 clears it.
+    sent = t.sentCount;
+    for (i = 0; i < COOP_SESSION_AVATAR_CHUNKS; i++) {
+        Script_AvatarMsg(&t, 0, 1, (uint8_t) i, (uint8_t) COOP_SESSION_AVATAR_CHUNKS, B);
+    }
+    for (i = 0; i < 6; i++) {
+        Drain(s, SCRIPT_T0, sides);
+    }
+    av = CoopSession_Avatars(s);
+    EXPECT(av->present[1] && memcmp(av->rgb[1], B, COOP_AVATAR_BYTES) == 0, name, "client picture not held");
+    Expect_AvatarTo(name, &t, sent, 1, 1, B);
+    EXPECT(Avatar_SentTo(&t, sent, 0) == 0, name, "client got its own picture back");
+    sent = t.sentCount;
+    Script_AvatarMsg(&t, 0, 1, 0, 0, NULL);
+    for (i = 0; i < 3; i++) {
+        Drain(s, SCRIPT_T0, sides);
+    }
+    EXPECT(!CoopSession_Avatars(s)->present[1], name, "cleared picture still held");
+    Expect_AvatarTo(name, &t, sent, 1, 1, NULL);
+    EXPECT(Avatar_SentTo(&t, sent, 0) == 0, name, "clearing client got a clear");
+
+    // The host clears its own picture: both clients are told.
+    sent = t.sentCount;
+    CoopSession_SetAvatar(s, NULL);
+    for (i = 0; i < 3; i++) {
+        Drain(s, SCRIPT_T0, sides);
+    }
+    EXPECT(!CoopSession_Avatars(s)->present[0], name, "host clear not held");
+    Expect_AvatarTo(name, &t, sent, 0, 0, NULL);
+    Expect_AvatarTo(name, &t, sent, 1, 0, NULL);
+    CoopSession_Close(s);
+
+    // A chunk out of order from a client ends it with BAD_MESSAGE.
+    {
+        uint8_t data[3 + COOP_SESSION_AVATAR_CHUNK];
+
+        s = Script_HostWith(&t, sides, &id, 2);
+        data[0] = 1;
+        data[1] = 1;
+        data[2] = (uint8_t) COOP_SESSION_AVATAR_CHUNKS;
+        memset(data + 3, 0, COOP_SESSION_AVATAR_CHUNK);
+        Script_Message(&t, 0, COOP_MSG_SESSION_AVATAR, data, (uint16_t) (3 + COOP_SESSION_AVATAR_CHUNK));
+        Drain(s, SCRIPT_T0, sides);
+        EXPECT(sides[0].left == 1 && sides[0].end == COOP_SESSION_END_BAD_MESSAGE && t.disconnects[0] == 1, name,
+               "a bad chunk did not end the client");
+        CoopSession_Close(s);
+    }
+
+    // Client side: own picture goes to the host, the host's picture is held and cleared, a bad chunk ends the session.
+    {
+        Side side;
+        CoopSession* c = Script_Joined(&t, &side, &id, 2);
+
+        CoopSession_SetAvatar(c, C);
+        for (i = 0; i < 10; i++) {
+            Drain(c, SCRIPT_T0 + 2 + i, &side);
+        }
+        Expect_AvatarTo(name, &t, 0, 0, 2, C);
+        for (i = 0; i < COOP_SESSION_AVATAR_CHUNKS; i++) {
+            Script_AvatarMsg(&t, 0, 0, (uint8_t) i, (uint8_t) COOP_SESSION_AVATAR_CHUNKS, B);
+        }
+        Drain(c, SCRIPT_T0 + 30, &side);
+        av = CoopSession_Avatars(c);
+        EXPECT(av->present[0] && memcmp(av->rgb[0], B, COOP_AVATAR_BYTES) == 0, name,
+               "client did not take the host picture");
+        Script_AvatarMsg(&t, 0, 0, 0, 0, NULL);
+        Drain(c, SCRIPT_T0 + 31, &side);
+        EXPECT(!av->present[0], name, "client did not clear the host picture");
+        Script_AvatarMsg(&t, 0, 0, 2, (uint8_t) COOP_SESSION_AVATAR_CHUNKS, B);
+        Drain(c, SCRIPT_T0 + 32, &side);
+        EXPECT(side.ended == 1 && side.end == COOP_SESSION_END_BAD_MESSAGE && t.disconnects[0] == 1, name,
+               "a bad host chunk did not end the session");
+        CoopSession_Close(c);
+    }
+}
+
+// ---- Ship colors ----
+
+static uint32_t Ship_SentTo(const Script* t, uint32_t from, int peer) {
+    uint32_t n = 0, i;
+
+    for (i = from; i < t->sentCount; i++) {
+        if (t->sent[i].peer == peer && t->sent[i].msgId == COOP_MSG_SESSION_SHIP) {
+            n++;
+        }
+    }
+    return n;
+}
+
+static void Expect_ShipList(const char* test, const Script* t, uint32_t from, int peer, const uint8_t* want) {
+    uint32_t n = 0, i;
+
+    for (i = from; i < t->sentCount; i++) {
+        const ScriptSent* m = &t->sent[i];
+
+        if (m->peer != peer || m->msgId != COOP_MSG_SESSION_SHIP) {
+            continue;
+        }
+        EXPECT(m->lane == COOP_NET_RELIABLE, test, "ship color on the unreliable lane");
+        EXPECT(m->size == COOP_SESSION_PLAYERS && memcmp(m->data, want, COOP_SESSION_PLAYERS) == 0, test,
+               "ship color list wrong");
+        n++;
+    }
+    EXPECT(n == 1, test, "wrong ship color message count");
+}
+
+static void Script_Ships(void) {
+    const char* name = "ships";
+    CoopIdentity id;
+    Script t;
+    Side sides[COOP_NET_MAX_PEERS];
+    CoopSession* s;
+    const uint8_t list1[4] = { 2, 0, 0, 0 };
+    const uint8_t list2[4] = { 2, 3, 0, 0 };
+    const uint8_t list3[4] = { 4, 3, 0, 0 };
+    const uint8_t list4[4] = { 4, 3, 5, 0 };
+    const uint8_t list5[4] = { 4, 0, 5, 0 };
+    const uint8_t list6[4] = { 4, 0, 0, 0 };
+    uint8_t one[2];
+    uint8_t list[4];
+    uint32_t sent, i;
+
+    Id_Default(&id);
+    s = Script_Host(&t, sides, &id);
+    CoopSession_SetShip(s, 2);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(t.sentCount == 0, name, "host sent a ship color to nobody");
+    EXPECT(CoopSession_Ships(s)->scheme[0] == 2, name, "host ship color not held");
+    Script_Connected(&t, 0);
+    Script_Hello(&t, 0, &id);
+    for (i = 0; i < 5; i++) {
+        Drain(s, SCRIPT_T0, sides);
+    }
+    Expect_ShipList(name, &t, 0, 0, list1);
+
+    sent = t.sentCount;
+    one[0] = 1;
+    one[1] = 3;
+    Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, 2);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_Ships(s)->scheme[1] == 3, name, "client ship color not held");
+    Expect_ShipList(name, &t, sent, 0, list2);
+
+    // A second client gets the current list once it joins; the first gets nothing new.
+    sent = t.sentCount;
+    Script_Connected(&t, 1);
+    Script_Hello(&t, 1, &id);
+    for (i = 0; i < 5; i++) {
+        Drain(s, SCRIPT_T0, sides);
+    }
+    Expect_ShipList(name, &t, sent, 1, list2);
+    EXPECT(Ship_SentTo(&t, sent, 0) == 0, name, "a joined client got the ship colors again");
+
+    // The host's own change goes to every joined client; a second client's change goes to both and a client changing
+    // back to Standard sends 0.
+    sent = t.sentCount;
+    CoopSession_SetShip(s, 4);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    Expect_ShipList(name, &t, sent, 0, list3);
+    Expect_ShipList(name, &t, sent, 1, list3);
+    sent = t.sentCount;
+    one[0] = 2;
+    one[1] = 5;
+    Script_Message(&t, 1, COOP_MSG_SESSION_SHIP, one, 2);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    Expect_ShipList(name, &t, sent, 0, list4);
+    Expect_ShipList(name, &t, sent, 1, list4);
+    sent = t.sentCount;
+    one[0] = 1;
+    one[1] = COOP_SHIP_SCHEME_DEFAULT;
+    Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, 2);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_Ships(s)->scheme[1] == COOP_SHIP_SCHEME_DEFAULT, name, "client did not go back to Standard");
+    Expect_ShipList(name, &t, sent, 0, list5);
+    Expect_ShipList(name, &t, sent, 1, list5);
+
+    // A client that leaves takes its scheme along, and the others get the cleared list.
+    sent = t.sentCount;
+    Script_Gone(&t, 1, COOP_NET_END_CLOSED);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_Ships(s)->scheme[3] == COOP_SHIP_SCHEME_DEFAULT, name, "left client's ship color stayed");
+    Expect_ShipList(name, &t, sent, 0, list6);
+
+    // A bad scheme or a wrong slot from a client ends it with BAD_MESSAGE.
+    {
+        uint32_t disc = t.disconnects[0];
+
+        one[1] = (uint8_t) COOP_SHIP_SCHEME_COUNT;
+        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, 2);
+        Drain(s, SCRIPT_T0, sides);
+        EXPECT(sides[0].left == 1 && sides[0].end == COOP_SESSION_END_BAD_MESSAGE &&
+                   t.disconnects[0] == disc + 1,
+               name, "a bad ship color did not end the client");
+    }
+    CoopSession_Close(s);
+
+    // A client's wrong slot or short ship color ends it too.
+    {
+        uint32_t disc;
+
+        s = Script_Host(&t, sides, &id);
+        Script_Connected(&t, 0);
+        Script_Hello(&t, 0, &id);
+        for (i = 0; i < 5; i++) {
+            Drain(s, SCRIPT_T0, sides);
+        }
+        disc = t.disconnects[0];
+        one[0] = 2;
+        one[1] = 3;
+        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, 2);
+        Drain(s, SCRIPT_T0, sides);
+        EXPECT(sides[0].left == 1 && sides[0].end == COOP_SESSION_END_BAD_MESSAGE &&
+                   t.disconnects[0] == disc + 1,
+               name, "a ship color for another slot did not end the client");
+        CoopSession_Close(s);
+        s = Script_Host(&t, sides, &id);
+        Script_Connected(&t, 0);
+        Script_Hello(&t, 0, &id);
+        for (i = 0; i < 5; i++) {
+            Drain(s, SCRIPT_T0, sides);
+        }
+        disc = t.disconnects[0];
+        one[0] = 1;
+        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, 1);
+        Drain(s, SCRIPT_T0, sides);
+        EXPECT(sides[0].left == 1 && sides[0].end == COOP_SESSION_END_BAD_MESSAGE &&
+                   t.disconnects[0] == disc + 1,
+               name, "a short ship color did not end the client");
+        CoopSession_Close(s);
+    }
+
+    // Client side: own scheme goes to the host, the host's list is held, a bad list ends the session.
+    {
+        Side side;
+        CoopSession* c = Script_Joined(&t, &side, &id, 2);
+        uint32_t from = t.sentCount;
+
+        CoopSession_SetShip(c, 4);
+        for (i = 0; i < 3; i++) {
+            Drain(c, SCRIPT_T0 + 2 + i, &side);
+        }
+        one[0] = 2;
+        one[1] = 4;
+        for (i = from; i < t.sentCount; i++) {
+            if (t.sent[i].peer == 0 && t.sent[i].msgId == COOP_MSG_SESSION_SHIP) {
+                EXPECT(t.sent[i].lane == COOP_NET_RELIABLE && t.sent[i].size == 2 &&
+                           memcmp(t.sent[i].data, one, 2) == 0,
+                       name, "client ship color message wrong");
+                break;
+            }
+        }
+        EXPECT(i < t.sentCount, name, "client sent no ship color");
+        EXPECT(CoopSession_Ships(c)->scheme[2] == 4, name, "client own ship color not shown at once");
+        list[0] = 1;
+        list[1] = 4;
+        list[2] = 4;
+        list[3] = 0;
+        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, list, 4);
+        Drain(c, SCRIPT_T0 + 10, &side);
+        EXPECT(CoopSession_Ships(c)->scheme[0] == 1 && CoopSession_Ships(c)->scheme[1] == 4 &&
+                   CoopSession_Ships(c)->scheme[2] == 4,
+               name, "client did not take the host ship colors");
+        from = t.sentCount;
+        CoopSession_SetShip(c, COOP_SHIP_SCHEME_DEFAULT);
+        for (i = 0; i < 3; i++) {
+            Drain(c, SCRIPT_T0 + 4 + i, &side);
+        }
+        one[1] = COOP_SHIP_SCHEME_DEFAULT;
+        for (i = from; i < t.sentCount; i++) {
+            if (t.sent[i].peer == 0 && t.sent[i].msgId == COOP_MSG_SESSION_SHIP) {
+                EXPECT(t.sent[i].size == 2 && memcmp(t.sent[i].data, one, 2) == 0, name,
+                       "client Standard reset message wrong");
+                break;
+            }
+        }
+        EXPECT(i < t.sentCount, name, "client sent no Standard reset");
+        list[1] = (uint8_t) COOP_SHIP_SCHEME_COUNT;
+        {
+            uint32_t disc = t.disconnects[0];
+
+            Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, list, 4);
+            Drain(c, SCRIPT_T0 + 11, &side);
+            EXPECT(side.ended == 1 && side.end == COOP_SESSION_END_BAD_MESSAGE &&
+                       t.disconnects[0] == disc + 1,
+                   name, "a bad host ship color list did not end the session");
+        }
+        CoopSession_Close(c);
+    }
+}
+
+// Follow-up item 5: private room join code. HELLO carries it, a wrong code is refused with its own bit before room
+// state is checked, an open host takes any code, and a client sends its code in its hello.
+static void Script_JoinCode(void) {
+    const char* name = "join_code";
+    CoopIdentity a;
+    Script t;
+    Side sides[COOP_NET_MAX_PEERS];
+    Side side;
+    CoopSession* s;
+    CoopSession* c;
+    char clean[COOP_SESSION_JOIN_CODE_LEN + 1];
+
+    Id_Default(&a);
+    EXPECT(CoopSession_CleanJoinCode("ab-12 34", clean) && strcmp(clean, "AB1234") == 0, name,
+           "join code was not cleaned");
+    EXPECT(CoopSession_CleanJoinCode("", clean) && clean[0] == '\0', name, "an empty join code is not open");
+    EXPECT(!CoopSession_CleanJoinCode("ABC!D", clean) && !CoopSession_CleanJoinCode("123456789", clean),
+           name, "a bad join code was accepted");
+
+    s = Script_Host(&t, sides, &a);
+    EXPECT(CoopSession_SetJoinCode(s, "abc-2345"), name, "the host could not set a join code");
+    EXPECT(strcmp(CoopSession_JoinCode(s), "ABC2345") == 0, name, "the host join code is not normalized");
+    Script_Connected(&t, 0);
+    Script_Hello(&t, 0, &a);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(sides[0].refused == 1 && sides[0].joined == 0, name, "a hello without the code was let in");
+    EXPECT(sides[0].diff == COOP_SESSION_REFUSE_JOIN_CODE, name, "the refusal does not name the join code");
+    EXPECT(strstr(sides[0].text, "join code") != NULL, name, "the join code refusal text is wrong");
+    CoopSession_Close(s);
+
+    s = Script_Host(&t, sides, &a);
+    CoopSession_SetJoinCode(s, "ABC2345");
+    Script_Connected(&t, 0);
+    Script_HelloCode(&t, 0, &a, 0, "ABC2346");
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(sides[0].refused == 1 && sides[0].diff == COOP_SESSION_REFUSE_JOIN_CODE, name,
+           "a wrong code was let in");
+    CoopSession_Close(s);
+
+    s = Script_Host(&t, sides, &a);
+    CoopSession_SetJoinCode(s, "ABC2345");
+    Script_Connected(&t, 0);
+    Script_HelloCode(&t, 0, &a, 0, "ABC2345");
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(sides[0].joined == 1 && sides[0].playerIndex == 1, name, "the right code was refused");
+    // A public host takes any code, and clearing a join code opens the room.
+    CoopSession_SetJoinCode(s, "");
+    Script_Connected(&t, 1);
+    Script_HelloCode(&t, 1, &a, 0, "ZZZZ");
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(sides[1].joined == 1 && sides[1].playerIndex == 2, name, "an open room refused a hello with a code");
+    CoopSession_Close(s);
+
+    // Client: the join code goes into its hello, and a join code refusal is readable.
+    Script_Init(&t);
+    memset(&side, 0, sizeof(side));
+    c = CoopSession_Join(&t.base, &a, SCRIPT_T0);
+    EXPECT(CoopSession_SetJoinCode(c, "abc-2345"), name, "the client could not set a join code");
+    Script_Connected(&t, 0);
+    Drain(c, SCRIPT_T0, &side);
+    EXPECT(t.sentCount == 1 && t.sent[0].msgId == COOP_MSG_SESSION_HELLO && t.sent[0].size > TEST_HELLO_HEAD,
+           name, "the client hello is wrong");
+    EXPECT(t.sent[0].data[1] == 'A' && memcmp(t.sent[0].data + 1, "ABC2345\0", 8) == 0, name,
+           "the client join code is not in the hello");
+    Script_Refuse(&t, &a, COOP_SESSION_REFUSE_JOIN_CODE);
+    Drain(c, SCRIPT_T0 + 1, &side);
+    EXPECT(side.refused == 1 && side.diff == COOP_SESSION_REFUSE_JOIN_CODE && strstr(side.text, "join code") != NULL,
+           name, "the join code refusal text was not shown");
+    CoopSession_Close(c);
+}
+
+// Follow-up item 1: a live spectator joins with flags bit 1, takes no seat or wingman, may join after the start, gets
+// the save and level start, and leaves without a recovery.
+static void Script_Spectator(void) {
+    const char* name = "spectator";
+    CoopIdentity a;
+    Script t;
+    Side sides[COOP_NET_MAX_PEERS];
+    Side side;
+    CoopSession* s;
+    CoopSession* c;
+    CoopLevelStart start;
+    const ScriptSent* m;
+    uint8_t bytes[LEVEL_BYTES];
+    uint32_t from;
+
+    Id_Default(&a);
+    s = Script_Host(&t, sides, &a);
+    Script_Connected(&t, 0);
+    Script_HelloFlags(&t, 0, &a, 2);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(sides[0].joined == 1 && sides[0].seatCount == 0 && sides[0].playerIndex == 0, name,
+           "the host did not take the spectator without a seat");
+    m = Last_Sent(&t, COOP_MSG_SESSION_WELCOME);
+    EXPECT(m != NULL && m->peer == 0 && m->data[0] == 0 && m->data[9] == 0, name,
+           "the spectator welcome is not 0, 0");
+    EXPECT(CoopSession_PeerIsSpectator(s, 0) && CoopSession_PeerSeatCount(s, 0) == 0, name,
+           "the host does not know the peer is a spectator");
+    EXPECT(CoopSession_Roster(s)->character[1] == COOP_CHARACTER_NO_PLAYER, name,
+           "a spectator took a player slot");
+    // Both flag bits together are malformed.
+    Script_Connected(&t, 1);
+    Script_HelloFlags(&t, 1, &a, 3);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(sides[1].refused == 1 && sides[1].diff == COOP_SESSION_REFUSE_MALFORMED, name,
+           "spectator plus pair was not refused as malformed");
+    // A player joins after a spectator, then the level starts: the spectator gets the save and the level start.
+    Script_Connected(&t, 1);
+    Script_Hello(&t, 1, &a);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(sides[1].joined == 1 && sides[1].playerIndex == 1 && !CoopSession_PeerIsSpectator(s, 1), name,
+           "the player after a spectator did not get slot 1");
+    EXPECT(CoopSession_HostPickSeat(s, 1, COOP_CHARACTER_FALCO), name, "the host seat pick failed");
+    memset(&start, 0, sizeof(start));
+    Level_Fill(&start, TEST_LEVEL, TEST_PHASE);
+    start.level = TEST_LEVEL;
+    from = t.sentCount;
+    EXPECT(CoopSession_StartLevel(s, &start), name, "the host could not start with a spectator");
+    Drain(s, SCRIPT_T0, sides);
+    Level_Bytes(bytes, TEST_LEVEL, TEST_PHASE, COOP_CHARACTER_FOX, COOP_CHARACTER_FALCO, COOP_CHARACTER_NO_PLAYER,
+                COOP_CHARACTER_NO_PLAYER);
+    Expect_LevelTo(name, &t, from, 0, bytes);
+    // A spectator leaving in a level clears no seat and starts no recovery.
+    Script_Gone(&t, 0, COOP_NET_END_CLOSED);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(sides[0].left == 1 && sides[0].recovers == 0 && !CoopSession_Recovering(s), name,
+           "a spectator leaving started a recovery");
+    EXPECT(CoopSession_Roster(s)->character[1] == COOP_CHARACTER_FALCO, name,
+           "a spectator leaving cleared a player seat");
+    CoopSession_Close(s);
+
+    // Client side.
+    Script_Init(&t);
+    memset(&side, 0, sizeof(side));
+    c = CoopSession_JoinSpectator(&t.base, &a, SCRIPT_T0);
+    Script_Connected(&t, 0);
+    Drain(c, SCRIPT_T0, &side);
+    EXPECT(CoopSession_IsSpectator(c) && CoopSession_Self(c) == -1 && CoopSession_SelfCount(c) == 0, name,
+           "the client session is not a spectator");
+    Expect_Sent(name, &t, 0, COOP_MSG_SESSION_HELLO, TEST_HELLO_HEAD, &a);
+    EXPECT(t.sent[0].data[0] == 2, name, "the spectator hello has no spectator flag");
+    Script_Welcome(&t, &a, 0);
+    Drain(c, SCRIPT_T0 + 1, &side);
+    EXPECT(side.joined == 1 && side.seatCount == 0 && CoopSession_SelfSeat(c, 0) == -1 &&
+               !CoopSession_IsSelf(c, 0) && !CoopSession_Pick(c, COOP_CHARACTER_FALCO),
+           name, "the spectator client took a seat or could pick");
+    Script_RosterMsg(&t, FOX, FALCO, NO_PLAYER, NO_PLAYER);
+    Drain(c, SCRIPT_T0 + 1, &side);
+    EXPECT(side.rosters == 1 && CoopSession_Roster(c) != NULL && CoopSession_Roster(c)->character[1] == FALCO, name,
+           "the spectator refused the roster");
+    Script_SaveMsg(&t);
+    Level_Bytes(bytes, TEST_LEVEL, TEST_PHASE, FOX, FALCO, NO_PLAYER, NO_PLAYER);
+    Script_Message(&t, 0, COOP_MSG_SESSION_LEVEL_START, bytes, LEVEL_BYTES);
+    Drain(c, SCRIPT_T0 + 1, &side);
+    Expect_Level(name, &side, TEST_LEVEL, TEST_PHASE, FOX, FALCO, NO_PLAYER, NO_PLAYER);
+    CoopSession_Close(c);
+}
+
+// Follow-up item 11: each seat has its own ship color scheme. A split-screen pair sends one scheme per seat, and the
+// host holds each seat separately; a client pair sends both seats and shows the host's list, keeping its own.
+static void Script_SeatShips(void) {
+    const char* name = "seat_ships";
+    CoopIdentity id;
+    Script t;
+    Side sides[COOP_NET_MAX_PEERS];
+    CoopSession* s;
+    uint8_t msg[2];
+    const uint8_t list[4] = { 0, 2, 3, 0 };
+    uint32_t from, i;
+    int saw1 = 0, saw2 = 0;
+
+    Id_Default(&id);
+    s = Script_Host(&t, sides, &id);
+    Script_Connected(&t, 0);
+    Script_HelloFlags(&t, 0, &id, 1);
+    Drain(s, SCRIPT_T0, sides);
+    msg[0] = 1;
+    msg[1] = 2;
+    Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, msg, 2);
+    for (i = 0; i < 2; i++) {
+        Drain(s, SCRIPT_T0, sides);
+    }
+    EXPECT(CoopSession_Ships(s)->scheme[1] == 2 && CoopSession_Ships(s)->scheme[2] == 0, name,
+           "the first pair seat's scheme was not held alone");
+    msg[0] = 2;
+    msg[1] = 3;
+    Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, msg, 2);
+    for (i = 0; i < 2; i++) {
+        Drain(s, SCRIPT_T0, sides);
+    }
+    EXPECT(CoopSession_Ships(s)->scheme[1] == 2 && CoopSession_Ships(s)->scheme[2] == 3, name,
+           "the second pair seat's scheme overwrote or missed its own");
+    CoopSession_Close(s);
+
+    {
+        Side side;
+        CoopSession* c = Script_ClientPair(&t, &side, &id);
+
+        Script_WelcomePair(&t, &id, 1, 2);
+        Drain(c, SCRIPT_T0, &side);
+        EXPECT(side.joined == 1 && side.seatCount == 2, name, "the pair client did not join");
+        from = t.sentCount;
+        CoopSession_SetSeatShip(c, 0, 2);
+        Drain(c, SCRIPT_T0 + 1, &side);
+        CoopSession_SetSeatShip(c, 1, 3);
+        Drain(c, SCRIPT_T0 + 2, &side);
+        for (i = from; i < t.sentCount; i++) {
+            if (t.sent[i].peer == 0 && t.sent[i].msgId == COOP_MSG_SESSION_SHIP && t.sent[i].size == 2) {
+                if (t.sent[i].data[0] == 1 && t.sent[i].data[1] == 2) {
+                    saw1++;
+                }
+                if (t.sent[i].data[0] == 2 && t.sent[i].data[1] == 3) {
+                    saw2++;
+                }
+            }
+        }
+        EXPECT(saw1 == 1 && saw2 == 1, name, "the pair client did not send one scheme per seat");
+        EXPECT(CoopSession_Ships(c)->scheme[1] == 2 && CoopSession_Ships(c)->scheme[2] == 3, name,
+               "the pair client did not show both of its schemes");
+        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, list, 4);
+        Drain(c, SCRIPT_T0 + 3, &side);
+        EXPECT(CoopSession_Ships(c)->scheme[1] == 2 && CoopSession_Ships(c)->scheme[2] == 3, name,
+               "the host's list changed the pair client's own schemes");
+        CoopSession_Close(c);
+    }
+}
+
+// Follow-up item 8: a local split-screen pair joins as one client: two explicit seats, two picks, two wingmen, removal
+// and rejoin of both seats together.
+static void Script_HostPair(void) {
+    const char* name = "host_pair";
+    CoopIdentity a;
+    Script t;
+    Side sides[COOP_NET_MAX_PEERS];
+    CoopSession* s;
+    const ScriptSent* m;
+    CoopLevelStart want;
+
+    Id_Default(&a);
+    s = Script_Host(&t, sides, &a);
+    CoopSession_SetId(s, TEST_ID);
+    Script_Connected(&t, 0);
+    Script_HelloFlags(&t, 0, &a, 1);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(sides[0].joined == 1 && sides[0].playerIndex == 1 && sides[0].seatCount == 2, name,
+           "the pair did not join with two seats");
+    m = Last_Sent(&t, COOP_MSG_SESSION_WELCOME);
+    EXPECT(m != NULL && m->data[0] == 1 && m->data[9] == 2, name, "the welcome does not name both seats");
+    Expect_Roster(name, CoopSession_Roster(s), FOX, UNPICKED, UNPICKED, NO_PLAYER);
+    EXPECT(CoopSession_PeerSeatCount(s, 0) == 2 && CoopSession_PeerSeat(s, 0, 0) == 1 && CoopSession_PeerSeat(s, 0, 1) == 2,
+           name, "the pair seats are wrong");
+    EXPECT(CoopSession_PeerPlayer(s, 0) == 1 && CoopSession_PlayerPeer(s, 1) == 0 && CoopSession_PlayerPeer(s, 2) == 0 &&
+               CoopSession_PlayerPeer(s, 3) < 0,
+           name, "the seat to peer mapping is wrong");
+    EXPECT(CoopSession_SelfCount(s) == 1 && CoopSession_SelfSeat(s, 0) == 0 && CoopSession_SelfSeat(s, 1) < 0 &&
+               CoopSession_IsSelf(s, 0) && !CoopSession_IsSelf(s, 1),
+           name, "the host self seats are wrong");
+    EXPECT(!CoopSession_CanStart(s), name, "the level could start before the pair picked");
+
+    Script_PickSeat(&t, 0, 1, FALCO);
+    Drain(s, SCRIPT_T0, sides);
+    Expect_Roster(name, CoopSession_Roster(s), FOX, FALCO, UNPICKED, NO_PLAYER);
+    Script_PickSeat(&t, 0, 2, SLIPPY);
+    Drain(s, SCRIPT_T0, sides);
+    Expect_Roster(name, CoopSession_Roster(s), FOX, FALCO, SLIPPY, NO_PLAYER);
+    EXPECT(CoopSession_CanStart(s), name, "the level could not start after both picked");
+
+    // A second pair is refused while the room has no two free seats.
+    Script_Connected(&t, 1);
+    Script_Hello(&t, 1, &a);
+    Drain(s, SCRIPT_T0, sides);
+    Expect_Roster(name, CoopSession_Roster(s), FOX, FALCO, SLIPPY, UNPICKED);
+    Script_Connected(&t, 2);
+    Script_HelloFlags(&t, 2, &a, 1);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(sides[2].refused == 1 && (sides[2].diff & COOP_SESSION_REFUSE_FULL) != 0, name,
+           "a pair joined a full room");
+    CoopSession_Close(s);
+
+    // Removing one seat of a pair removes both seats and the peer.
+    s = Script_Host(&t, sides, &a);
+    Script_Connected(&t, 0);
+    Script_HelloFlags(&t, 0, &a, 1);
+    Drain(s, SCRIPT_T0, sides);
+    Script_PickSeat(&t, 0, 1, FALCO);
+    Script_PickSeat(&t, 0, 2, SLIPPY);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_RemovePlayer(s, 2, SCRIPT_T0), name, "a pair seat could not be removed");
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(sides[0].left == 1 && sides[0].end == COOP_SESSION_END_REMOVED, name,
+           "removing one seat did not remove the pair");
+    Expect_Roster(name, CoopSession_Roster(s), FOX, NO_PLAYER, NO_PLAYER, NO_PLAYER);
+    EXPECT(Last_Sent(&t, COOP_MSG_SESSION_REMOVE)->peer == 0, name, "the pair was not sent SESSION_REMOVE");
+    CoopSession_Close(s);
+
+    // A late pair takes the first two free wingmen.
+    s = Script_Host(&t, sides, &a);
+    CoopSession_SetId(s, TEST_ID);
+    CoopSession_SetLateJoin(s, true);
+    Script_Connected(&t, 0);
+    Script_Hello(&t, 0, &a);
+    Drain(s, SCRIPT_T0, sides);
+    Script_Pick(&t, 0, FALCO);
+    Drain(s, SCRIPT_T0, sides);
+    Level_Fill(&want, TEST_LEVEL, TEST_PHASE);
+    EXPECT(CoopSession_StartLevel(s, &want), name, "no start");
+    Drain(s, SCRIPT_T0, sides);
+    Script_Connected(&t, 1);
+    Script_HelloFlags(&t, 1, &a, 1);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(sides[1].joined == 1 && sides[1].seatCount == 2 && sides[1].playerIndex == 2, name,
+           "the late pair joined with the wrong seats");
+    Expect_Roster(name, CoopSession_Roster(s), FOX, FALCO, SLIPPY, PEPPY);
+    m = Last_Sent(&t, COOP_MSG_SESSION_WELCOME);
+    EXPECT(m != NULL && m->data[0] == 2 && m->data[9] == 3, name, "the late welcome does not name both seats");
+    CoopSession_Close(s);
+
+    // Both seats are kept away together and come back together with the same seats.
+    s = Script_Host(&t, sides, &a);
+    CoopSession_SetId(s, TEST_ID);
+    Script_Connected(&t, 0);
+    Script_HelloFlags(&t, 0, &a, 1);
+    Drain(s, SCRIPT_T0, sides);
+    Script_PickSeat(&t, 0, 1, FALCO);
+    Script_PickSeat(&t, 0, 2, SLIPPY);
+    Drain(s, SCRIPT_T0, sides);
+    Level_Fill(&want, TEST_LEVEL, TEST_PHASE);
+    EXPECT(CoopSession_StartLevel(s, &want), name, "no start");
+    Drain(s, SCRIPT_T0, sides);
+    Script_Gone(&t, 0, COOP_NET_END_TIMEOUT);
+    Drain(s, SCRIPT_T0 + 10, sides);
+    EXPECT(sides[0].left == 1 && sides[0].leftAway == 1 && CoopSession_IsAway(s, 1) && CoopSession_IsAway(s, 2), name,
+           "both pair seats were not kept away");
+    Script_Connected(&t, 1);
+    Script_RejoinMsgPair(&t, 1, TEST_ID, FALCO, SLIPPY, &a);
+    Drain(s, SCRIPT_T0 + 100, sides);
+    Drain(s, SCRIPT_T0 + 100, sides);
+    EXPECT(sides[1].joined == 1 && sides[1].rejoined == 1 && sides[1].playerIndex == 1 && sides[1].seatCount == 2,
+           name, "the pair did not come back with its seats");
+    m = Last_Sent(&t, COOP_MSG_SESSION_WELCOME);
+    EXPECT(m != NULL && m->peer == 1 && m->data[0] == 1 && m->data[9] == 2, name,
+           "the rejoin welcome does not name both seats");
+    Expect_Roster(name, CoopSession_Roster(s), FOX, FALCO, SLIPPY, NO_PLAYER);
+    EXPECT(CoopSession_PeerSeatCount(s, 1) == 2 && CoopSession_PlayerPeer(s, 1) == 1 && !CoopSession_IsAway(s, 1) &&
+               !CoopSession_IsAway(s, 2),
+           name, "the pair is not back in both seats");
+    CoopSession_Close(s);
+}
+
+// Follow-up item 8: a client that joins as a pair receives two seats, picks for each of them and comes back with both.
+static void Script_TestClientPair(void) {
+    const char* name = "client_pair";
+    CoopIdentity a;
+    CoopIdentity got;
+    Script t;
+    Side side;
+    CoopSession* s;
+    const ScriptSent* m;
+    uint8_t buf[COOP_NET_MAX_MESSAGE];
+
+    Id_Default(&a);
+    s = Script_ClientPair(&t, &side, &a);
+    m = Last_Sent(&t, COOP_MSG_SESSION_HELLO);
+    EXPECT(m != NULL && m->data[0] == 1 && t.sentCount == 1, name, "the pair hello has no pair flag");
+    Expect_Sent(name, &t, 0, COOP_MSG_SESSION_HELLO, TEST_HELLO_HEAD, &a);
+    Script_WelcomePair(&t, &a, 1, 2);
+    Drain(s, SCRIPT_T0 + 1, &side);
+    EXPECT(side.joined == 1 && side.playerIndex == 1 && side.seatCount == 2 && CoopSession_Self(s) == 1, name,
+           "the pair client did not take both seats");
+    EXPECT(CoopSession_SelfCount(s) == 2 && CoopSession_SelfSeat(s, 0) == 1 && CoopSession_SelfSeat(s, 1) == 2 &&
+               CoopSession_IsSelf(s, 1) && CoopSession_IsSelf(s, 2) && !CoopSession_IsSelf(s, 3),
+           name, "the pair client self seats are wrong");
+    EXPECT(CoopSession_PickSeat(s, 1, FALCO), name, "the first seat could not pick");
+    m = Last_Sent(&t, COOP_MSG_SESSION_PICK);
+    EXPECT(m != NULL && m->size == 2 && m->data[0] == 1 && m->data[1] == FALCO, name,
+           "the first seat's pick is wrong");
+    EXPECT(CoopSession_PickSeat(s, 2, SLIPPY), name, "the second seat could not pick");
+    m = Last_Sent(&t, COOP_MSG_SESSION_PICK);
+    EXPECT(m != NULL && m->size == 2 && m->data[0] == 2 && m->data[1] == SLIPPY, name,
+           "the second seat's pick is wrong");
+    EXPECT(!CoopSession_PickSeat(s, 3, PEPPY), name, "a seat the pair does not own could pick");
+    Script_RosterMsg(&t, FOX, FALCO, NO_PLAYER, NO_PLAYER);
+    Drain(s, SCRIPT_T0 + 1, &side);
+    EXPECT(side.ended == 1 && side.end == COOP_SESSION_END_BAD_MESSAGE, name,
+           "a roster without the pair's second seat was taken");
+    CoopSession_Close(s);
+
+    // A single welcome is not a pair welcome, and neither is a pair welcome for a single client.
+    s = Script_ClientPair(&t, &side, &a);
+    Script_Welcome(&t, &a, 1);
+    Drain(s, SCRIPT_T0 + 1, &side);
+    EXPECT(side.ended == 1 && side.end == COOP_SESSION_END_BAD_MESSAGE, name,
+           "a pair client took a single-seat welcome");
+    CoopSession_Close(s);
+    s = Script_Client(&t, &side, &a);
+    Script_WelcomePair(&t, &a, 1, 2);
+    Drain(s, SCRIPT_T0 + 1, &side);
+    EXPECT(side.ended == 1 && side.end == COOP_SESSION_END_BAD_MESSAGE, name,
+           "a single client took a pair welcome");
+    CoopSession_Close(s);
+
+    // Coming back as a pair sends both characters and takes both seats.
+    sWireId = TEST_ID;
+    Script_Init(&t);
+    memset(&side, 0, sizeof(side));
+    s = CoopSession_RejoinPair(&t.base, &a, SCRIPT_T0, TEST_ID, SLIPPY, PEPPY);
+    Script_Connected(&t, 0);
+    Drain(s, SCRIPT_T0, &side);
+    m = Last_Sent(&t, COOP_MSG_SESSION_REJOIN);
+    EXPECT(m != NULL && m->size > 10 && m->data[8] == SLIPPY && m->data[9] == PEPPY, name,
+           "the pair rejoin does not carry both characters");
+    EXPECT(CoopIdentity_Read(&got, m->data + 10, (uint16_t) (m->size - 10)) == m->size - 10 &&
+               CoopIdentity_Compare(&got, &a) == 0,
+           name, "the pair rejoin does not carry the identity");
+    Script_WelcomePair(&t, &a, 2, 3);
+    Drain(s, SCRIPT_T0 + 1, &side);
+    EXPECT(side.joined == 1 && side.rejoined == 1 && side.seatCount == 2 && side.playerIndex == 2 &&
+               CoopSession_SelfSeat(s, 0) == 2 && CoopSession_SelfSeat(s, 1) == 3,
+           name, "the pair client did not come back into both seats");
+    (void) buf;
+    CoopSession_Close(s);
+    sWireId = 0;
+}
+
+// ---- Follow-up items 6 and 9: room state, pair partners and per-seat identity ----
+
+static void Room_Bytes(uint8_t* out, const uint8_t* ready, const uint8_t* partner, uint8_t flags) {
+    memcpy(out, ready, COOP_SESSION_PLAYERS);
+    memcpy(out + COOP_SESSION_PLAYERS, partner, COOP_SESSION_PLAYERS);
+    out[COOP_SESSION_PLAYERS * 2] = flags;
+}
+
+// Since from, peer got exactly one room state, on the reliable lane, with the bytes want.
+static void Expect_RoomState(const char* test, const Script* t, uint32_t from, int peer, const uint8_t* want) {
+    uint32_t n = 0, i;
+
+    for (i = from; i < t->sentCount; i++) {
+        const ScriptSent* m = &t->sent[i];
+
+        if (m->peer != peer || m->msgId != COOP_MSG_SESSION_READY) {
+            continue;
+        }
+        EXPECT(m->lane == COOP_NET_RELIABLE, test, "room state on the unreliable lane");
+        EXPECT(m->size == COOP_SESSION_PLAYERS * 2 + 1 && memcmp(m->data, want, m->size) == 0, test,
+               "room state wrong");
+        n++;
+    }
+    EXPECT(n == 1, test, "a peer did not get the room state exactly once");
+}
+
+// Since from, peer got seat's name as many times as it should.
+static void Expect_OwnName(const char* test, const Script* t, uint32_t from, int peer, uint8_t seat, const char* name,
+                           uint32_t times) {
+    uint8_t want[64];
+    uint16_t size = Wire_Names(want, seat, 1, &name);
+    uint32_t n = 0, i;
+
+    for (i = from; i < t->sentCount; i++) {
+        const ScriptSent* m = &t->sent[i];
+
+        if (m->peer != peer || m->msgId != COOP_MSG_SESSION_NAME) {
+            continue;
+        }
+        EXPECT(m->lane == COOP_NET_RELIABLE, test, "a name on the unreliable lane");
+        if (m->size == size && memcmp(m->data, want, size) == 0) {
+            n++;
+        }
+    }
+    EXPECT(n == times, test, "a seat's name was not sent as often as it should");
+}
+
+// A bad ready message from peer 1, which owns seat 2, ends that client and only that one.
+static void Expect_BadReady(const char* test, const uint8_t* data, uint16_t size) {
+    CoopIdentity a;
+    Script t;
+    Side sides[COOP_NET_MAX_PEERS];
+    CoopSession* s;
+
+    Id_Default(&a);
+    s = Script_HostWith(&t, sides, &a, 2);
+    Script_Message(&t, 1, COOP_MSG_SESSION_READY, data, size);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(sides[1].left == 1 && sides[1].end == COOP_SESSION_END_BAD_MESSAGE, test,
+           "a ready message that cannot be read did not end the client");
+    EXPECT(t.disconnects[1] == 1 && t.disconnects[0] == 0, test, "the wrong peer was dropped");
+    EXPECT(CoopSession_PeerIdentity(s, 1) == NULL, test, "a dropped client counts as joined");
+    EXPECT(!CoopSession_Ready(s, 2), test, "a bad ready message set the flag");
+    CoopSession_Close(s);
+}
+
+// A bad ready message from a split-screen pair, which owns seats 1 and 2, ends that client.
+static void Expect_BadReadyPair(const char* test, const uint8_t* data, uint16_t size) {
+    CoopIdentity a;
+    Script t;
+    Side sides[COOP_NET_MAX_PEERS];
+    CoopSession* s;
+
+    Id_Default(&a);
+    s = Script_Host(&t, sides, &a);
+    Script_Connected(&t, 0);
+    Script_HelloFlags(&t, 0, &a, 1);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    Script_Message(&t, 0, COOP_MSG_SESSION_READY, data, size);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(sides[0].left == 1 && sides[0].end == COOP_SESSION_END_BAD_MESSAGE, test,
+           "a broken pair ready message did not end the client");
+    EXPECT(t.disconnects[0] == 1, test, "the pair client did not leave once");
+    EXPECT(!CoopSession_Ready(s, 1) && !CoopSession_Ready(s, 2), test, "a bad ready message set a pair flag");
+    CoopSession_Close(s);
+}
+
+// Host room state: ready check, ready flags, pair partner bytes, and malformed ready messages.
+static void Script_HostRoom(void) {
+    const char* name = "host_room";
+    CoopIdentity a;
+    Script t;
+    Side sides[COOP_NET_MAX_PEERS];
+    CoopSession* s;
+    uint8_t readyMsg[COOP_SESSION_PLAYERS];
+    uint8_t want[COOP_SESSION_PLAYERS * 2 + 1];
+    const uint8_t r0[COOP_SESSION_PLAYERS] = { 1, 0, 0, 0 };
+    const uint8_t pNone[COOP_SESSION_PLAYERS] = { 0xFF, 0xFF, 0xFF, 0xFF };
+    const uint8_t pPair[COOP_SESSION_PLAYERS] = { 0xFF, 2, 1, 0xFF };
+    CoopLevelStart wantLevel;
+    uint32_t sent;
+
+    Id_Default(&a);
+
+    // A plain room sends no room state, and the host is always ready.
+    s = Script_Host(&t, sides, &a);
+    EXPECT(!CoopSession_ReadyCheck(s) && CoopSession_Ready(s, 0), name, "host room state defaults are wrong");
+    EXPECT(!CoopSession_SetReadyCheck(NULL, true) && !CoopSession_SetReady(NULL, false), name,
+           "a null session took a room setting");
+    EXPECT(CoopSession_SetReady(s, false) && CoopSession_Ready(s, 0), name, "the host ready flag was cleared");
+    Script_Connected(&t, 0);
+    Script_Hello(&t, 0, &a);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(Sent_Since(&t, 0, COOP_MSG_SESSION_READY) == 0, name, "a plain room sent a room state");
+    EXPECT(!CoopSession_Ready(s, 1) && !CoopSession_Ready(s, -1) &&
+               !CoopSession_Ready(s, COOP_SESSION_PLAYERS),
+           name, "a ready flag for a slot that is not a joined player");
+
+    // Turning the ready check on sends the room state once to every joined client.
+    sent = t.sentCount;
+    EXPECT(CoopSession_SetReadyCheck(s, true) && CoopSession_ReadyCheck(s), name, "the ready check did not turn on");
+    Drain(s, SCRIPT_T0, sides);
+    Room_Bytes(want, r0, pNone, 1);
+    Expect_RoomState(name, &t, sent, 0, want);
+
+    // A client's ready flag is taken and shared; a repeat changes nothing.
+    memset(readyMsg, 0, sizeof(readyMsg));
+    readyMsg[1] = 1;
+    sent = t.sentCount;
+    Script_Message(&t, 0, COOP_MSG_SESSION_READY, readyMsg, sizeof(readyMsg));
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_Ready(s, 1) && !CoopSession_Ready(s, 2), name, "the client ready flag was not taken");
+    {
+        const uint8_t r1[COOP_SESSION_PLAYERS] = { 1, 1, 0, 0 };
+
+        Room_Bytes(want, r1, pNone, 1);
+        Expect_RoomState(name, &t, sent, 0, want);
+    }
+    sent = t.sentCount;
+    Script_Message(&t, 0, COOP_MSG_SESSION_READY, readyMsg, sizeof(readyMsg));
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(Sent_Since(&t, sent, COOP_MSG_SESSION_READY) == 0, name, "an unchanged ready flag went out again");
+
+    // A cleared flag goes out; with nothing left to share and the ready check off, the host sends one clear.
+    sent = t.sentCount;
+    readyMsg[1] = 0;
+    Script_Message(&t, 0, COOP_MSG_SESSION_READY, readyMsg, sizeof(readyMsg));
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(!CoopSession_Ready(s, 1), name, "the cleared ready flag was not taken");
+    Room_Bytes(want, r0, pNone, 1);
+    Expect_RoomState(name, &t, sent, 0, want);
+    sent = t.sentCount;
+    EXPECT(CoopSession_SetReadyCheck(s, false) && !CoopSession_ReadyCheck(s), name,
+           "the ready check did not turn off");
+    Drain(s, SCRIPT_T0, sides);
+    Room_Bytes(want, r0, pNone, 0);
+    Expect_RoomState(name, &t, sent, 0, want);
+    sent = t.sentCount;
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(Sent_Since(&t, sent, COOP_MSG_SESSION_READY) == 0, name, "the cleared room state repeated");
+    CoopSession_Close(s);
+
+    // A split-screen pair: its partner labels go to every client, and both seats ready together.
+    s = Script_Host(&t, sides, &a);
+    Script_Connected(&t, 0);
+    Script_HelloFlags(&t, 0, &a, 1);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_Partner(s, 1) == 2 && CoopSession_Partner(s, 2) == 1, name, "the pair partners are wrong");
+    EXPECT(CoopSession_Partner(s, 0) == -1 && CoopSession_Partner(s, 3) == -1 &&
+               CoopSession_Partner(s, -1) == -1 && CoopSession_Partner(s, COOP_SESSION_PLAYERS) == -1,
+           name, "a partner for a slot that has none");
+    Room_Bytes(want, r0, pPair, 0);
+    Expect_RoomState(name, &t, 0, 0, want);
+    sent = t.sentCount;
+    Script_Connected(&t, 1);
+    Script_Hello(&t, 1, &a);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_Partner(s, 3) == -1, name, "a single client got a partner");
+    Expect_RoomState(name, &t, sent, 1, want);
+    sent = t.sentCount;
+    {
+        const uint8_t pairReady[COOP_SESSION_PLAYERS] = { 0, 1, 1, 0 };
+        const uint8_t rPair[COOP_SESSION_PLAYERS] = { 1, 1, 1, 0 };
+
+        Script_Message(&t, 0, COOP_MSG_SESSION_READY, pairReady, sizeof(pairReady));
+        Drain(s, SCRIPT_T0, sides);
+        Drain(s, SCRIPT_T0, sides);
+        EXPECT(CoopSession_Ready(s, 1) && CoopSession_Ready(s, 2), name, "the pair ready flag was not taken");
+        Room_Bytes(want, rPair, pPair, 0);
+        Expect_RoomState(name, &t, sent, 0, want);
+        Expect_RoomState(name, &t, sent, 1, want);
+    }
+    CoopSession_Close(s);
+
+    // The pair's partner labels stay while its two seats are kept away in a level.
+    s = Script_Host(&t, sides, &a);
+    CoopSession_SetId(s, TEST_ID);
+    Script_Connected(&t, 0);
+    Script_HelloFlags(&t, 0, &a, 1);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    Script_PickSeat(&t, 0, 1, FALCO);
+    Script_PickSeat(&t, 0, 2, SLIPPY);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    Level_Fill(&wantLevel, TEST_LEVEL, TEST_PHASE);
+    EXPECT(CoopSession_StartLevel(s, &wantLevel), name, "no start for the pair");
+    Drain(s, SCRIPT_T0, sides);
+    Script_Gone(&t, 0, COOP_NET_END_TIMEOUT);
+    Drain(s, SCRIPT_T0 + 10, sides);
+    EXPECT(CoopSession_IsAway(s, 1) && CoopSession_IsAway(s, 2), name, "the pair seats were not kept away");
+    EXPECT(CoopSession_Partner(s, 1) == 2 && CoopSession_Partner(s, 2) == 1, name,
+           "an away pair lost its partner labels");
+    CoopSession_Close(s);
+
+    // Ready messages that cannot be read from a single-seat peer.
+    {
+        const uint8_t empty[4] = { 0, 0, 0, 0 };
+        const uint8_t short3[3] = { 0, 0, 0 };
+        const uint8_t value2[COOP_SESSION_PLAYERS] = { 0, 0, 2, 0 };
+        const uint8_t hostFlag[COOP_SESSION_PLAYERS] = { 1, 0, 0, 0 };
+        const uint8_t otherSeat[COOP_SESSION_PLAYERS] = { 0, 1, 0, 0 };
+        const uint8_t freeSeat[COOP_SESSION_PLAYERS] = { 0, 0, 0, 1 };
+
+        Expect_BadReady("ready_empty", NULL, 0);
+        Expect_BadReady("ready_short", short3, sizeof(short3));
+        Expect_BadReady("ready_long", empty, COOP_SESSION_PLAYERS + 1);
+        Expect_BadReady("ready_value_2", value2, sizeof(value2));
+        Expect_BadReady("ready_host_flag", hostFlag, sizeof(hostFlag));
+        Expect_BadReady("ready_other_seat", otherSeat, sizeof(otherSeat));
+        Expect_BadReady("ready_free_seat", freeSeat, sizeof(freeSeat));
+    }
+    // And from a pair: its seats must agree, and unowned seats must be 0.
+    {
+        const uint8_t mismatchA[COOP_SESSION_PLAYERS] = { 0, 1, 0, 0 };
+        const uint8_t mismatchB[COOP_SESSION_PLAYERS] = { 0, 0, 1, 0 };
+        const uint8_t unowned[COOP_SESSION_PLAYERS] = { 0, 1, 1, 1 };
+        const uint8_t hostSeat[COOP_SESSION_PLAYERS] = { 1, 1, 1, 0 };
+
+        Expect_BadReadyPair("ready_pair_mismatch_a", mismatchA, sizeof(mismatchA));
+        Expect_BadReadyPair("ready_pair_mismatch_b", mismatchB, sizeof(mismatchB));
+        Expect_BadReadyPair("ready_pair_unowned_seat", unowned, sizeof(unowned));
+        Expect_BadReadyPair("ready_pair_host_seat", hostSeat, sizeof(hostSeat));
+    }
+}
+
+static void Expect_BadRoom(const char* test, const uint8_t* data, uint16_t size) {
+    CoopIdentity a;
+    Script t;
+    Side side;
+    CoopSession* s;
+
+    Id_Default(&a);
+    s = Script_Joined(&t, &side, &a, 1);
+    Script_Message(&t, 0, COOP_MSG_SESSION_READY, data, size);
+    Drain(s, SCRIPT_T0 + 2, &side);
+    EXPECT(side.ended == 1 && side.end == COOP_SESSION_END_BAD_MESSAGE, test,
+           "a room state that cannot be read did not end the client");
+    EXPECT(t.disconnects[0] == 1, test, "the client did not leave once");
+    EXPECT(!CoopSession_Ready(s, 0) && !CoopSession_Ready(s, 1) && CoopSession_Partner(s, 1) == -1, test,
+           "a bad room state changed the room");
+    CoopSession_Close(s);
+}
+
+// Client room state: own ready message, host room state, malformed room states.
+static void Script_ClientRoom(void) {
+    const char* name = "client_room";
+    CoopIdentity a;
+    Script t;
+    Side side;
+    CoopSession* s;
+    const ScriptSent* m;
+    const uint8_t none[COOP_SESSION_PLAYERS] = { 0xFF, 0xFF, 0xFF, 0xFF };
+    const uint8_t rNone[COOP_SESSION_PLAYERS] = { 0, 0, 0, 0 };
+    const uint8_t r0[COOP_SESSION_PLAYERS] = { 1, 0, 0, 0 };
+    uint8_t state[COOP_SESSION_PLAYERS * 2 + 1];
+    uint32_t sent;
+
+    Id_Default(&a);
+
+    // Room state before the welcome is out of place: dropped and counted, not taken.
+    s = Script_Client(&t, &side, &a);
+    Room_Bytes(state, rNone, none, 0);
+    Script_Message(&t, 0, COOP_MSG_SESSION_READY, state, sizeof(state));
+    Drain(s, SCRIPT_T0, &side);
+    EXPECT(side.ended == 0 && CoopSession_Ignored(s) == 1 && t.sentCount == 1, name,
+           "a room state before the welcome was taken or answered");
+    CoopSession_Close(s);
+
+    // A pair client that is ready before the welcome sends both seats' ready flag once let in.
+    s = Script_ClientPair(&t, &side, &a);
+    EXPECT(CoopSession_SetReady(s, true), name, "ready before the welcome was refused");
+    Drain(s, SCRIPT_T0, &side);
+    EXPECT(Sent_Since(&t, 0, COOP_MSG_SESSION_READY) == 0, name, "a client sent ready before the welcome");
+    Script_WelcomePair(&t, &a, 1, 2);
+    Drain(s, SCRIPT_T0 + 1, &side);
+    EXPECT(side.joined == 1 && side.seatCount == 2 && CoopSession_SelfCount(s) == 2, name,
+           "the pair client did not join");
+    EXPECT(CoopSession_Partner(s, 1) == 2 && CoopSession_Partner(s, 2) == 1 && CoopSession_Partner(s, 0) == -1 &&
+               CoopSession_Partner(s, 3) == -1,
+           name, "the pair's own partners are wrong after the welcome");
+    EXPECT(CoopSession_Ready(s, 1) && CoopSession_Ready(s, 2) && !CoopSession_Ready(s, 0) &&
+               !CoopSession_Ready(s, 3),
+           name, "the pair's own ready flags are wrong after the welcome");
+    Drain(s, SCRIPT_T0 + 2, &side);
+    m = Last_Sent(&t, COOP_MSG_SESSION_READY);
+    EXPECT(m != NULL && m->peer == 0 && m->lane == COOP_NET_RELIABLE && m->size == COOP_SESSION_PLAYERS, name,
+           "the pair ready message is wrong");
+    {
+        const uint8_t want[COOP_SESSION_PLAYERS] = { 0, 1, 1, 0 };
+
+        EXPECT(m != NULL && memcmp(m->data, want, COOP_SESSION_PLAYERS) == 0, name,
+               "the pair ready message does not name both seats");
+    }
+    EXPECT(Sent_Since(&t, 0, COOP_MSG_SESSION_READY) == 1, name, "the ready message did not go out once");
+    Drain(s, SCRIPT_T0 + 3, &side);
+    EXPECT(Sent_Since(&t, 0, COOP_MSG_SESSION_READY) == 1, name, "an unchanged ready message repeated");
+
+    // Clearing ready clears both seats, and a full window keeps the message owed.
+    sent = t.sentCount;
+    EXPECT(CoopSession_SetReady(s, false), name, "the pair could not clear ready");
+    EXPECT(!CoopSession_Ready(s, 1) && !CoopSession_Ready(s, 2), name, "clearing ready left a seat ready");
+    t.failSends = 1;
+    Drain(s, SCRIPT_T0 + 4, &side);
+    EXPECT(Sent_Since(&t, sent, COOP_MSG_SESSION_READY) == 0, name, "a failed ready send counted as sent");
+    Drain(s, SCRIPT_T0 + 5, &side);
+    m = Last_Sent(&t, COOP_MSG_SESSION_READY);
+    {
+        const uint8_t want[COOP_SESSION_PLAYERS] = { 0, 0, 0, 0 };
+
+        EXPECT(m != NULL && m->peer == 0 && m->lane == COOP_NET_RELIABLE && m->size == COOP_SESSION_PLAYERS &&
+                   memcmp(m->data, want, COOP_SESSION_PLAYERS) == 0,
+               name, "a ready message held back by a full window was lost or wrong");
+    }
+    EXPECT(Sent_Since(&t, sent, COOP_MSG_SESSION_READY) == 1, name, "the cleared ready message went out wrong");
+
+    // The host's room state sets the ready flags, the pair labels and the ready check, and makes no event.
+    {
+        const uint8_t ready4[COOP_SESSION_PLAYERS] = { 1, 1, 1, 0 };
+        const uint8_t partner4[COOP_SESSION_PLAYERS] = { 0xFF, 0xFF, 3, 2 };
+
+        Room_Bytes(state, ready4, partner4, 1);
+        Script_Message(&t, 0, COOP_MSG_SESSION_READY, state, sizeof(state));
+        Drain(s, SCRIPT_T0 + 6, &side);
+        EXPECT(CoopSession_Ready(s, 0) && CoopSession_Ready(s, 1) && CoopSession_Ready(s, 2) &&
+                   !CoopSession_Ready(s, 3),
+               name, "the host room state did not set the ready flags");
+        EXPECT(CoopSession_Partner(s, 2) == 3 && CoopSession_Partner(s, 3) == 2 &&
+                   CoopSession_Partner(s, 0) == -1 && CoopSession_Partner(s, 1) == -1,
+               name, "the host room state did not set the partner labels");
+        EXPECT(CoopSession_ReadyCheck(s), name, "the host room state did not set the ready check");
+        EXPECT(side.ended == 0 && side.events == 1, name, "a room state made an event");
+    }
+    {
+        const uint8_t clearPartner[COOP_SESSION_PLAYERS] = { 0xFF, 0xFF, 0xFF, 0xFF };
+
+        Room_Bytes(state, r0, clearPartner, 0);
+        Script_Message(&t, 0, COOP_MSG_SESSION_READY, state, sizeof(state));
+        Drain(s, SCRIPT_T0 + 7, &side);
+        EXPECT(!CoopSession_ReadyCheck(s) && !CoopSession_Ready(s, 1) && !CoopSession_Ready(s, 2) &&
+                   CoopSession_Ready(s, 0),
+               name, "a cleared room state did not clear the flags");
+        EXPECT(CoopSession_Partner(s, 2) == -1 && CoopSession_Partner(s, 3) == -1, name,
+               "a cleared room state kept the partner labels");
+    }
+    CoopSession_Close(s);
+
+    // A client cannot get ready or set the ready check after the level start, nor set the host's check.
+    s = Script_Joined(&t, &side, &a, 1);
+    {
+        uint8_t bytes[LEVEL_BYTES];
+
+        Level_Bytes(bytes, TEST_LEVEL, TEST_PHASE, FOX, FALCO, NO_PLAYER, NO_PLAYER);
+        Script_SaveMsg(&t);
+        Script_Message(&t, 0, COOP_MSG_SESSION_LEVEL_START, bytes, sizeof(bytes));
+        Drain(s, SCRIPT_T0 + 2, &side);
+        EXPECT(side.levelStarts == 1, name, "no level");
+    }
+    EXPECT(!CoopSession_SetReady(s, true), name, "a client could get ready after the level start");
+    EXPECT(!CoopSession_SetReadyCheck(s, true), name, "a client could set the ready check");
+    EXPECT(!CoopSession_ReadyCheck(s), name, "a client had the ready check on without the host's state");
+    CoopSession_Close(s);
+
+    // Room states that cannot be read end the client.
+    {
+        const uint8_t readyBad[COOP_SESSION_PLAYERS] = { 1, 2, 0, 0 };
+        const uint8_t readyHost0[COOP_SESSION_PLAYERS] = { 0, 0, 0, 0 };
+        const uint8_t partnerSelf[COOP_SESSION_PLAYERS] = { 0xFF, 1, 0xFF, 0xFF };
+        const uint8_t partnerHigh[COOP_SESSION_PLAYERS] = { 4, 0xFF, 0xFF, 0xFF };
+        const uint8_t partnerFE[COOP_SESSION_PLAYERS] = { 0xFE, 0xFF, 0xFF, 0xFF };
+        const uint8_t partnerHost[COOP_SESSION_PLAYERS] = { 2, 0xFF, 0, 0xFF };
+        const uint8_t partnerAsym[COOP_SESSION_PLAYERS] = { 0xFF, 2, 3, 0xFF };
+        const uint8_t hostPartner[COOP_SESSION_PLAYERS] = { 1, 0xFF, 0xFF, 0xFF };
+        uint8_t shortState[COOP_SESSION_PLAYERS * 2];
+        uint8_t longState[COOP_SESSION_PLAYERS * 2 + 2];
+
+        memset(shortState, 0, sizeof(shortState));
+        Room_Bytes(longState, r0, none, 0);
+        longState[COOP_SESSION_PLAYERS * 2 + 1] = 0;
+        Expect_BadRoom("room_empty", NULL, 0);
+        Expect_BadRoom("room_short", shortState, sizeof(shortState));
+        Expect_BadRoom("room_long", longState, sizeof(longState));
+        Room_Bytes(state, readyBad, none, 0);
+        Expect_BadRoom("room_ready_2", state, sizeof(state));
+        Room_Bytes(state, readyHost0, none, 0);
+        Expect_BadRoom("room_host_not_ready", state, sizeof(state));
+        Room_Bytes(state, r0, partnerHost, 0);
+        Expect_BadRoom("room_partner_host", state, sizeof(state));
+        Room_Bytes(state, r0, partnerAsym, 0);
+        Expect_BadRoom("room_partner_asymmetric", state, sizeof(state));
+        Room_Bytes(state, r0, hostPartner, 0);
+        Expect_BadRoom("room_host_partner", state, sizeof(state));
+        Room_Bytes(state, r0, none, 2);
+        Expect_BadRoom("room_flags_2", state, sizeof(state));
+        Room_Bytes(state, rNone, partnerSelf, 0);
+        Expect_BadRoom("room_partner_self", state, sizeof(state));
+        Room_Bytes(state, rNone, partnerHigh, 0);
+        Expect_BadRoom("room_partner_high", state, sizeof(state));
+        Room_Bytes(state, rNone, partnerFE, 0);
+        Expect_BadRoom("room_partner_fe", state, sizeof(state));
+    }
+}
+
+// Host random pick: a free wingman for an unpicked client seat, and nothing else.
+static void Script_HostPickSeat(void) {
+    const char* name = "host_pick_seat";
+    CoopIdentity a;
+    Script t;
+    Side sides[COOP_NET_MAX_PEERS];
+    Side side;
+    CoopSession* s;
+    CoopLevelStart want;
+
+    Id_Default(&a);
+    s = Script_HostWith(&t, sides, &a, 2);
+    Expect_Roster(name, CoopSession_Roster(s), FOX, UNPICKED, UNPICKED, NO_PLAYER);
+    EXPECT(!CoopSession_HostPickSeat(NULL, 1, FALCO), name, "a null session picked");
+    EXPECT(!CoopSession_HostPickSeat(s, 0, FALCO), name, "a host seat was picked");
+    EXPECT(!CoopSession_HostPickSeat(s, 1, FOX), name, "Fox was picked for a client");
+    EXPECT(!CoopSession_HostPickSeat(s, 1, UNPICKED), name, "UNPICKED was picked");
+    EXPECT(!CoopSession_HostPickSeat(s, 3, FALCO), name, "a free seat was picked");
+    EXPECT(CoopSession_HostPickSeat(s, 1, FALCO), name, "a free wingman was not picked");
+    Expect_Roster(name, CoopSession_Roster(s), FOX, FALCO, UNPICKED, NO_PLAYER);
+    EXPECT(!CoopSession_HostPickSeat(s, 2, FALCO), name, "a character held already was picked again");
+    EXPECT(!CoopSession_HostPickSeat(s, 1, SLIPPY), name, "a picked seat was picked again");
+    EXPECT(CoopSession_HostPickSeat(s, 2, PEPPY), name, "a second seat was not picked");
+    Expect_Roster(name, CoopSession_Roster(s), FOX, FALCO, PEPPY, NO_PLAYER);
+
+    // A client that holds a roster cannot pick for the host; after the level start nobody can.
+    s = Script_Joined(&t, &side, &a, 1);
+    Script_RosterMsg(&t, FOX, FALCO, UNPICKED, NO_PLAYER);
+    Drain(s, SCRIPT_T0 + 2, &side);
+    EXPECT(!CoopSession_HostPickSeat(s, 2, SLIPPY), name, "a client picked for the host");
+    CoopSession_Close(s);
+    s = Script_HostWith(&t, sides, &a, 1);
+    EXPECT(CoopSession_HostPickSeat(s, 1, FALCO), name, "no pick before the level start");
+    Level_Fill(&want, TEST_LEVEL, TEST_PHASE);
+    EXPECT(CoopSession_StartLevel(s, &want), name, "no start");
+    EXPECT(!CoopSession_HostPickSeat(s, 2, SLIPPY), name, "a seat was picked after the level start");
+    CoopSession_Close(s);
+}
+
+// Per-seat identity: each local seat has its own name and picture, on the host and on a pair client.
+static void Script_SeatIdentity(void) {
+    const char* name = "seat_identity";
+    static uint8_t A[COOP_AVATAR_BYTES], B[COOP_AVATAR_BYTES], C[COOP_AVATAR_BYTES];
+    CoopIdentity a;
+    Script t;
+    Side sides[COOP_NET_MAX_PEERS];
+    Side side;
+    CoopSession* s;
+    const ScriptSent* m;
+    const CoopSessionAvatars* av;
+    uint32_t sent, i;
+
+    for (i = 0; i < COOP_AVATAR_BYTES; i++) {
+        A[i] = (uint8_t) (i * 3 + 1);
+        B[i] = (uint8_t) (i * 5 + 2);
+        C[i] = (uint8_t) (255 - (i & 255));
+    }
+    Id_Default(&a);
+
+    // The host has only local seat 0.
+    s = Script_Host(&t, sides, &a);
+    CoopSession_SetSeatName(s, 1, "ignored");
+    CoopSession_SetSeatAvatar(s, 1, A);
+    Expect_Names(name, CoopSession_Names(s), "", "", "", "");
+    EXPECT(!CoopSession_Avatars(s)->present[0], name, "the host took a picture for a second local seat");
+    CoopSession_SetSeatName(s, 0, "host");
+    Expect_Names(name, CoopSession_Names(s), "HOST", "", "", "");
+    CoopSession_Close(s);
+
+    // A pair client's two names go into its two slots, and the host shares the full list.
+    s = Script_Host(&t, sides, &a);
+    Script_Connected(&t, 0);
+    Script_HelloFlags(&t, 0, &a, 1);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    Script_NameMsg(&t, 0, 1, "SAM");
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    Expect_Names(name, CoopSession_Names(s), "", "SAM", "", "");
+    Script_NameMsg(&t, 0, 2, "ALEX");
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    Expect_Names(name, CoopSession_Names(s), "", "SAM", "ALEX", "");
+    m = Last_Sent(&t, COOP_MSG_SESSION_NAME);
+    {
+        const char* list[COOP_SESSION_PLAYERS] = { "", "SAM", "ALEX", "" };
+        uint8_t want[64];
+        uint16_t size = Wire_Names(want, 0, COOP_SESSION_PLAYERS, list);
+
+        EXPECT(m != NULL && m->size == size && memcmp(m->data, want, size) == 0, name,
+               "the host's list is wrong for the pair's names");
+    }
+    CoopSession_Close(s);
+
+    // A name for a slot the pair does not own ends that client.
+    {
+        static const uint8_t badSlots[2] = { 0, 3 };
+        int k;
+
+        for (k = 0; k < 2; k++) {
+            s = Script_Host(&t, sides, &a);
+            Script_Connected(&t, 0);
+            Script_HelloFlags(&t, 0, &a, 1);
+            Drain(s, SCRIPT_T0, sides);
+            Drain(s, SCRIPT_T0, sides);
+            Script_NameMsg(&t, 0, badSlots[k], "NO");
+            Drain(s, SCRIPT_T0, sides);
+            EXPECT(sides[0].left == 1 && sides[0].end == COOP_SESSION_END_BAD_MESSAGE && t.disconnects[0] == 1,
+                   name, "a name for a slot the pair does not own did not end the client");
+            Expect_Names(name, CoopSession_Names(s), "", "", "", "");
+            CoopSession_Close(s);
+        }
+    }
+
+    // The pair's two pictures are held in their own slots and shared with another client, never back to the pair.
+    s = Script_Host(&t, sides, &a);
+    Script_Connected(&t, 0);
+    Script_HelloFlags(&t, 0, &a, 1);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    Script_Connected(&t, 1);
+    Script_Hello(&t, 1, &a);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    sent = t.sentCount;
+    for (i = 0; i < COOP_SESSION_AVATAR_CHUNKS; i++) {
+        Script_AvatarMsg(&t, 0, 1, (uint8_t) i, (uint8_t) COOP_SESSION_AVATAR_CHUNKS, B);
+    }
+    for (i = 0; i < 6; i++) {
+        Drain(s, SCRIPT_T0, sides);
+    }
+    av = CoopSession_Avatars(s);
+    EXPECT(av->present[1] && memcmp(av->rgb[1], B, COOP_AVATAR_BYTES) == 0, name,
+           "the pair's first seat picture was not held");
+    Expect_AvatarTo(name, &t, sent, 1, 1, B);
+    EXPECT(Avatar_SentTo(&t, sent, 0) == 0, name, "the pair got its own picture back");
+    sent = t.sentCount;
+    for (i = 0; i < COOP_SESSION_AVATAR_CHUNKS; i++) {
+        Script_AvatarMsg(&t, 0, 2, (uint8_t) i, (uint8_t) COOP_SESSION_AVATAR_CHUNKS, C);
+    }
+    for (i = 0; i < 6; i++) {
+        Drain(s, SCRIPT_T0, sides);
+    }
+    av = CoopSession_Avatars(s);
+    EXPECT(av->present[2] && memcmp(av->rgb[2], C, COOP_AVATAR_BYTES) == 0, name,
+           "the pair's second seat picture was not held");
+    Expect_AvatarTo(name, &t, sent, 1, 2, C);
+    EXPECT(Avatar_SentTo(&t, sent, 0) == 0, name, "the pair got its second seat picture back");
+    sent = t.sentCount;
+    Script_AvatarMsg(&t, 0, 2, 0, 0, NULL);
+    for (i = 0; i < 3; i++) {
+        Drain(s, SCRIPT_T0, sides);
+    }
+    EXPECT(!CoopSession_Avatars(s)->present[2] && CoopSession_Avatars(s)->present[1], name,
+           "the pair's second seat picture was not cleared alone");
+    Expect_AvatarTo(name, &t, sent, 1, 2, NULL);
+    EXPECT(Avatar_SentTo(&t, sent, 0) == 0, name, "the pair got a clear back");
+    CoopSession_Close(s);
+
+    // A picture for a slot the pair does not own ends that client.
+    s = Script_Host(&t, sides, &a);
+    Script_Connected(&t, 0);
+    Script_HelloFlags(&t, 0, &a, 1);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    Script_AvatarMsg(&t, 0, 3, 0, (uint8_t) COOP_SESSION_AVATAR_CHUNKS, B);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(sides[0].left == 1 && sides[0].end == COOP_SESSION_END_BAD_MESSAGE && t.disconnects[0] == 1, name,
+           "a picture for a slot the pair does not own did not end the client");
+    EXPECT(!CoopSession_Avatars(s)->present[3], name, "a picture for an unowned slot was held");
+    CoopSession_Close(s);
+
+    // A pair client sends each seat's name and picture for its own slot, by itself.
+    s = Script_ClientPair(&t, &side, &a);
+    CoopSession_SetSeatName(s, 0, "sam");
+    CoopSession_SetSeatName(s, 1, "alex");
+    CoopSession_SetSeatName(s, 2, "ignored");
+    CoopSession_SetSeatAvatar(s, 0, A);
+    CoopSession_SetSeatAvatar(s, 1, B);
+    CoopSession_SetSeatAvatar(s, 2, C);
+    Drain(s, SCRIPT_T0, &side);
+    EXPECT(Sent_Since(&t, 0, COOP_MSG_SESSION_NAME) == 0 && Sent_Since(&t, 0, COOP_MSG_SESSION_AVATAR) == 0, name,
+           "a pair client sent identity before the welcome");
+    Script_WelcomePair(&t, &a, 1, 2);
+    Drain(s, SCRIPT_T0 + 1, &side);
+    EXPECT(side.joined == 1 && side.seatCount == 2, name, "the pair client did not join");
+    av = CoopSession_Avatars(s);
+    EXPECT(av->present[1] && memcmp(av->rgb[1], A, COOP_AVATAR_BYTES) == 0 && av->present[2] &&
+               memcmp(av->rgb[2], B, COOP_AVATAR_BYTES) == 0 && !av->present[0] && !av->present[3],
+           name, "the pair client's own pictures are not on its own seats");
+    for (i = 0; i < COOP_SESSION_AVATAR_CHUNKS * 2 + 6; i++) {
+        Drain(s, SCRIPT_T0 + 2 + i, &side);
+    }
+    Expect_OwnName(name, &t, 0, 0, 1, "SAM", 1);
+    Expect_OwnName(name, &t, 0, 0, 2, "ALEX", 1);
+    EXPECT(Sent_Since(&t, 0, COOP_MSG_SESSION_NAME) == 2, name, "the pair client did not send both names once");
+    Expect_AvatarTo(name, &t, 0, 0, 1, A);
+    Expect_AvatarTo(name, &t, 0, 0, 2, B);
+
+    // A change to one seat sends only that seat, and an unchanged name goes out never.
+    sent = t.sentCount;
+    CoopSession_SetSeatName(s, 1, "new");
+    Drain(s, SCRIPT_T0 + 40, &side);
+    Expect_OwnName(name, &t, sent, 0, 2, "NEW", 1);
+    EXPECT(Sent_Since(&t, sent, COOP_MSG_SESSION_NAME) == 1, name, "one seat's name changed a message too many");
+    sent = t.sentCount;
+    CoopSession_SetSeatName(s, 1, "NEW");
+    Drain(s, SCRIPT_T0 + 41, &side);
+    EXPECT(Sent_Since(&t, sent, COOP_MSG_SESSION_NAME) == 0, name, "an unchanged seat name went out again");
+    sent = t.sentCount;
+    CoopSession_SetSeatAvatar(s, 1, C);
+    av = CoopSession_Avatars(s);
+    EXPECT(av->present[2] && memcmp(av->rgb[2], C, COOP_AVATAR_BYTES) == 0 && av->present[1] &&
+               memcmp(av->rgb[1], A, COOP_AVATAR_BYTES) == 0,
+           name, "a changed picture for the second seat did not show at once on that seat");
+    for (i = 0; i < COOP_SESSION_AVATAR_CHUNKS + 4; i++) {
+        Drain(s, SCRIPT_T0 + 50 + i, &side);
+    }
+    Expect_AvatarTo(name, &t, sent, 0, 2, C);
+    EXPECT(Avatar_SentTo(&t, sent, 0) == COOP_SESSION_AVATAR_CHUNKS, name,
+           "changing the second seat's picture sent the wrong number of chunks");
+
+    // The host's list carries the names of both seats.
+    {
+        const char* list[COOP_SESSION_PLAYERS] = { "HOST", "SAM", "ALEX", "" };
+        uint8_t nbuf[64];
+
+        Script_Message(&t, 0, COOP_MSG_SESSION_NAME, nbuf, Wire_Names(nbuf, 0, COOP_SESSION_PLAYERS, list));
+        Drain(s, SCRIPT_T0 + 80, &side);
+        Expect_Names(name, CoopSession_Names(s), "HOST", "SAM", "ALEX", "");
+        EXPECT(side.ended == 0, name, "a list of names ended the pair client");
+    }
+    CoopSession_Close(s);
+}
+
 static int Sim_Main(void) {
     uint32_t dropped;
 
@@ -5040,6 +6649,15 @@ static int Sim_Main(void) {
     Script_HostKickNames();
     Script_ClientNames();
     Script_ClientBadNames();
+    Script_Avatars();
+    Script_Ships();
+    Script_JoinCode();
+    Script_Spectator();
+    Script_SeatShips();
+    Script_HostRoom();
+    Script_ClientRoom();
+    Script_HostPickSeat();
+    Script_SeatIdentity();
     Script_HostRecoverLeft();
     Script_HostAway();
     Script_HostRejoin();
@@ -5047,13 +6665,16 @@ static int Sim_Main(void) {
     Script_HostRecoverCalls();
     Script_ClientRecover();
     Script_ClientRejoin();
+    Script_HostPair();
+    Script_TestClientPair();
     Sim_Characters();
     Sim_LevelStart();
     dropped = Sim_Lossy(40);
     dropped += Sim_CharactersLossy(20);
     dropped += Sim_LevelStartLossy(20);
     printf("sim: PASS identity, 12 mismatch cases, two clients, broken, silent and raw peers, scripted transport, "
-           "characters, level start, names, 120 lossy runs (dropped %u datagrams)\n",
+           "characters, level start, names, pictures, ship colors, room state, seats, 120 lossy runs (dropped %u "
+           "datagrams)\n",
            (unsigned) dropped);
     return 0;
 }

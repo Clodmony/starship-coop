@@ -8,6 +8,7 @@ whether the release may go out. The good case passes; every way of cutting a rel
 refused: a side branch, a code change after the gate, a gated commit that is not behind the tag, notes missing or
 unfinished, a badly named tag. Exit code 0 when all scenarios pass.
 """
+import os
 import shutil
 import subprocess
 import sys
@@ -27,11 +28,26 @@ Gate result: PASS, 59 of 59 steps
 Your own ROM.
 ## How to play together
 Host and join.
+## Download and update
+Download the package, run update.py.
 ## QA
 Automated.
 ## Known issues
 Some.
 """
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def remove_tree(path):
+    """Deletes a tree of test git repositories. Windows marks .git object files read-only; make them writable and retry."""
+    def handle(func, name, error):
+        try:
+            os.chmod(name, 0o700)
+            func(name)
+        except OSError:
+            pass
+    shutil.rmtree(path, onerror=handle)
 
 
 def git(repo, *args):
@@ -178,7 +194,8 @@ def failed_gate():
 def bad_names():
     repo, gated = new_repo("names")
     notes(repo, gated)
-    for tag in ("0.1.0-coop", "v0.1-coop", "v0.1.0", "v0.1.0-coop-alpha", "v0.1.0-coop-final", "v0.1.0-coop-alpha1x"):
+    for tag in ("0.1.0-coop", "v0.1-coop", "v0.1.0", "v0.1.0-coop-alpha", "v0.1.0-coop-final", "v0.1.0-coop-alpha1x",
+                "v1234567.0.0-coop"):
         problems, _ = run(repo, tag=tag, branch="coop")
         if not any("is not vX.Y.Z-coop" in problem for problem in problems):
             return f"{tag} must be refused for its name: {problems}"
@@ -190,6 +207,35 @@ def short_hash():
     notes(repo, gated[:12])
     problems, info = run(repo, branch="coop")
     return f"a 12-digit gated hash was refused: {problems}" if problems or info["gated"] != gated else None
+
+
+def missing_download_section():
+    repo, gated = new_repo("download")
+    text = NOTES.format(tag=TAG, gated=gated).replace("## Download and update", "## Other")
+    notes(repo, gated, text=text)
+    return expect_fail(run(repo, branch="coop")[0], "## Download and update")
+
+
+def template_sections():
+    template = (ROOT / "docs" / "coop" / "releases" / "TEMPLATE.md").read_text(encoding="utf-8")
+    missing = [heading for heading in release_check.SECTIONS if heading not in template]
+    return f"TEMPLATE.md lacks {missing}" if missing else None
+
+
+def workflow_contract():
+    """The workflows pass the release tag to build.py and package.py, and bundle with release_bundle.py as a draft."""
+    build = (ROOT / ".github" / "workflows" / "coop-build.yml").read_text(encoding="utf-8")
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    build_arg = "${{ inputs.release_tag && format('--release-tag {0}', inputs.release_tag) || '' }}"
+    if build.count(f"build.py --config Release --no-check --quiet {build_arg}") != 2:
+        return "coop-build.yml must pass --release-tag to build.py for Linux and Windows"
+    if build.count(f"package.py --config Release {build_arg}") != 2:
+        return "coop-build.yml must pass --release-tag to package.py for Linux and Windows"
+    for needed in ('tools/coop/release_bundle.py --packages packages --out out --tag "$TAG" --notes "$NOTES"',
+                   "gh release create", "--draft"):
+        if needed not in release:
+            return f"release.yml lacks {needed!r}"
+    return None
 
 
 SCENARIOS = {
@@ -207,11 +253,14 @@ SCENARIOS = {
     "failed_gate": failed_gate,
     "bad_names": bad_names,
     "short_hash": short_hash,
+    "missing_download_section": missing_download_section,
+    "template_sections": template_sections,
+    "workflow_contract": workflow_contract,
 }
 
 
 def main():
-    shutil.rmtree(WORK, ignore_errors=True)
+    remove_tree(WORK)
     WORK.mkdir(parents=True)
     failed = 0
     for name, scenario in SCENARIOS.items():
@@ -224,7 +273,7 @@ def main():
     if failed:
         print(f"release check test: FAIL ({failed} of {len(SCENARIOS)}), kept {WORK}")
         return 1
-    shutil.rmtree(WORK, ignore_errors=True)
+    remove_tree(WORK)
     print(f"release check test: PASS ({len(SCENARIOS)} of {len(SCENARIOS)})")
     return 0
 

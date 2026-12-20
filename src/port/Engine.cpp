@@ -58,6 +58,7 @@
 #include "port/coop/game/aim.h"           // COOP: whom bosses and dogfighters follow (#213)
 #include "port/coop/game/team.h"          // COOP: a human-flown wingman's all-range body (#15)
 #include "port/coop/game/score.h"         // COOP: the level clear screen waits for every human (#252)
+#include "port/coop/game/modes.h"         // COOP: Endless survival, Boss Rush and Arcade
 
 #include <Fast3D/interpreter.h>
 #include <filesystem>
@@ -90,7 +91,7 @@ GameEngine::GameEngine() {
 #endif
 
     std::vector<std::string> archiveFiles;
-    const std::string main_path = Ship::Context::GetPathRelativeToAppDirectory("sf64.o2r");
+    std::string main_path = Ship::Context::LocateFileAcrossAppDirs("sf64.o2r");
     const std::string assets_path = Ship::Context::LocateFileAcrossAppDirs("starship.o2r");
 
 #ifdef _WIN32
@@ -100,45 +101,56 @@ GameEngine::GameEngine() {
     if (std::filesystem::exists(main_path)) {
         archiveFiles.push_back(main_path);
     } else {
-        if (ShowYesNoBox("Starship - Asset Extraction", "Please provide a Starfox 64 ROM.\n\nSupported Versions:\nUS 1.0\nUS 1.1\n\nAssets will be extracted into an O2R file.") == IDYES) {
-            if(!GenAssetFile()){
-                ShowMessage("Error", "An error occured, no O2R file was generated.\n\nExiting...");
+        bool ready = false;
+        while (!ready) {
+            const int choice = ShowYesNoBox(
+                "Starship Co-op - First-Time Setup",
+                "Starship needs game data from your own Star Fox 64 ROM.\n\n"
+                "Use Star Fox 64 (N64), US version 1.0 or 1.1.\n"
+                "ROM files in .z64, .n64, or .v64 format work.\n\n"
+                "Click Yes to pick your ROM. Starship will make sf64.o2r in the game folder.\n"
+                "This takes about 2 minutes.\n\n"
+                "Click No to exit.");
+            if (choice != IDYES) {
                 exit(1);
-            } else {
-                archiveFiles.push_back(main_path);
             }
 
-            if (ShowYesNoBox("Extraction Complete", "ROM Extracted. Extract another?\n\n Starship supports JP and EU ROMs for voice replacement.\n Voice replacement ROM assets can also be installed in:\n Settings->Language->Install JP/EU Audio") == IDYES) {
-                if(!GenAssetFile()){
-                    ShowMessage("Error", "An error occured, no O2R file was generated.");
+            if (GenAssetFile(true)) {
+                main_path = Ship::Context::LocateFileAcrossAppDirs("sf64.o2r");
+                if (std::filesystem::exists(main_path)) {
+                    ready = true;
+                } else {
+                    ShowMessage("Starship Co-op - Setup",
+                                "Starship could not find sf64.o2r after setup.\n\n"
+                                "Check that the game folder is not read-only, then try again.",
+                                SDL_MESSAGEBOX_ERROR);
                 }
             }
-        } else {
-            exit(1);
         }
+        archiveFiles.push_back(main_path);
+        ShowMessage("Starship Co-op - Setup Complete", "Game data is ready. Starship will now start.",
+                    SDL_MESSAGEBOX_INFORMATION);
     }
 
     if (std::filesystem::exists(assets_path)) {
         archiveFiles.push_back(assets_path);
     }
 
-    if (const std::string patches_path = Ship::Context::GetPathRelativeToAppDirectory("mods");
-        !patches_path.empty()) {
-        if (!std::filesystem::exists(patches_path)) {
-            std::filesystem::create_directories(patches_path);
-        }
+    const std::filesystem::path patches_path = std::filesystem::path(GetGameFolder()) / "mods";
+    if (!std::filesystem::exists(patches_path)) {
+        std::filesystem::create_directories(patches_path);
+    }
 
-        if (std::filesystem::is_directory(patches_path)) {
-            for (const auto& p : std::filesystem::recursive_directory_iterator(patches_path)) {
-                const auto ext = p.path().extension().string();
-                if (StringHelper::IEquals(ext, ".otr") || StringHelper::IEquals(ext, ".o2r")) {
-                    archiveFiles.push_back(p.path().generic_string());
-                }
+    if (std::filesystem::is_directory(patches_path)) {
+        for (const auto& p : std::filesystem::recursive_directory_iterator(patches_path)) {
+            const auto ext = p.path().extension().string();
+            if (StringHelper::IEquals(ext, ".otr") || StringHelper::IEquals(ext, ".o2r")) {
+                archiveFiles.push_back(p.path().generic_string());
+            }
 
-                if (StringHelper::IEquals(ext, ".zip")) {
-                    SPDLOG_WARN("Zip files should be only used for development purposes, not for distribution");
-                    archiveFiles.push_back(p.path().generic_string());
-                }
+            if (StringHelper::IEquals(ext, ".zip")) {
+                SPDLOG_WARN("Zip files should be only used for development purposes, not for distribution");
+                archiveFiles.push_back(p.path().generic_string());
             }
         }
     }
@@ -163,6 +175,8 @@ GameEngine::GameEngine() {
             { BTN_DDOWN, { SDL_CONTROLLER_BUTTON_DPAD_DOWN } },
             { BTN_DLEFT, { SDL_CONTROLLER_BUTTON_DPAD_LEFT } },
             { BTN_DRIGHT, { SDL_CONTROLLER_BUTTON_DPAD_RIGHT } },
+            // COOP: L3 (left stick click) is L for team push-to-talk and the voice radio modifier (voice.h).
+            { BTN_L, { SDL_CONTROLLER_BUTTON_LEFTSTICK } },
             { BTN_R, { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER } },
             { BTN_Z, { SDL_CONTROLLER_BUTTON_LEFTSHOULDER } }
         },
@@ -284,31 +298,53 @@ GameEngine::GameEngine() {
     context->GetResourceManager()->SetAltAssetsEnabled(prevAltAssets);
 }
 
-bool GameEngine::GenAssetFile(bool exitOnFail) {
-    auto extractor = new GameExtractor();
+std::string GameEngine::GetGameFolder() {
+    const std::string appDirectory = Ship::Context::GetAppDirectoryPath();
+    if (appDirectory.empty() || appDirectory == ".") {
+        return Ship::Context::GetAppBundlePath();
+    }
+    return appDirectory;
+}
 
-    if (!extractor->SelectGameFromUI()) {
-        ShowMessage("Error", "No ROM selected.\n\nExiting...");
-        if (exitOnFail) {
-            exit(1);
-        } else {
-            return false;
-        }
+bool GameEngine::GenAssetFile(bool baseGameOnly) {
+    GameExtractor extractor;
+
+    if (!extractor.SelectGameFromUI()) {
+        return false;
     }
 
-    auto game = extractor->ValidateChecksum();
+    const auto game = extractor.ValidateChecksum();
     if (!game.has_value()) {
-        ShowMessage("Unsupported ROM", "The provided ROM is not supported.\n\nCheck the readme for a list of supported versions.");
-        if (exitOnFail) {
-            exit(1);
-        } else {
-            return false;
-        }
+        ShowMessage("Unsupported ROM",
+                    "The ROM you picked is not a supported Star Fox 64 ROM.\n\n"
+                    "Use a US 1.0 or US 1.1 ROM in .z64, .n64, or .v64 format.");
+        return false;
     }
 
-    ShowMessage(("Starship - Extraction - Found " + game.value()).c_str(), "The extraction process will now begin.\n\nThis may take a few minutes.", SDL_MESSAGEBOX_INFORMATION);
+    if (baseGameOnly && !game->us) {
+        ShowMessage("Starship Co-op - Setup",
+                    "Starship needs a US ROM (version 1.0 or 1.1) for the main game data.\n\n"
+                    "JP and EU ROMs only add voice audio. You can install them later in:\n"
+                    "Settings -> Language -> Install JP/EU Audio.\n\n"
+                    "Please pick a US ROM.");
+        return false;
+    }
 
-    return extractor->GenerateOTR();
+    ShowMessage(("Starship Co-op - Setup - " + game->name).c_str(),
+                "Found your ROM. Starship will now make the game data.\n\n"
+                "This takes about 2 minutes. Please wait.",
+                SDL_MESSAGEBOX_INFORMATION);
+
+    if (!extractor.GenerateOTR()) {
+        ShowMessage("Starship Co-op - Setup",
+                    "Starship could not make the game data from this ROM.\n\n"
+                    "Check that config.yml and the assets folder are next to Starship.exe.\n"
+                    "Also check that the disk has free space.\n\n"
+                    "Then try again.",
+                    SDL_MESSAGEBOX_ERROR);
+        return false;
+    }
+    return true;
 }
 
 void GameEngine::Create() {
@@ -336,6 +372,7 @@ void GameEngine::Create() {
     CoopAim_Init();      // COOP: a new boss or actor picks its own target; nothing outside co-op (#213)
     CoopTeam_Init();     // COOP: does nothing outside a co-op all-range level (#15)
     CoopScore_Init();    // COOP: the level clear screen waits for every human's A; nothing outside co-op (#252)
+    CoopModes_Init();    // COOP: game modes: Endless survival, Boss Rush and Arcade
 }
 
 void GameEngine::Destroy() {

@@ -623,6 +623,22 @@ void CoopNetCore_Update(CoopNetCore* core, uint32_t nowMs) {
     }
 }
 
+void CoopNetCore_BeginConnect(CoopNetCore* core, uint32_t nowMs) {
+    uint8_t i;
+
+    if (core == NULL) {
+        return;
+    }
+    for (i = 0; i < core->maxLinks; i++) {
+        Link* l = &core->links[i];
+
+        if (l->state == LINK_CONNECTING) {
+            l->startedAt = nowMs;
+            l->nextConnect = nowMs;
+        }
+    }
+}
+
 bool CoopNetCore_Send(CoopNetCore* core, int peer, uint16_t msgId, const void* data, uint16_t size, CoopNetLane lane,
                       uint32_t nowMs) {
     Link* l;
@@ -728,6 +744,21 @@ void CoopNetCore_Disconnect(CoopNetCore* core, int peer) {
         }
     }
     l->state = LINK_FREE;
+}
+
+void CoopNetCore_AddrLost(CoopNetCore* core, CoopNetAddr addr, CoopNetEnd end) {
+    uint8_t i;
+
+    if (core == NULL) {
+        return;
+    }
+    for (i = 0; i < core->maxLinks; i++) {
+        Link* l = &core->links[i];
+
+        if ((l->state == LINK_CONNECTING || l->state == LINK_CONNECTED) && l->addr == addr) {
+            Link_End(l, end);
+        }
+    }
 }
 
 bool CoopNetCore_Stats(const CoopNetCore* core, int peer, CoopNetStats* out) {

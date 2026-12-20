@@ -51,6 +51,9 @@ static FILE* sLog = NULL;
 static FeedRow* sFeed = NULL;
 static s32 sFeedRows = 0;
 static bool sPilot = false;
+static s32 sClearFrames = -1; // SF64_COOP_LOCKSTEP_CLEAR: frames active in each stage before clearing it
+static s32 sClearCount = 0;
+static s32 sClearLevel = -1;
 static s32 sEndFrame = -1;
 static s32 sMuteFrame = -1;
 static s32 sPokeFrame = -1;
@@ -290,6 +293,35 @@ static void Driver_Pad(s32 frame) {
             gControllerPress[0].stick_y = (s8) pad->press[2];
         }
     }
+}
+
+// SF64_COOP_LOCKSTEP_CLEAR: clear each stage the way its own fadeout does (PLAYERSTATE_NEXT, fadeout type 4, black
+// screen), after sClearFrames consecutive frames with player 0 active. The level then sets GSTATE_MAP with
+// gLastGameState GSTATE_PLAY, as after a real clear. Every game of a test does it on its own lockstep frame.
+static void Driver_Clear(s32 frame) {
+    if (sClearFrames < 0) {
+        return;
+    }
+    if ((gGameState != GSTATE_PLAY) || (gPlayState != PLAY_UPDATE) || (gPlayer[0].state != PLAYERSTATE_ACTIVE)) {
+        sClearCount = 0;
+        sClearLevel = -1;
+        return;
+    }
+    if (gCurrentLevel != sClearLevel) {
+        sClearLevel = gCurrentLevel;
+        sClearCount = 0;
+    }
+    if (++sClearCount < sClearFrames) {
+        return;
+    }
+    sClearCount = 0;
+    sClearLevel = -1;
+    gMissionStatus = MISSION_ACCOMPLISHED;
+    gPlayer[0].state = PLAYERSTATE_NEXT;
+    gPlayer[0].csTimer = 0;
+    gFadeoutType = 4;
+    gFillScreenAlpha = gFillScreenAlphaTarget = 255;
+    Report("clear frame=%d level=%d", (int) frame, (int) gCurrentLevel);
 }
 
 static void Driver_Log(s32 frame) {
@@ -621,6 +653,7 @@ static void CoopLockstepDriver_OnGamePreUpdate(IEvent* event) {
         Driver_Log(frame);
     }
     Driver_Pad(frame);
+    Driver_Clear(frame);
     Driver_Item(frame);
     if (CoopSyncGame_Frame() >= 0) {
         Driver_Checkpoints(frame);
@@ -665,6 +698,7 @@ void CoopLockstepDriver_Init(void) {
     const char* report = Env_Text("SF64_COOP_LOCKSTEP_REPORT");
     const char* log = Env_Text("SF64_COOP_LOCKSTEP_LOG");
     const char* feed = Env_Text("SF64_COOP_LOCKSTEP_FEED");
+    const char* clear = Env_Text("SF64_COOP_LOCKSTEP_CLEAR");
     const char* slow = Env_Text("SF64_COOP_LOCKSTEP_SLOW");
     const char* zero = Env_Text("SF64_COOP_LOCKSTEP_ZERO_SEED");
     const char* item = Env_Text("SF64_COOP_LOCKSTEP_ITEM");
@@ -679,6 +713,9 @@ void CoopLockstepDriver_Init(void) {
         Feed_Load(feed);
     }
     sPilot = Env_Text("SF64_COOP_LOCKSTEP_PILOT") != NULL;
+    if (clear != NULL) {
+        sClearFrames = atoi(clear);
+    }
     sEndFrame = Env_Number("SF64_COOP_LOCKSTEP_END");
     sMuteFrame = Env_Number("SF64_COOP_LOCKSTEP_MUTE");
     sPokeFrame = Env_Number("SF64_COOP_LOCKSTEP_POKE");
@@ -723,7 +760,7 @@ void CoopLockstepDriver_Init(void) {
         }
         memset(sItemSeen, 0xff, sizeof(sItemSeen));
     }
-    if ((report == NULL) && (log == NULL) && (feed == NULL) && !sPilot) {
+    if ((report == NULL) && (log == NULL) && (feed == NULL) && (clear == NULL) && !sPilot) {
         return;
     }
     if (sPilot) {

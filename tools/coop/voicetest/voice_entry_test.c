@@ -1,0 +1,829 @@
+// Tests the real voice entry points in voice.c (CoopVoice_Update, CoopVoice_Message, CoopVoice_PrivateMessage,
+// CoopVoice_SpeakingMask, CoopVoice_PrivateSpeakingMask, CoopVoice_RadioLine) with fake SDL, CVar, player and
+// session/transport stubs. The fakes satisfy the compiler; nothing here is a real SDL or session implementation.
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "SDL2/SDL.h"
+
+#include "port/coop/net/protocol.h"
+#include "port/coop/session/session.h"
+#include "port/coop/voice/voice.h"
+#include "port/coop/voice/voice_protocol.h"
+#include "port/coop/voice/voice_route.h"
+
+#include "global.h"
+
+#define FAKE_ROW 64
+
+typedef struct {
+    int peer;
+    uint16_t msgId;
+    uint16_t size;
+    uint8_t data[256];
+} SentPacket;
+
+struct CoopSession {
+    int self;
+    uint32_t ownMask;
+    bool levelStarted;
+    int peerSeatCount[COOP_NET_MAX_PEERS];
+    int peerSeat[COOP_NET_MAX_PEERS][2];
+    int playerPeer[COOP_SESSION_PLAYERS];
+    int partner[COOP_SESSION_PLAYERS];
+    CoopRoster roster;
+    CoopSessionNames names;
+};
+
+static CoopSession sSession;
+static Player sPlayers[4];
+static SentPacket sSent[FAKE_ROW];
+static int sSentCount;
+static int sCheckCount;
+static int sFailCount;
+static int sCvarVoice;
+static int sCvarPushToTalk;
+static int sCvarGate;
+static int sCvarPrivate;
+static int sCvarPrivateVolume;
+static int sCvarRadio;
+static int sCvarMute;
+static int sCvarSlotVolume[4];
+static char sCvarKeyTap[16];
+static char sCvarKeyTalk[16];
+static char sCvarKeyPtt[16];
+static bool sIsCoop;
+static int sLocalIndex;
+static int sPlayerCount;
+static int sParked[4];
+
+int gGameState = GSTATE_PLAY;
+Player* gPlayer = sPlayers;
+int gMainController;
+OSContPad gControllerHold[4];
+
+static void Check(int ok, const char* what) {
+    sCheckCount++;
+    if (!ok) {
+        sFailCount++;
+        printf("FAIL %s\n", what);
+    }
+}
+
+int CVarGetInteger(const char* name, int defaultValue) {
+    if (strcmp(name, "gCoopVoice") == 0) {
+        return sCvarVoice;
+    }
+    if (strcmp(name, "gCoopVoicePushToTalk") == 0) {
+        return sCvarPushToTalk;
+    }
+    if (strcmp(name, "gCoopVoiceGate") == 0) {
+        return sCvarGate;
+    }
+    if (strcmp(name, "gCoopVoicePrivate") == 0) {
+        return sCvarPrivate;
+    }
+    if (strcmp(name, "gCoopVoicePrivateVolume") == 0) {
+        return sCvarPrivateVolume;
+    }
+    if (strcmp(name, "gCoopVoiceRadio") == 0) {
+        return sCvarRadio;
+    }
+    if (strcmp(name, "gCoopVoiceMute") == 0) {
+        return sCvarMute;
+    }
+    if (strncmp(name, "gCoopVoiceVolumeP", 17) == 0) {
+        int slot = name[17] - '1';
+        if ((slot >= 0) && (slot < 4)) {
+            return sCvarSlotVolume[slot];
+        }
+    }
+    return defaultValue;
+}
+
+const char* CVarGetString(const char* name, const char* defaultValue) {
+    if (strcmp(name, "gCoopVoiceRadioTargetKey") == 0) {
+        return sCvarKeyTap;
+    }
+    if (strcmp(name, "gCoopVoiceRadioKey") == 0) {
+        return sCvarKeyTalk;
+    }
+    if (strcmp(name, "gCoopVoicePushToTalkKey") == 0) {
+        return sCvarKeyPtt;
+    }
+    if (strcmp(name, "gCoopVoiceInput") == 0) {
+        return "";
+    }
+    return defaultValue;
+}
+
+// ---- Fake SDL ----
+static Uint32 sTicks;
+static Uint8 sKeys[32];
+static uint8_t sMic[4096];
+static Uint32 sMicLen;
+static Uint32 sMicPos;
+
+void FakeSdl_Reset(void) {
+    sTicks = 0;
+    memset(sKeys, 0, sizeof(sKeys));
+    sMicLen = 0;
+    sMicPos = 0;
+}
+
+void FakeSdl_SetKey(int scancode, int down) {
+    if ((scancode > 0) && (scancode < (int) sizeof(sKeys))) {
+        sKeys[scancode] = down ? 1 : 0;
+    }
+}
+
+void FakeSdl_SetTicks(Uint32 ticks) {
+    sTicks = ticks;
+}
+
+void FakeSdl_ClearMic(void) {
+    sMicLen = 0;
+    sMicPos = 0;
+}
+
+static void FakeSdl_FillFrame(float amp) {
+    int i;
+
+    for (i = 0; i < COOP_VOICE_FRAME_SAMPLES; i++) {
+        float v = amp * sinf(2.0f * 3.14159265358979323846f * 440.0f * (float) i / (float) COOP_VOICE_RATE);
+        int16_t sample = (int16_t) lrintf(v);
+
+        memcpy(sMic + i * 2, &sample, 2);
+    }
+    sMicLen = (Uint32) COOP_VOICE_FRAME_BYTES;
+    sMicPos = 0;
+}
+
+void FakeSdl_FeedLoudFrame(void) {
+    FakeSdl_FillFrame(12000.0f);
+}
+
+void FakeSdl_FeedQuietFrame(void) {
+    FakeSdl_FillFrame(1.0f);
+}
+
+Uint32 SDL_WasInit(Uint32 flags) {
+    (void) flags;
+    return SDL_INIT_AUDIO | SDL_INIT_VIDEO | SDL_INIT_EVENTS;
+}
+
+int SDL_InitSubSystem(Uint32 flags) {
+    (void) flags;
+    return 0;
+}
+
+const Uint8* SDL_GetKeyboardState(int* numkeys) {
+    if (numkeys != NULL) {
+        *numkeys = (int) sizeof(sKeys);
+    }
+    return sKeys;
+}
+
+SDL_Scancode SDL_GetScancodeFromName(const char* name) {
+    static const char* names[] = {"?", "T", "G", "V", "1", "2", "3", "4"};
+    int i;
+
+    if (name == NULL) {
+        return SDL_SCANCODE_UNKNOWN;
+    }
+    for (i = 1; i < (int) (sizeof(names) / sizeof(names[0])); i++) {
+        if (strcmp(name, names[i]) == 0) {
+            return i;
+        }
+    }
+    return SDL_SCANCODE_UNKNOWN;
+}
+
+Uint32 SDL_GetTicks(void) {
+    return sTicks;
+}
+
+SDL_AudioDeviceID SDL_OpenAudioDevice(const char* name, int iscapture, const SDL_AudioSpec* desired,
+                                      SDL_AudioSpec* obtained, int allowed_changes) {
+    (void) name;
+    (void) allowed_changes;
+    if (obtained != NULL) {
+        *obtained = *desired;
+    }
+    return iscapture ? 2 : 1;
+}
+
+void SDL_PauseAudioDevice(SDL_AudioDeviceID dev, int pause_on) {
+    (void) dev;
+    (void) pause_on;
+}
+
+void SDL_CloseAudioDevice(SDL_AudioDeviceID dev) {
+    (void) dev;
+}
+
+Uint32 SDL_GetQueuedAudioSize(SDL_AudioDeviceID dev) {
+    if (dev == 2) {
+        return sMicLen - sMicPos;
+    }
+    return 0; // playback queue is always empty, so every tick mixes
+}
+
+Uint32 SDL_DequeueAudio(SDL_AudioDeviceID dev, void* data, Uint32 len) {
+    Uint32 avail;
+    Uint32 take;
+
+    if (dev != 2) {
+        return 0;
+    }
+    avail = sMicLen - sMicPos;
+    take = (len < avail) ? len : avail;
+    if (take > 0) {
+        memcpy(data, sMic + sMicPos, take);
+        sMicPos += take;
+    }
+    return take;
+}
+
+int SDL_QueueAudio(SDL_AudioDeviceID dev, const void* data, Uint32 len) {
+    (void) dev;
+    (void) data;
+    (void) len;
+    return 0;
+}
+
+SDL_AudioStream* SDL_NewAudioStream(uint16_t src_format, uint8_t src_channels, int src_rate, uint16_t dst_format,
+                                    uint8_t dst_channels, int dst_rate) {
+    (void) src_format;
+    (void) src_channels;
+    (void) src_rate;
+    (void) dst_format;
+    (void) dst_channels;
+    (void) dst_rate;
+    return NULL;
+}
+
+void SDL_FreeAudioStream(SDL_AudioStream* stream) {
+    (void) stream;
+}
+
+int SDL_AudioStreamPut(SDL_AudioStream* stream, const void* buf, int len) {
+    (void) stream;
+    (void) buf;
+    (void) len;
+    return 0;
+}
+
+int SDL_AudioStreamAvailable(SDL_AudioStream* stream) {
+    (void) stream;
+    return 0;
+}
+
+int SDL_AudioStreamGet(SDL_AudioStream* stream, void* buf, int len) {
+    (void) stream;
+    (void) buf;
+    (void) len;
+    return 0;
+}
+
+int SDL_GetNumAudioDevices(int iscapture) {
+    (void) iscapture;
+    return 0;
+}
+
+const char* SDL_GetAudioDeviceName(int index, int iscapture) {
+    (void) index;
+    (void) iscapture;
+    return NULL;
+}
+
+// ---- Fake session and player queries ----
+bool CoopSession_Send(CoopSession* s, int peer, uint16_t msgId, const void* data, uint16_t size, CoopNetLane lane) {
+    (void) s;
+    (void) lane;
+    if (sSentCount < FAKE_ROW) {
+        SentPacket* packet = &sSent[sSentCount];
+
+        packet->peer = peer;
+        packet->msgId = msgId;
+        packet->size = size;
+        memset(packet->data, 0, sizeof(packet->data));
+        if ((data != NULL) && (size <= sizeof(packet->data))) {
+            memcpy(packet->data, data, size);
+        }
+    }
+    sSentCount++;
+    return true;
+}
+
+int CoopSession_Self(const CoopSession* s) {
+    return s->self;
+}
+
+bool CoopSession_IsSelf(const CoopSession* s, int player) {
+    return (player >= 0) && (player < COOP_SESSION_PLAYERS) && ((s->ownMask & (1u << player)) != 0);
+}
+
+int CoopSession_PeerSeatCount(const CoopSession* s, int peer) {
+    if ((peer < 0) || (peer >= COOP_NET_MAX_PEERS)) {
+        return -1;
+    }
+    return s->peerSeatCount[peer];
+}
+
+int CoopSession_PeerSeat(const CoopSession* s, int peer, int index) {
+    if ((peer < 0) || (peer >= COOP_NET_MAX_PEERS) || (index < 0) || (index >= 2)) {
+        return -1;
+    }
+    return s->peerSeat[peer][index];
+}
+
+int CoopSession_PlayerPeer(const CoopSession* s, int player) {
+    if ((player < 0) || (player >= COOP_SESSION_PLAYERS)) {
+        return -1;
+    }
+    return s->playerPeer[player];
+}
+
+bool CoopSession_LevelStarted(const CoopSession* s) {
+    return s->levelStarted;
+}
+
+const CoopRoster* CoopSession_Roster(const CoopSession* s) {
+    return &s->roster;
+}
+
+const CoopSessionNames* CoopSession_Names(const CoopSession* s) {
+    return &s->names;
+}
+
+int CoopSession_Partner(const CoopSession* s, int player) {
+    if ((player < 0) || (player >= COOP_SESSION_PLAYERS)) {
+        return -1;
+    }
+    return s->partner[player];
+}
+
+const char* CoopSession_CharacterName(uint8_t character) {
+    static const char* names[] = {"", "UNPICKED", "FOX", "FALCO", "SLIPPY", "PEPPY"};
+
+    return (character < (sizeof(names) / sizeof(names[0]))) ? names[character] : NULL;
+}
+
+int32_t CoopPlayers_IsCoop(void) {
+    return sIsCoop ? 1 : 0;
+}
+
+int32_t CoopPlayers_LocalIndex(void) {
+    return sLocalIndex;
+}
+
+int32_t CoopPlayers_Count(void) {
+    return sPlayerCount;
+}
+
+int32_t CoopPlayers_IsParked(int32_t index) {
+    if ((index < 0) || (index >= 4)) {
+        return 0;
+    }
+    return sParked[index];
+}
+
+// ---- Test helpers ----
+static void ResetAll(bool host) {
+    int i;
+
+    memset(&sSession, 0, sizeof(sSession));
+    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        sSession.playerPeer[i] = -1;
+        sSession.partner[i] = -1;
+    }
+    sCvarVoice = 1;
+    sCvarPushToTalk = 0;
+    sCvarGate = COOP_VOICE_GATE_DEFAULT_DB;
+    sCvarPrivate = 1;
+    sCvarPrivateVolume = 100;
+    sCvarRadio = 1;
+    sCvarMute = 0;
+    for (i = 0; i < 4; i++) {
+        sCvarSlotVolume[i] = 100;
+        sPlayers[i].pos.x = 0.0f;
+        sPlayers[i].pos.y = 0.0f;
+        sPlayers[i].trueZpos = 0.0f;
+        sPlayers[i].zPath = 0.0f;
+        sParked[i] = 0;
+    }
+    strcpy(sCvarKeyTap, "T");
+    strcpy(sCvarKeyTalk, "G");
+    strcpy(sCvarKeyPtt, "V");
+    sIsCoop = true;
+    sLocalIndex = 0;
+    sPlayerCount = 4;
+    gGameState = GSTATE_PLAY;
+    gMainController = 0;
+    memset(gControllerHold, 0, sizeof(gControllerHold));
+    FakeSdl_Reset();
+    sSentCount = 0;
+    sSession.levelStarted = true;
+    sSession.roster.character[0] = COOP_CHARACTER_FOX;
+    sSession.roster.character[1] = COOP_CHARACTER_FALCO;
+    sSession.roster.character[2] = COOP_CHARACTER_SLIPPY;
+    sSession.roster.character[3] = COOP_CHARACTER_PEPPY;
+    strcpy(sSession.names.name[0], "ALICE");
+    strcpy(sSession.names.name[1], "BOB");
+    strcpy(sSession.names.name[2], "CAROL");
+    strcpy(sSession.names.name[3], "DAVE");
+    if (host) {
+        sSession.self = 0;
+        sSession.ownMask = 1u << 0;
+        for (i = 0; i < COOP_NET_MAX_PEERS; i++) {
+            sSession.peerSeatCount[i] = 1;
+            sSession.peerSeat[i][0] = i + 1;
+            sSession.playerPeer[i + 1] = i;
+        }
+    } else {
+        sSession.self = 1;
+        sSession.ownMask = 1u << 1;
+        sSession.peerSeatCount[0] = 1;
+        sSession.peerSeat[0][0] = 1;
+        sSession.playerPeer[0] = 0;
+    }
+}
+
+static void OpenVoice(CoopSession* s, Uint32 now) {
+    FakeSdl_SetTicks(now);
+    CoopVoice_Update(s, now, false);
+}
+
+static void CloseVoice(CoopSession* s, Uint32 now) {
+    int saved = sCvarVoice;
+
+    sCvarVoice = 0;
+    FakeSdl_SetTicks(now);
+    CoopVoice_Update(s, now, false);
+    sCvarVoice = saved;
+}
+
+static int CountSentTo(int peer, uint16_t msgId) {
+    int i;
+    int count = 0;
+
+    for (i = 0; (i < sSentCount) && (i < FAKE_ROW); i++) {
+        if ((sSent[i].peer == peer) && (sSent[i].msgId == msgId)) {
+            count++;
+        }
+    }
+    return count;
+}
+
+static int LastSent(uint16_t msgId, SentPacket* out) {
+    int i;
+
+    for (i = sSentCount - 1; i >= 0; i--) {
+        if ((i < FAKE_ROW) && (sSent[i].msgId == msgId)) {
+            *out = sSent[i];
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int FirstSentTo(int peer, uint16_t msgId, SentPacket* out) {
+    int i;
+
+    for (i = 0; (i < sSentCount) && (i < FAKE_ROW); i++) {
+        if ((sSent[i].peer == peer) && (sSent[i].msgId == msgId)) {
+            *out = sSent[i];
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void FillLoud(int16_t* samples) {
+    int i;
+
+    for (i = 0; i < COOP_VOICE_FRAME_SAMPLES; i++) {
+        samples[i] = (int16_t) lrintf(12000.0f * sinf(2.0f * 3.14159265358979323846f * 440.0f * (float) i /
+                                                         (float) COOP_VOICE_RATE));
+    }
+}
+
+static void TestHostEntryRouting(void) {
+    int16_t samples[COOP_VOICE_FRAME_SAMPLES];
+    uint8_t team[COOP_VOICE_PACKET_BYTES];
+    uint8_t priv[COOP_VOICE_PRIVATE_PACKET_BYTES];
+    SentPacket packet;
+    char line[128];
+
+    ResetAll(true);
+    OpenVoice(&sSession, 100);
+    Check(CoopVoice_Status()[0] != '\0', "entry host voice opens");
+    FillLoud(samples);
+    Check(CoopVoice_PacketWrite(team, 1, 0, samples) == COOP_VOICE_PACKET_BYTES, "entry team packet write");
+    sSentCount = 0;
+    CoopVoice_Message(&sSession, 0, team, COOP_VOICE_PACKET_BYTES);
+    Check((sSentCount == 2) && (CountSentTo(1, COOP_MSG_VOICE) == 1) && (CountSentTo(2, COOP_MSG_VOICE) == 1),
+          "entry host relays team packet to the other two clients only");
+    Check(!FirstSentTo(0, COOP_MSG_VOICE, &packet), "entry host does not echo client team packet");
+    Check(FirstSentTo(1, COOP_MSG_VOICE, &packet) && (packet.size == COOP_VOICE_PACKET_BYTES) &&
+              (memcmp(packet.data, team, COOP_VOICE_PACKET_BYTES) == 0),
+          "entry host relay keeps team packet bytes");
+
+    // A forged sender (peer 0 owns slot 1, not slot 2) is dropped.
+    sSentCount = 0;
+    Check(CoopVoice_PacketWrite(team, 2, 0, samples) == COOP_VOICE_PACKET_BYTES, "entry forged team packet write");
+    CoopVoice_Message(&sSession, 0, team, COOP_VOICE_PACKET_BYTES);
+    Check(sSentCount == 0, "entry host drops team packet with a forged sender");
+
+    // Private from client slot 1 to client slot 2: one copy to peer 1 (its seat 2), peer 0 not included.
+    Check(CoopVoice_PrivatePacketWrite(priv, 1, 2, 0, samples) == COOP_VOICE_PRIVATE_PACKET_BYTES,
+          "entry private packet write");
+    sSentCount = 0;
+    CoopVoice_PrivateMessage(&sSession, 0, priv, COOP_VOICE_PRIVATE_PACKET_BYTES);
+    Check((sSentCount == 1) && (CountSentTo(1, COOP_MSG_VOICE_PRIVATE) == 1),
+          "entry host relays private packet to the target client only");
+    Check(FirstSentTo(1, COOP_MSG_VOICE_PRIVATE, &packet) && (packet.size == COOP_VOICE_PRIVATE_PACKET_BYTES) &&
+              (memcmp(packet.data, priv, COOP_VOICE_PRIVATE_PACKET_BYTES) == 0),
+          "entry host private relay keeps packet bytes");
+
+    // Forged private sender peer 0 (owns slot 1) claims sender 2.
+    sSentCount = 0;
+    Check(CoopVoice_PrivatePacketWrite(priv, 2, 1, 0, samples) == COOP_VOICE_PRIVATE_PACKET_BYTES,
+          "entry forged private packet write");
+    CoopVoice_PrivateMessage(&sSession, 0, priv, COOP_VOICE_PRIVATE_PACKET_BYTES);
+    Check(sSentCount == 0, "entry host drops forged private packet");
+
+    // Private to the host's own slot 0 is played locally and not sent anywhere.
+    Check(CoopVoice_PrivatePacketWrite(priv, 1, 0, 0, samples) == COOP_VOICE_PRIVATE_PACKET_BYTES,
+          "entry private to host packet write");
+    sSentCount = 0;
+    CoopVoice_PrivateMessage(&sSession, 0, priv, COOP_VOICE_PRIVATE_PACKET_BYTES);
+    Check(sSentCount == 0, "entry host plays private-to-host locally only");
+    FakeSdl_SetTicks(140);
+    Check((CoopVoice_PrivateSpeakingMask() & (1u << 1)) != 0, "entry host private speaking mask from client 1");
+    Check(CoopVoice_RadioLine(line, sizeof(line)) && (strstr(line, "RADIO: BOB -> YOU") != NULL),
+          "entry private speaking line names the sender");
+
+    // Host disables private playback: still relays client-to-client, does not play locally.
+    CloseVoice(&sSession, 160);
+    sCvarPrivate = 0;
+    OpenVoice(&sSession, 180);
+    Check(CoopVoice_PrivatePacketWrite(priv, 2, 3, 0, samples) == COOP_VOICE_PRIVATE_PACKET_BYTES,
+          "entry private relay with private off packet write");
+    sSentCount = 0;
+    CoopVoice_PrivateMessage(&sSession, 1, priv, COOP_VOICE_PRIVATE_PACKET_BYTES);
+    Check((sSentCount == 1) && (CountSentTo(2, COOP_MSG_VOICE_PRIVATE) == 1),
+          "entry host still relays private voice with local private radio off");
+    Check(CoopVoice_PrivatePacketWrite(priv, 1, 0, 0, samples) == COOP_VOICE_PRIVATE_PACKET_BYTES,
+          "entry private to host with private off packet write");
+    sSentCount = 0;
+    CoopVoice_PrivateMessage(&sSession, 0, priv, COOP_VOICE_PRIVATE_PACKET_BYTES);
+    FakeSdl_SetTicks(200);
+    Check((CoopVoice_PrivateSpeakingMask() & (1u << 1)) == 0,
+          "entry host refuses local private playback when private radio is off");
+    CoopVoice_Shutdown();
+}
+
+static void TestClientEntryRouting(void) {
+    int16_t samples[COOP_VOICE_FRAME_SAMPLES];
+    uint8_t priv[COOP_VOICE_PRIVATE_PACKET_BYTES];
+    char line[128];
+
+    ResetAll(false);
+    OpenVoice(&sSession, 100);
+    FillLoud(samples);
+    // Only the host (peer 0) may send private voice to our own seat 1.
+    Check(CoopVoice_PrivatePacketWrite(priv, 0, 1, 0, samples) == COOP_VOICE_PRIVATE_PACKET_BYTES,
+          "entry client private from host packet write");
+    CoopVoice_PrivateMessage(&sSession, 0, priv, COOP_VOICE_PRIVATE_PACKET_BYTES);
+    FakeSdl_SetTicks(120);
+    Check((CoopVoice_PrivateSpeakingMask() & (1u << 0)) != 0, "entry client accepts private from host for own seat");
+    Check(CoopVoice_RadioLine(line, sizeof(line)) && (strstr(line, "RADIO: ALICE -> YOU") != NULL),
+          "entry client private line names the host");
+    // Wrong target (seat 2 is not ours): drop.
+    Check(CoopVoice_PrivatePacketWrite(priv, 0, 2, 0, samples) == COOP_VOICE_PRIVATE_PACKET_BYTES,
+          "entry client private wrong target packet write");
+    CoopVoice_PrivateMessage(&sSession, 0, priv, COOP_VOICE_PRIVATE_PACKET_BYTES);
+    FakeSdl_SetTicks(600);
+    Check((CoopVoice_PrivateSpeakingMask() & (1u << 0)) == 0, "entry client drops private for another seat");
+    // A non-host peer is not trusted; peer 1 is not connected for a simple client session.
+    Check(CoopVoice_PrivatePacketWrite(priv, 0, 1, 1, samples) == COOP_VOICE_PRIVATE_PACKET_BYTES,
+          "entry client private non-host packet write");
+    CoopVoice_PrivateMessage(&sSession, 1, priv, COOP_VOICE_PRIVATE_PACKET_BYTES);
+    FakeSdl_SetTicks(620);
+    Check((CoopVoice_PrivateSpeakingMask() & (1u << 0)) == 0, "entry client drops private from a non-host peer");
+    CoopVoice_Shutdown();
+}
+
+static void TestCaptureAndSequences(void) {
+    int16_t samples[COOP_VOICE_FRAME_SAMPLES];
+    SentPacket packet;
+    uint8_t sender;
+    uint8_t seq;
+    uint8_t target;
+    int i;
+
+    ResetAll(true);
+    OpenVoice(&sSession, 100);
+    sSentCount = 0;
+
+    // Open microphone: one loud frame sends one team packet to each client, sender 0, sequence 0.
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(&sSession, 120, false);
+    Check((CountSentTo(0, COOP_MSG_VOICE) == 1) && (CountSentTo(1, COOP_MSG_VOICE) == 1) &&
+              (CountSentTo(2, COOP_MSG_VOICE) == 1),
+          "entry capture team packet goes to all three clients");
+    Check(LastSent(COOP_MSG_VOICE, &packet) && CoopVoice_PacketRead(packet.data, packet.size, &sender, &seq, samples) &&
+              (sender == 0) && (seq == 0) && (packet.size == COOP_VOICE_PACKET_BYTES),
+          "entry capture team packet has sender 0 and sequence 0");
+
+    // Second frame keeps incrementing the team sequence.
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(140);
+    CoopVoice_Update(&sSession, 140, false);
+    Check(LastSent(COOP_MSG_VOICE, &packet) && CoopVoice_PacketRead(packet.data, packet.size, &sender, &seq, samples) &&
+              (seq == 1),
+          "entry capture team sequence increments");
+
+    // UI blocked: loud capture sends nothing (team).
+    sSentCount = 0;
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(160);
+    CoopVoice_Update(&sSession, 160, true);
+    Check(sSentCount == 0, "entry capture blocked while UI is open or typing");
+
+    // Silence gate: quiet frame is not sent, -80 turns the gate off.
+    FakeSdl_FeedQuietFrame();
+    FakeSdl_SetTicks(180);
+    CoopVoice_Update(&sSession, 180, false);
+    Check(sSentCount == 0, "entry silence gate drops a quiet team frame");
+    sCvarGate = -80;
+    FakeSdl_FeedQuietFrame();
+    FakeSdl_SetTicks(200);
+    CoopVoice_Update(&sSession, 200, false);
+    Check(CountSentTo(0, COOP_MSG_VOICE) == 1, "entry gate -80 sends a quiet team frame");
+    sCvarGate = COOP_VOICE_GATE_DEFAULT_DB;
+    sSentCount = 0;
+
+    // Push-to-talk with gamepad L3 alone sends team voice; L3 + D-pad suppresses it.
+    sCvarPushToTalk = 1;
+    gControllerHold[0].button = L_TRIG;
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(220);
+    CoopVoice_Update(&sSession, 220, false);
+    Check(CountSentTo(0, COOP_MSG_VOICE) == 1, "entry L3 alone is team push-to-talk");
+    sSentCount = 0;
+    gControllerHold[0].button = L_TRIG | L_JPAD;
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(240);
+    CoopVoice_Update(&sSession, 240, false);
+    Check(CountSentTo(0, COOP_MSG_VOICE) == 0, "entry L3 + D-pad suppresses team voice");
+    gControllerHold[0].button = 0;
+    sCvarPushToTalk = 0;
+    sSentCount = 0;
+
+    // Close and reopen: select target 1 with T, hold G, capture a frame. Private sequence starts at 0.
+    CloseVoice(&sSession, 260);
+    OpenVoice(&sSession, 280);
+    sSentCount = 0;
+    FakeSdl_SetKey(1, 1); // T
+    FakeSdl_SetTicks(300);
+    CoopVoice_Update(&sSession, 300, false);
+    FakeSdl_SetKey(1, 0);
+    Check(CoopVoice_RadioTarget() == 1, "entry radio target key selects slot 1 after reopen");
+    FakeSdl_SetKey(2, 1); // G
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(320);
+    CoopVoice_Update(&sSession, 320, false);
+    Check((sSentCount == 1) && (CountSentTo(0, COOP_MSG_VOICE_PRIVATE) == 1),
+          "entry private capture sends to the target peer only");
+    Check(LastSent(COOP_MSG_VOICE_PRIVATE, &packet) &&
+              CoopVoice_PrivatePacketRead(packet.data, packet.size, &sender, &target, &seq, samples) &&
+              (sender == 0) && (target == 1) && (seq == 0),
+          "entry private capture packet header and sequence 0");
+
+    // UI blocked private capture sends nothing.
+    sSentCount = 0;
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(340);
+    CoopVoice_Update(&sSession, 340, true);
+    Check(sSentCount == 0, "entry private capture blocked while UI is open or typing");
+
+    // Close/reopen again: radio target resets OFF, private sequence continues at 1.
+    FakeSdl_SetKey(2, 0);
+    CloseVoice(&sSession, 360);
+    OpenVoice(&sSession, 380);
+    Check(CoopVoice_RadioTarget() == -1, "entry radio target resets to OFF after close/reopen");
+    FakeSdl_SetTicks(400);
+    CoopVoice_Update(&sSession, 400, false);
+    FakeSdl_SetKey(1, 1);
+    FakeSdl_SetTicks(420);
+    CoopVoice_Update(&sSession, 420, false);
+    FakeSdl_SetKey(1, 0);
+    FakeSdl_SetKey(2, 1);
+    sSentCount = 0;
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(440);
+    CoopVoice_Update(&sSession, 440, false);
+    Check(LastSent(COOP_MSG_VOICE_PRIVATE, &packet) &&
+              CoopVoice_PrivatePacketRead(packet.data, packet.size, &sender, &target, &seq, samples) &&
+              (seq == 1),
+          "entry private sequence continues across voice close/reopen");
+    FakeSdl_SetKey(2, 0);
+
+    // Direct target key: hold T and press 3 to select slot 2 (P3); release then direct select.
+    FakeSdl_SetKey(1, 1);
+    FakeSdl_SetKey(6, 1); // key "3"
+    FakeSdl_SetTicks(460);
+    CoopVoice_Update(&sSession, 460, false);
+    Check(CoopVoice_RadioTarget() == 2, "entry direct 1-4 key selects a target while target key is held");
+    FakeSdl_SetKey(1, 0);
+    FakeSdl_SetKey(6, 0);
+    FakeSdl_SetTicks(480);
+    CoopVoice_Update(&sSession, 480, false);
+
+    // L3 + D-pad right cycles the target from slot 2 to slot 3; D-pad down turns it OFF.
+    gControllerHold[0].button = L_TRIG | R_JPAD;
+    FakeSdl_SetTicks(500);
+    CoopVoice_Update(&sSession, 500, false);
+    Check(CoopVoice_RadioTarget() == 3, "entry L3 + D-pad right cycles private target");
+    gControllerHold[0].button = 0;
+    FakeSdl_SetTicks(520);
+    CoopVoice_Update(&sSession, 520, false);
+    gControllerHold[0].button = L_TRIG | D_JPAD;
+    FakeSdl_SetTicks(540);
+    CoopVoice_Update(&sSession, 540, false);
+    Check(CoopVoice_RadioTarget() == -1, "entry L3 + D-pad down turns private target off");
+    gControllerHold[0].button = 0;
+    FakeSdl_SetTicks(560);
+    CoopVoice_Update(&sSession, 560, false);
+
+    for (i = 0; i < COOP_VOICE_FRAME_SAMPLES; i++) {
+        samples[i] = 0;
+    }
+    CoopVoice_Shutdown();
+}
+
+static void TestLobbyRadioAndFallbackName(void) {
+    char line[128];
+    int16_t samples[COOP_VOICE_FRAME_SAMPLES];
+    uint8_t priv[COOP_VOICE_PRIVATE_PACKET_BYTES];
+
+    ResetAll(true);
+    sSession.levelStarted = false;
+    gGameState = GSTATE_PLAY - 1;
+    // Lobby: slot 1 is joined but unpicked, slot 2 unpicked, slot 3 nobody.
+    sSession.roster.character[0] = COOP_CHARACTER_FOX;
+    sSession.roster.character[1] = COOP_CHARACTER_UNPICKED;
+    sSession.roster.character[2] = COOP_CHARACTER_UNPICKED;
+    sSession.roster.character[3] = COOP_CHARACTER_NO_PLAYER;
+    strcpy(sSession.names.name[1], "LOUIE");
+    sSession.names.name[2][0] = '\0';
+    OpenVoice(&sSession, 100);
+    Check(CoopVoice_RadioLine(line, sizeof(line)) == false, "entry lobby has no radio line at startup");
+
+    // T cycles through joined unpicked seats in the lobby.
+    FakeSdl_SetKey(1, 1);
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(&sSession, 120, false);
+    FakeSdl_SetKey(1, 0);
+    Check(CoopVoice_RadioTarget() == 1, "entry lobby cycle includes unpicked joined seat");
+    Check(CoopVoice_RadioLine(line, sizeof(line)) && (strstr(line, "RADIO: LOUIE [G / L3+UP]") != NULL),
+          "entry lobby radio line uses session name and talk key hint");
+
+    // Release T and let one tick see it, so the next press is a fresh rising edge.
+    FakeSdl_SetTicks(130);
+    CoopVoice_Update(&sSession, 130, false);
+    // Next target uses P<n> fallback when neither a name nor a picked character exists.
+    FakeSdl_SetKey(1, 1);
+    FakeSdl_SetTicks(140);
+    CoopVoice_Update(&sSession, 140, false);
+    FakeSdl_SetKey(1, 0);
+    Check(CoopVoice_RadioTarget() == 2, "entry lobby cycle reaches the next unpicked joined seat");
+    Check(CoopVoice_RadioLine(line, sizeof(line)) && (strstr(line, "RADIO: P3 [G / L3+UP]") != NULL),
+          "entry radio line falls back to P<n> for an unnamed unpicked seat");
+
+    // An incoming private frame to the host's own slot in the lobby sets the private mark and line.
+    FillLoud(samples);
+    Check(CoopVoice_PrivatePacketWrite(priv, 1, 0, 0, samples) == COOP_VOICE_PRIVATE_PACKET_BYTES,
+          "entry lobby private packet write");
+    CoopVoice_PrivateMessage(&sSession, 0, priv, COOP_VOICE_PRIVATE_PACKET_BYTES);
+    FakeSdl_SetTicks(160);
+    Check((CoopVoice_PrivateSpeakingMask() & (1u << 1)) != 0, "entry lobby private speaking mask");
+    Check(CoopVoice_RadioLine(line, sizeof(line)) && (strstr(line, "RADIO: LOUIE -> YOU") != NULL),
+          "entry lobby private mark names the sender");
+    CoopVoice_Shutdown();
+}
+
+int main(void) {
+    TestHostEntryRouting();
+    TestClientEntryRouting();
+    TestCaptureAndSequences();
+    TestLobbyRadioAndFallbackName();
+    printf("%s %d checks, %d failed\n", (sFailCount == 0) ? "PASS" : "FAIL", sCheckCount, sFailCount);
+    return (sFailCount == 0) ? 0 : 1;
+}
