@@ -334,7 +334,8 @@ identity:   Windows x64, MSVC Release build of this working tree; coop_menu_test
 what ran:   cmake --build build/x64 --config Release --target Starship coop_menu_test coop_open_net_test coop_steam_test coop_session_test
             (session_test objects rebuilt fresh after COOP_LEVEL_START_VALUES changed to 184)
             python -I tools/coop/menu_test.py --no-build (sim 48 scenarios, udp, relay)
-            python -I tools/coop/voice_test.py
+            python -I tools/coop/voice_test.py (957 checks, including microphone monitor with filter on/off)
+            python -I tools/coop/mouse_aim_test.py (18 checks, pure mouse aim stick rules)
             OPEN_NET_SERVER=open-net-server python -I tools/coop/open_net_test.py --no-build --config Release
             python -I tools/coop/steam_test.py --no-build --config Release
             python -I tools/coop/session_test.py --no-build --config Release --only sim,level_start
@@ -2433,3 +2434,27 @@ Work in the same uncommitted follow-up change. Windows 11, MSVC 19.44 Release mi
   viewed or clicked, Steam/Open Net paths, Linux, Debug build, full `test_all.py`, mutation suites.
 - Known unrelated failures remain in the broad `check.py` checkout checks (stale lockstep mutant patterns, Windows path
   length, `git init` failures, crash_test missing replay); none were changed here.
+
+## Mouse aim and microphone monitor (2026-12-20)
+
+Work in the same uncommitted follow-up change. Windows 11, MSVC 19.44 Release mirror build (no `sf64.o2r`).
+
+- Mouse aim: `src/port/coop/game/mouse_aim.c` (pure stick rules), `mouse_aim.cpp` (window delta and capture), wired in
+  `CoopInput_OnGamePreUpdate` before `CoopInput_RouteSeats`; Settings tab has Mouse aim and sensitivity. Capture is
+  active only in a co-op level with `gPlayState == PLAY_UPDATE`, no Co-op window or typing, and no ImGui menu; leaving
+  it releases capture or restores the normal fullscreen rule. Co-op off returns before apply, so input stays upstream.
+- Microphone monitor: `gCoopVoiceMonitor`, `gCoopVoiceMonitorRadio`, `gCoopVoiceMonitorVolume` and
+  `CoopVoice_MonitorStatus`; Settings tab has the monitor checkbox with filter and volume controls. Monitor PCM is
+  tapped in `Voice_CapturePcm` before voice gating and UI blocking, filtered/scaled into a bounded 4-frame queue and
+  mixed only locally. Monitor-only mode opens capture and playback without a session or voice chat; incoming voice
+  playback, radio and speaking marks require `sVoiceOn`, so monitor-only never plays peer voice or sends packets.
+- `python -I tools/coop/voice_test.py`: PASS 957 checks (882 pure + 75 real-entry); the entry harness adds monitor-only
+  with no session, UI blocked, unfiltered exact playback, filtered 6 kHz attenuation, half volume, no packets and
+  device close. `python -I tools/coop/mouse_aim_test.py`: PASS 18 checks. `test_all.py` has a `mouse-aim` step.
+- Audit pass fixes: the microphone picker now shows in monitor-only mode (shared by voice chat and the monitor);
+  mouse aim drains buffered deltas on capture activation/release to avoid a stale first-frame kick; duplicated
+  open-time success status lines were removed; unused `COOP_MOUSE_AIM_HOLD_LIMIT` removed.
+- `cmake --build build/x64 --config Release --target Starship --parallel`: PASS in the Release mirror after
+  reconfiguring for the new `mouse_aim.c`/`mouse_aim.cpp` files. Protocol version stays 22 (no protocol change).
+- Not run: real microphone/headphones audio heard, real mouse aiming/capture in a window, Settings tab clicked, Linux,
+  Debug build, full `test_all.py`.

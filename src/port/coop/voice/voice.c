@@ -30,6 +30,8 @@ _Static_assert(COOP_AVATAR_PLAYERS >= 4, "voice supports the four player slots o
 #define VOICE_BEEP_TARGET_CLOSE 700
 #define VOICE_PRIVATE_ENABLE_DEFAULT 1
 #define VOICE_PRIVATE_VOLUME_DEFAULT 100
+#define VOICE_MON_QUEUE_FRAMES 4
+#define VOICE_MON_VOLUME_DEFAULT 100
 
 // One received voice stream (team or private): its jitter buffer, radio filter and last-heard time. Team and private
 // use the same helpers; only their gain (distance vs private volume) and speaking marker differ.
@@ -53,6 +55,17 @@ static CoopVoiceSequence sSeq;
 static int16_t sCapBuf[COOP_VOICE_FRAME_SAMPLES];
 static int sCapFill;
 static int sGateHold; // extra frames sent after the silence gate opens
+static bool sVoiceOn; // voice chat is enabled and a session exists (monitor alone does not send or play peer voice)
+static int16_t sMonBuf[COOP_VOICE_FRAME_SAMPLES];
+static int sMonFill;
+static int16_t sMonQueue[VOICE_MON_QUEUE_FRAMES][COOP_VOICE_FRAME_SAMPLES];
+static int sMonHead;
+static int sMonCount;
+static CoopVoiceRadio sMonRadio;
+static bool sMonRadioOn;
+static char sMonitorStatus[192];
+static bool sOpenFallback;
+static bool sCaptureUnsupported;
 static int16_t sMix[COOP_VOICE_FRAME_SAMPLES];
 static CoopVoiceStream sTeam[COOP_VOICE_PLAYERS];
 static CoopVoiceStream sPrivate[COOP_VOICE_PLAYERS];
@@ -77,6 +90,10 @@ static void Voice_SetStatus(const char* text) {
     snprintf(sStatus, sizeof(sStatus), "%s", text);
 }
 
+static void Voice_SetMonitorStatus(const char* text) {
+    snprintf(sMonitorStatus, sizeof(sMonitorStatus), "%s", text);
+}
+
 static void Voice_StreamInit(CoopVoiceStream* stream) {
     CoopVoice_JitterInit(&stream->jitter);
     CoopVoice_RadioInit(&stream->radio);
@@ -97,6 +114,15 @@ static void Voice_ResetPrivate(void) {
     memset(sSlotNames, 0, sizeof(sSlotNames));
 }
 
+// Drops any monitor samples and clears the radio filter state, so old speech never plays after off or reopen.
+static void Voice_ResetMonitor(void) {
+    sMonFill = 0;
+    sMonHead = 0;
+    sMonCount = 0;
+    CoopVoice_RadioInit(&sMonRadio);
+    sMonRadioOn = false;
+}
+
 static void Voice_ResetAllStreams(void) {
     int i;
 
@@ -105,6 +131,7 @@ static void Voice_ResetAllStreams(void) {
         sSpeakingUntil[i] = 0;
     }
     Voice_ResetPrivate();
+    Voice_ResetMonitor();
     sGateHold = 0;
     sCapFill = 0;
     sBeepPos = 0;
@@ -175,6 +202,8 @@ static void Voice_Close(void) {
     CoopVoice_SeqClose(&sSeq);
     sPlaybackFrameBytes = 0;
     sInputCvar[0] = '\0';
+    sOpenFallback = false;
+    sCaptureUnsupported = false;
     sOpen = false;
 }
 
@@ -191,7 +220,7 @@ static Uint32 Voice_FrameBytes(const SDL_AudioSpec* spec) {
 // still runs (the player hears the others); without an output device voice is off and tries again later. The devices
 // may use another rate, channel count or sample format; SDL audio streams convert between that and the 16 kHz mono S16
 // of the voice packets.
-static bool Voice_Open(void) {
+static bool Voice_Open(bool voiceChat, bool monitorOn) {
     SDL_AudioSpec want;
     SDL_AudioSpec playbackHave;
     SDL_AudioSpec captureHave;
@@ -205,7 +234,12 @@ static bool Voice_Open(void) {
 
     if (SDL_WasInit(SDL_INIT_AUDIO) == 0) {
         if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
-            Voice_SetStatus("Voice chat is off: audio is not available.");
+            if (voiceChat) {
+                Voice_SetStatus("Voice chat is off: audio is not available.");
+            }
+            if (monitorOn) {
+                Voice_SetMonitorStatus("Monitor is off: audio is not available.");
+            }
             return false;
         }
     }
@@ -218,7 +252,12 @@ static bool Voice_Open(void) {
     want.samples = 512;
     sPlayback = SDL_OpenAudioDevice(NULL, 0, &want, &playbackHave, allowed);
     if (sPlayback == 0) {
-        Voice_SetStatus("Voice chat is off: no sound output device was found.");
+        if (voiceChat) {
+            Voice_SetStatus("Voice chat is off: no sound output device was found.");
+        }
+        if (monitorOn) {
+            Voice_SetMonitorStatus("Monitor is off: no sound output device was found.");
+        }
         return false;
     }
     sPlaybackStream = NULL;
@@ -229,7 +268,12 @@ static bool Voice_Open(void) {
         if (sPlaybackStream == NULL) {
             SDL_CloseAudioDevice(sPlayback);
             sPlayback = 0;
-            Voice_SetStatus("Voice chat is off: the sound output format is not supported.");
+            if (voiceChat) {
+                Voice_SetStatus("Voice chat is off: the sound output format is not supported.");
+            }
+            if (monitorOn) {
+                Voice_SetMonitorStatus("Monitor is off: the sound output format is not supported.");
+            }
             return false;
         }
     }
@@ -238,6 +282,7 @@ static bool Voice_Open(void) {
 
     SDL_zero(captureHave);
     sCapture = 0;
+    sCaptureUnsupported = false;
     if (wanted[0] != '\0') {
         sCapture = SDL_OpenAudioDevice(wanted, 1, &want, &captureHave, allowed);
         if (sCapture == 0) {
@@ -251,12 +296,10 @@ static bool Voice_Open(void) {
     sCaptureStream = NULL;
     Voice_ResetAllStreams(); // the static jitter buffers are zeroed before the first close: start them here too
     sOpen = true;
+    sOpenFallback = fallback;
     CoopVoice_SeqOpen(&sSeq);
     snprintf(sInputCvar, sizeof(sInputCvar), "%s", wanted);
     if (sCapture == 0) {
-        Voice_SetStatus(fallback ? "Voice chat is on, but the chosen microphone and no default microphone were found. "
-                                   "You can still hear others."
-                                 : "Voice chat is on, but no microphone was found. You can still hear others.");
         return true;
     }
     if ((captureHave.freq != COOP_VOICE_RATE) || (captureHave.format != AUDIO_S16SYS) ||
@@ -266,15 +309,49 @@ static bool Voice_Open(void) {
         if (sCaptureStream == NULL) {
             SDL_CloseAudioDevice(sCapture);
             sCapture = 0;
-            Voice_SetStatus("Voice chat is on, but the microphone is not supported. You can still hear others.");
+            sCaptureUnsupported = true;
             return true;
         }
     }
     SDL_PauseAudioDevice(sCapture, 0);
-    Voice_SetStatus(fallback ? "Voice chat is on (the chosen microphone was not found; using the default). Use "
-                               "headphones to avoid echo."
-                             : "Voice chat is on. Use headphones to avoid echo.");
     return true;
+}
+
+// One status line per active part: voice chat (only when enabled) and the microphone monitor (only when on).
+static void Voice_RefreshOpenStatus(bool voiceOn, bool enabled, bool monitorOn) {
+    if (!sOpen) {
+        return;
+    }
+    if (voiceOn) {
+        if (sCapture == 0) {
+            if (sCaptureUnsupported) {
+                Voice_SetStatus("Voice chat is on, but the microphone is not supported. You can still hear others.");
+            } else {
+                Voice_SetStatus(sOpenFallback
+                                    ? "Voice chat is on, but the chosen microphone and no default microphone were found. "
+                                      "You can still hear others."
+                                    : "Voice chat is on, but no microphone was found. You can still hear others.");
+            }
+        } else {
+            Voice_SetStatus(sOpenFallback ? "Voice chat is on (the chosen microphone was not found; using the default). "
+                                            "Use headphones to avoid echo."
+                                          : "Voice chat is on. Use headphones to avoid echo.");
+        }
+    } else if (enabled) {
+        Voice_SetStatus("Voice chat starts when you enter a session.");
+    } else {
+        sStatus[0] = '\0';
+    }
+    if (monitorOn) {
+        if (sCapture == 0) {
+            Voice_SetMonitorStatus(sCaptureUnsupported ? "Monitor is on, but the microphone is not supported."
+                                                       : "Monitor is on, but no microphone was found.");
+        } else {
+            Voice_SetMonitorStatus("Monitoring the microphone. Use headphones to avoid echo.");
+        }
+    } else {
+        sMonitorStatus[0] = '\0';
+    }
 }
 
 // The parts of the session that routing needs, copied into a pure view (voice_route.h). Host peers are 0 to 2 (peer 0
@@ -466,9 +543,31 @@ static void Voice_MixStream(CoopVoiceStream* stream, float gain, bool radio) {
     }
 }
 
+// Adds the oldest queued local monitor frame to sMix, if there is one. Monitor audio never goes to the network.
+static void Voice_MixMonitor(void) {
+    int k;
+
+    if (sMonCount <= 0) {
+        return;
+    }
+    for (k = 0; k < COOP_VOICE_FRAME_SAMPLES; k++) {
+        int32_t v = (int32_t) sMix[k] + (int32_t) sMonQueue[sMonHead][k];
+
+        if (v > 32767) {
+            v = 32767;
+        } else if (v < -32768) {
+            v = -32768;
+        }
+        sMix[k] = (int16_t) v;
+    }
+    sMonHead = (sMonHead + 1) % VOICE_MON_QUEUE_FRAMES;
+    sMonCount--;
+}
+
 // Plays one 20 ms frame of every sender that has one, each at its proximity volume, and queues the mix on the
 // playback device. In a lobby (no level started) every other player is heard at full volume. Private radio plays at
-// full volume times gCoopVoicePrivateVolume, with the same per-slot volume and mute settings.
+// full volume times gCoopVoicePrivateVolume, with the same per-slot volume and mute settings. The local microphone
+// monitor is added when on, even with voice chat off or no session.
 static void Voice_MixFrame(CoopSession* session, uint32_t nowMs) {
     int volume = (int) CVarGetInteger("gCoopVoiceVolume", 100);
     int privateVolume = (int) CVarGetInteger("gCoopVoicePrivateVolume", VOICE_PRIVATE_VOLUME_DEFAULT);
@@ -476,11 +575,11 @@ static void Voice_MixFrame(CoopSession* session, uint32_t nowMs) {
     int farDist = (int) CVarGetInteger("gCoopVoiceFar", COOP_VOICE_FAR_DEFAULT);
     int muteMask = (int) CVarGetInteger("gCoopVoiceMute", 0);
     bool privateOn = CVarGetInteger("gCoopVoicePrivate", VOICE_PRIVATE_ENABLE_DEFAULT) != 0;
-    bool inPlay = (gGameState == GSTATE_PLAY) && (gPlayer != NULL) && CoopPlayers_IsCoop() &&
+    bool inPlay = (session != NULL) && (gGameState == GSTATE_PLAY) && (gPlayer != NULL) && CoopPlayers_IsCoop() &&
                   CoopSession_LevelStarted(session);
-    bool lobby = !CoopSession_LevelStarted(session) && (gGameState != GSTATE_PLAY);
+    bool lobby = (session != NULL) && !CoopSession_LevelStarted(session) && (gGameState != GSTATE_PLAY);
     bool radio = CVarGetInteger("gCoopVoiceRadio", 1) != 0;
-    int self = (int) CoopSession_Self(session);
+    int self = (session != NULL) ? (int) CoopSession_Self(session) : -1;
     int local = inPlay ? (int) CoopPlayers_LocalIndex() : -1;
     float master;
     float privateMaster;
@@ -503,48 +602,103 @@ static void Voice_MixFrame(CoopSession* session, uint32_t nowMs) {
         nearDist = 0;
     }
 
-    for (i = 0; i < COOP_VOICE_PLAYERS; i++) {
-        float gain = 0.0f;
+    if (sVoiceOn) {
+        for (i = 0; i < COOP_VOICE_PLAYERS; i++) {
+            float gain = 0.0f;
 
-        Voice_StreamExpire(&sTeam[i], nowMs);
-        if (sTeam[i].heard && ((i != self) || (self < 0))) {
-            bool positioned = inPlay && (local >= 0) && (local < CoopPlayers_Count()) && (i < CoopPlayers_Count()) &&
-                              (i != local) && !CoopPlayers_IsParked(local) && !CoopPlayers_IsParked(i);
+            Voice_StreamExpire(&sTeam[i], nowMs);
+            if (sTeam[i].heard && ((i != self) || (self < 0))) {
+                bool positioned = inPlay && (local >= 0) && (local < CoopPlayers_Count()) && (i < CoopPlayers_Count()) &&
+                                  (i != local) && !CoopPlayers_IsParked(local) && !CoopPlayers_IsParked(i);
 
-            if (positioned || lobby) {
-                float place = 1.0f;
+                if (positioned || lobby) {
+                    float place = 1.0f;
 
-                if (positioned) {
-                    const Player* a = &gPlayer[local];
-                    const Player* b = &gPlayer[i];
-                    float dx = a->pos.x - b->pos.x;
-                    float dy = a->pos.y - b->pos.y;
-                    float dz = (a->trueZpos + a->zPath) - (b->trueZpos + b->zPath);
-                    float distance = sqrtf(dx * dx + dy * dy + dz * dz);
+                    if (positioned) {
+                        const Player* a = &gPlayer[local];
+                        const Player* b = &gPlayer[i];
+                        float dx = a->pos.x - b->pos.x;
+                        float dy = a->pos.y - b->pos.y;
+                        float dz = (a->trueZpos + a->zPath) - (b->trueZpos + b->zPath);
+                        float distance = sqrtf(dx * dx + dy * dy + dz * dz);
 
-                    place = CoopVoice_GainForDistance(distance, (float) nearDist, (float) farDist);
+                        place = CoopVoice_GainForDistance(distance, (float) nearDist, (float) farDist);
+                    }
+                    gain = place * Voice_SlotGain(i, muteMask, master);
                 }
-                gain = place * Voice_SlotGain(i, muteMask, master);
             }
+            Voice_MixStream(&sTeam[i], gain, radio);
         }
-        Voice_MixStream(&sTeam[i], gain, radio);
-    }
-    for (i = 0; i < COOP_VOICE_PLAYERS; i++) {
-        float gain = 0.0f;
+        for (i = 0; i < COOP_VOICE_PLAYERS; i++) {
+            float gain = 0.0f;
 
-        if (Voice_StreamExpire(&sPrivate[i], nowMs)) {
-            Voice_PlayBeep(VOICE_BEEP_TARGET_CLOSE);
+            if (Voice_StreamExpire(&sPrivate[i], nowMs)) {
+                Voice_PlayBeep(VOICE_BEEP_TARGET_CLOSE);
+            }
+            if (privateOn && sPrivate[i].heard && ((i != self) || (self < 0))) {
+                gain = Voice_SlotGain(i, muteMask, privateMaster);
+            }
+            Voice_MixStream(&sPrivate[i], gain, radio);
         }
-        if (privateOn && sPrivate[i].heard && ((i != self) || (self < 0))) {
-            gain = Voice_SlotGain(i, muteMask, privateMaster);
-        }
-        Voice_MixStream(&sPrivate[i], gain, radio);
+        Voice_MixBeep();
     }
-    Voice_MixBeep();
+    Voice_MixMonitor();
     Voice_QueueMix();
 }
 
-static void Voice_CapturePcm(CoopSession* session, const uint8_t* bytes, int byteCount) {
+// Processes one complete 20 ms microphone frame for local monitoring: optional radio filter and monitor volume,
+// then queues it for the next playback mix. It never touches sCapBuf, the gate or the network send path.
+static void Voice_MonitorFrame(const int16_t* input) {
+    int16_t frame[COOP_VOICE_FRAME_SAMPLES];
+    int volume = (int) CVarGetInteger("gCoopVoiceMonitorVolume", VOICE_MON_VOLUME_DEFAULT);
+    bool radio = CVarGetInteger("gCoopVoiceMonitorRadio", 0) != 0;
+    int i;
+
+    memcpy(frame, input, sizeof(frame));
+    if (radio) {
+        if (!sMonRadioOn) {
+            CoopVoice_RadioInit(&sMonRadio);
+            sMonRadioOn = true;
+        }
+        CoopVoice_RadioFrame(&sMonRadio, frame, COOP_VOICE_FRAME_SAMPLES);
+    } else if (sMonRadioOn) {
+        CoopVoice_RadioInit(&sMonRadio);
+        sMonRadioOn = false;
+    }
+    if (volume < 0) {
+        volume = 0;
+    } else if (volume > 100) {
+        volume = 100;
+    }
+    for (i = 0; i < COOP_VOICE_FRAME_SAMPLES; i++) {
+        frame[i] = (int16_t) ((int32_t) frame[i] * volume / 100);
+    }
+    if (sMonCount < VOICE_MON_QUEUE_FRAMES) {
+        int slot = (sMonHead + sMonCount) % VOICE_MON_QUEUE_FRAMES;
+
+        memcpy(sMonQueue[slot], frame, sizeof(frame));
+        sMonCount++;
+    }
+}
+
+// Accumulates captured 16 kHz mono S16 bytes into monitor frames. Independent of voice send state.
+static void Voice_MonitorPcm(const uint8_t* bytes, int byteCount) {
+    int count = byteCount / 2;
+    int i;
+
+    for (i = 0; i < count; i++) {
+        int16_t sample;
+
+        memcpy(&sample, bytes + i * 2, 2);
+        sMonBuf[sMonFill++] = sample;
+        if (sMonFill == COOP_VOICE_FRAME_SAMPLES) {
+            Voice_MonitorFrame(sMonBuf);
+            sMonFill = 0;
+        }
+    }
+}
+
+static void Voice_CapturePcm(CoopSession* session, const uint8_t* bytes, int byteCount, bool voiceOn, bool monitorOn) {
     int count = byteCount / 2;
     int self;
     int i;
@@ -558,7 +712,10 @@ static void Voice_CapturePcm(CoopSession* session, const uint8_t* bytes, int byt
     bool padModifier;
     bool padDpad;
 
-    if ((!inLevel && !lobby) || ((self = CoopSession_Self(session)) < 0) || sUiBlocked) {
+    if (monitorOn && (bytes != NULL) && (byteCount >= 2)) {
+        Voice_MonitorPcm(bytes, byteCount);
+    }
+    if (!voiceOn || (session == NULL) || (!inLevel && !lobby) || ((self = CoopSession_Self(session)) < 0) || sUiBlocked) {
         sCapFill = 0;
         sGateHold = 0;
         return;
@@ -634,8 +791,8 @@ static void Voice_CapturePcm(CoopSession* session, const uint8_t* bytes, int byt
 }
 
 // Drains the microphone; in a level or the lobby the samples become packets, otherwise they are thrown away so that
-// no old speech stays queued in the device.
-static void Voice_CaptureDrain(CoopSession* session) {
+// no old speech stays queued in the device. Monitor samples are taken before any voice gate and never become packets.
+static void Voice_CaptureDrain(CoopSession* session, bool voiceOn, bool monitorOn) {
     uint8_t raw[2048];
     uint8_t converted[2048];
     Uint32 avail;
@@ -656,7 +813,7 @@ static void Voice_CaptureDrain(CoopSession* session) {
             break;
         }
         if (sCaptureStream == NULL) {
-            Voice_CapturePcm(session, raw, (int) got);
+            Voice_CapturePcm(session, raw, (int) got, voiceOn, monitorOn);
         } else {
             if (SDL_AudioStreamPut(sCaptureStream, raw, (int) got) != 0) {
                 continue;
@@ -668,7 +825,7 @@ static void Voice_CaptureDrain(CoopSession* session) {
                 if (n <= 0) {
                     break;
                 }
-                Voice_CapturePcm(session, converted, n);
+                Voice_CapturePcm(session, converted, n, voiceOn, monitorOn);
             }
         }
     }
@@ -768,27 +925,31 @@ static void Voice_UpdateRadio(CoopSession* session, uint32_t nowMs, bool uiBlock
 
 void CoopVoice_Update(CoopSession* session, uint32_t nowMs, bool uiBlocked) {
     bool enabled = CVarGetInteger("gCoopVoice", 0) != 0;
+    bool monitorOn = CVarGetInteger("gCoopVoiceMonitor", 0) != 0;
+    bool voiceOn = enabled && (session != NULL);
     bool privateOn;
     bool privateTalking;
 
     sUiBlocked = uiBlocked;
-    if (!enabled) {
+    sVoiceOn = voiceOn;
+    if (!monitorOn) {
+        Voice_ResetMonitor();
+        sMonitorStatus[0] = '\0';
+    }
+    if (!voiceOn && !monitorOn) {
         if (sOpen) {
             Voice_Close();
         }
         Voice_ResetPrivate();
-        sStatus[0] = '\0';
+        Voice_SetStatus(enabled ? "Voice chat starts when you enter a session." : "");
         sRetryMs = 0;
         return;
     }
-    if (session == NULL) {
-        if (sOpen) {
-            Voice_Close();
+    if (!voiceOn) {
+        Voice_ResetPrivate(); // no radio input, private playback or speaking marks while voice chat is off
+        if (!enabled) {
+            sStatus[0] = '\0';
         }
-        Voice_ResetPrivate();
-        Voice_SetStatus("Voice chat starts when you enter a session.");
-        sRetryMs = 0;
-        return;
     }
     if (sOpen) {
         char wanted[VOICE_INPUT_NAME];
@@ -803,7 +964,7 @@ void CoopVoice_Update(CoopSession* session, uint32_t nowMs, bool uiBlocked) {
             return;
         }
         sRetryMs = 0;
-        if (!Voice_Open()) {
+        if (!Voice_Open(voiceOn, monitorOn)) {
             sRetryMs = nowMs + 2000;
             return;
         }
@@ -811,12 +972,19 @@ void CoopVoice_Update(CoopSession* session, uint32_t nowMs, bool uiBlocked) {
         sCapFill = 0;
         sGateHold = 0;
     }
-    Voice_UpdateRadio(session, nowMs, uiBlocked);
-    privateOn = CVarGetInteger("gCoopVoicePrivate", VOICE_PRIVATE_ENABLE_DEFAULT) != 0;
-    privateTalking = privateOn && sRadioKeys.talkHeld && (sRadioKeys.target >= 0);
-    if (privateTalking != sPrevPrivateTalk) {
-        Voice_PlayBeep(privateTalking ? VOICE_BEEP_SENDER_OPEN : VOICE_BEEP_SENDER_CLOSE);
-        sPrevPrivateTalk = privateTalking;
+    Voice_RefreshOpenStatus(voiceOn, enabled, monitorOn);
+    if (voiceOn) {
+        Voice_UpdateRadio(session, nowMs, uiBlocked);
+        privateOn = CVarGetInteger("gCoopVoicePrivate", VOICE_PRIVATE_ENABLE_DEFAULT) != 0;
+        privateTalking = privateOn && sRadioKeys.talkHeld && (sRadioKeys.target >= 0);
+        if (privateTalking != sPrevPrivateTalk) {
+            Voice_PlayBeep(privateTalking ? VOICE_BEEP_SENDER_OPEN : VOICE_BEEP_SENDER_CLOSE);
+            sPrevPrivateTalk = privateTalking;
+        }
+    } else {
+        sPrevPrivateTalk = false;
+        sBeepPos = 0;
+        sBeepCount = 0;
     }
     if ((int32_t) (nowMs - sNextPlayMs) >= 0) {
         if (SDL_GetQueuedAudioSize(sPlayback) <= (sPlaybackFrameBytes * 4u)) {
@@ -827,7 +995,7 @@ void CoopVoice_Update(CoopSession* session, uint32_t nowMs, bool uiBlocked) {
             sNextPlayMs = nowMs + 20; // a long stall: start the 20 ms clock again
         }
     }
-    Voice_CaptureDrain(session);
+    Voice_CaptureDrain(session, voiceOn, monitorOn);
 }
 
 void CoopVoice_Message(CoopSession* session, int peer, const uint8_t* data, uint16_t size) {
@@ -849,7 +1017,7 @@ void CoopVoice_Message(CoopSession* session, int peer, const uint8_t* data, uint
     for (i = 0; i < forwardCount; i++) {
         CoopSession_Send(session, forward[i], COOP_MSG_VOICE, data, size, COOP_NET_UNRELIABLE);
     }
-    if (!sOpen) {
+    if (!sOpen || !sVoiceOn) {
         return;
     }
     if (CoopVoice_JitterPut(&sTeam[sender].jitter, seq, samples)) {
@@ -891,7 +1059,7 @@ void CoopVoice_PrivateMessage(CoopSession* session, int peer, const uint8_t* dat
         return;
     }
     // COOP_VOICE_ROUTE_LOCAL: the target is this game (the host's own slot or a client's own seat).
-    if (!sOpen || (CVarGetInteger("gCoopVoicePrivate", VOICE_PRIVATE_ENABLE_DEFAULT) == 0)) {
+    if (!sOpen || !sVoiceOn || (CVarGetInteger("gCoopVoicePrivate", VOICE_PRIVATE_ENABLE_DEFAULT) == 0)) {
         return;
     }
     if (CoopVoice_JitterPut(&sPrivate[sender].jitter, seq, samples)) {
@@ -914,12 +1082,19 @@ void CoopVoice_Shutdown(void) {
         Voice_Close();
     }
     Voice_ResetPrivate();
+    Voice_ResetMonitor();
+    sVoiceOn = false;
     sStatus[0] = '\0';
+    sMonitorStatus[0] = '\0';
     sRetryMs = 0;
 }
 
 const char* CoopVoice_Status(void) {
     return sStatus;
+}
+
+const char* CoopVoice_MonitorStatus(void) {
+    return sMonitorStatus;
 }
 
 // Keeps the capture device list for up to one second: the co-op window asks for it every frame while it is open.
@@ -987,7 +1162,7 @@ static uint32_t Voice_LiveSpeakingMask(uint32_t* until) {
     uint32_t now;
     int i;
 
-    if (!sOpen) {
+    if (!sOpen || !sVoiceOn) {
         return 0;
     }
     now = SDL_GetTicks();
@@ -1034,15 +1209,15 @@ bool CoopVoice_PttDown(void) {
 }
 
 int CoopVoice_RadioTarget(void) {
-    return sOpen ? sRadioKeys.target : -1;
+    return (sOpen && sVoiceOn) ? sRadioKeys.target : -1;
 }
 
 bool CoopVoice_RadioTalking(void) {
-    return sOpen && sRadioKeys.talkHeld && (sRadioKeys.target >= 0);
+    return sOpen && sVoiceOn && sRadioKeys.talkHeld && (sRadioKeys.target >= 0);
 }
 
 int CoopVoice_RadioNotice(void) {
-    if (!sOpen) {
+    if (!sOpen || !sVoiceOn) {
         return -2;
     }
     return CoopVoice_RadioKeysNotice(&sRadioKeys, SDL_GetTicks());
@@ -1059,7 +1234,7 @@ bool CoopVoice_RadioLine(char* out, size_t cap) {
         return false;
     }
     out[0] = '\0';
-    if (!sOpen) {
+    if (!sOpen || !sVoiceOn) {
         return false;
     }
     privateMask = CoopVoice_PrivateSpeakingMask();

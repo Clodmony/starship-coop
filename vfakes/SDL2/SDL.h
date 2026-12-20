@@ -60,3 +60,8 @@ void FakeSdl_SetTicks(Uint32 ticks);
 void FakeSdl_ClearMic(void);
 void FakeSdl_FeedLoudFrame(void);
 void FakeSdl_FeedQuietFrame(void);
+void FakeSdl_FeedTone(float amp, float hz);
+void FakeSdl_ClearPlayback(void);
+Uint32 FakeSdl_PlaybackSize(void);
+const uint8_t* FakeSdl_PlaybackData(void);
+int FakeSdl_DeviceIsOpen(int capture);

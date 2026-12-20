@@ -47,6 +47,7 @@ extern GameState gGameState;
 #include "port/coop/game/avatar.h"
 #include "port/coop/game/level_start.h"
 #include "port/coop/game/modes.h"
+#include "port/coop/game/mouse_aim.h"
 #include "port/coop/game/names.h"
 #include "port/coop/game/save.h"
 #include "port/coop/game/ship_color.h"
@@ -1315,68 +1316,113 @@ void VoiceRadioKeyPicker(const char* id, const char* label, const char* cvar, co
     }
 }
 
+// Mouse aim: local input in a co-op level (mouse_aim.h).
+void DrawMouseAim() {
+    UIWidgets::PaddedSeparator();
+    if (VoiceCheckbox("mouse-aim", "Mouse aim", "gCoopMouseAim", false,
+                      "Aim with the mouse in a co-op level. The game captures the mouse while you fly. Open a menu or "
+                      "press Alt+Enter to get the pointer back.")) {
+        UIWidgets::CVarSliderInt("Mouse aim sensitivity (%)", "gCoopMouseAimSensitivity",
+                                 COOP_MOUSE_AIM_SENSITIVITY_MIN, COOP_MOUSE_AIM_SENSITIVITY_MAX,
+                                 COOP_MOUSE_AIM_SENSITIVITY_DEFAULT);
+        CoopMenuDriver_Item("mouse-aim-sensitivity", "Mouse aim sensitivity (%)", true);
+        Text("mouse-aim-hint", "Mouse aim is on in a co-op level. Open the Co-op window or a menu to release the "
+                               "mouse. Keyboard and gamepad stick still work too.");
+    }
+}
+
+// Microphone picker shared by voice chat and the microphone monitor: shown when either is on (voice.h).
+void VoiceMicrophonePicker() {
+    const char* saved = CVarGetString(kVoiceInputCvar, "");
+    const int32_t count = CoopVoice_InputCount();
+    char current[320];
+    int32_t selected = 0;
+    int32_t i;
+
+    for (i = 0; i < count; i++) {
+        const char* name = CoopVoice_InputName(i);
+
+        if ((name != NULL) && (strcmp(saved, name) == 0)) {
+            selected = i + 1;
+            break;
+        }
+    }
+    const bool missing = (saved[0] != '\0') && (selected == 0);
+
+    if (saved[0] == '\0') {
+        snprintf(current, sizeof(current), "System default");
+    } else if (selected > 0) {
+        snprintf(current, sizeof(current), "%s", saved);
+    } else {
+        snprintf(current, sizeof(current), "%s (not found)", saved);
+    }
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Microphone");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1.0f);
+    const bool open = ImGui::BeginCombo("##voice-input", current);
+    CoopMenuDriver_Item("voice-input", current, true);
+    if (open) {
+        if (ImGui::Selectable("System default", (selected == 0) && !missing)) {
+            CVarSetString(kVoiceInputCvar, "");
+            SaveCvars();
+        }
+        CoopMenuDriver_Item("voice-input-0", "System default", true);
+        for (i = 0; i < count; i++) {
+            char itemId[40];
+            char device[256];
+            const char* name = CoopVoice_InputName(i);
+
+            if (name == NULL) {
+                continue;
+            }
+            snprintf(device, sizeof(device), "%s", name);
+            snprintf(itemId, sizeof(itemId), "voice-input-%d", (int) i + 1);
+            if (ImGui::Selectable(device, selected == i + 1)) {
+                CVarSetString(kVoiceInputCvar, device);
+                SaveCvars();
+            }
+            CoopMenuDriver_Item(itemId, device, true);
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("The microphone for voice chat and the microphone monitor. System default uses the microphone "
+                          "the system chooses.");
+    }
+}
+
 // Proximity voice chat: off until ticked here. The microphone is then used in a session only (voice.h).
 void DrawVoice() {
     UIWidgets::PaddedSeparator();
-    if (VoiceCheckbox("voice", "Voice chat (proximity)", kVoiceCvar, false,
-                      "Hear the others when your ships are close, and talk to them. Uses your microphone in a session. "
-                      "Headphones are best.")) {
-        const char* saved = CVarGetString(kVoiceInputCvar, "");
-        const int32_t count = CoopVoice_InputCount();
-        char current[320];
-        int32_t selected = 0;
-        int32_t i;
+    // Microphone monitor: works in this window, with or without voice chat and a session (voice.h).
+    const bool monitorOn = VoiceCheckbox("voice-monitor", "Monitor microphone", "gCoopVoiceMonitor", false,
+                                         "Hear your own microphone through the sound output to test it. Works in this "
+                                         "window, with or without voice chat, and without a session. Use headphones to "
+                                         "avoid echo.");
 
-        for (i = 0; i < count; i++) {
-            const char* name = CoopVoice_InputName(i);
+    if (monitorOn) {
+        VoiceCheckbox("voice-monitor-radio", "Radio filter on monitor", "gCoopVoiceMonitorRadio", false,
+                      "Hear your microphone through the same radio filter that voice chat uses. Turn it off to hear "
+                      "the microphone without the filter.");
+        UIWidgets::CVarSliderInt("Monitor volume", "gCoopVoiceMonitorVolume", 0, 100, 100);
+        CoopMenuDriver_Item("voice-monitor-volume", "Monitor volume", true);
+    }
+    const bool voiceOn = VoiceCheckbox("voice", "Voice chat (proximity)", kVoiceCvar, false,
+                                       "Hear the others when your ships are close, and talk to them. Uses your "
+                                       "microphone in a session. Headphones are best.");
 
-            if ((name != NULL) && (strcmp(saved, name) == 0)) {
-                selected = i + 1;
-                break;
-            }
-        }
-        const bool missing = (saved[0] != '\0') && (selected == 0);
+    if (voiceOn || monitorOn) {
+        VoiceMicrophonePicker();
+    }
+    {
+        const char* monitorStatus = CoopVoice_MonitorStatus();
 
-        if (saved[0] == '\0') {
-            snprintf(current, sizeof(current), "System default");
-        } else if (selected > 0) {
-            snprintf(current, sizeof(current), "%s", saved);
-        } else {
-            snprintf(current, sizeof(current), "%s (not found)", saved);
+        if (monitorStatus[0] != '\0') {
+            Text("voice-monitor-status", monitorStatus);
         }
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Microphone");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(-1.0f);
-        const bool open = ImGui::BeginCombo("##voice-input", current);
-        CoopMenuDriver_Item("voice-input", current, true);
-        if (open) {
-            if (ImGui::Selectable("System default", (selected == 0) && !missing)) {
-                CVarSetString(kVoiceInputCvar, "");
-                SaveCvars();
-            }
-            CoopMenuDriver_Item("voice-input-0", "System default", true);
-            for (i = 0; i < count; i++) {
-                char itemId[40];
-                char device[256];
-                const char* name = CoopVoice_InputName(i);
-
-                if (name == NULL) {
-                    continue;
-                }
-                snprintf(device, sizeof(device), "%s", name);
-                snprintf(itemId, sizeof(itemId), "voice-input-%d", (int) i + 1);
-                if (ImGui::Selectable(device, selected == i + 1)) {
-                    CVarSetString(kVoiceInputCvar, device);
-                    SaveCvars();
-                }
-                CoopMenuDriver_Item(itemId, device, true);
-            }
-            ImGui::EndCombo();
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("The microphone for voice chat. System default uses the microphone the system chooses.");
-        }
+    }
+    if (voiceOn) {
         VoiceCheckbox("voice-radio", "Radio voice filter", kVoiceRadioCvar, true,
                       "Play the others' voices through a radio filter, like the radio in the game.");
         UIWidgets::CVarSliderInt("Voice volume", kVoiceVolumeCvar, 0, 100, 100);
@@ -2374,6 +2420,7 @@ void DrawSettings() {
     DrawPicture();
     UIWidgets::PaddedSeparator();
     DrawPicture2();
+    DrawMouseAim();
     DrawVoice();
     UIWidgets::PaddedSeparator();
     DrawUpdates();

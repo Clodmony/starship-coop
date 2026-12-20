@@ -134,6 +134,7 @@ def all_steps():
         Step("desync_dump", PURE, ["desync_dump_test.py"]),
         Step("save-merge", PURE, ["save_merge_test.py"]),
         Step("voice-test", PURE, ["voice_test.py"]),
+        Step("mouse-aim", PURE, ["mouse_aim_test.py"]),
         Step("net", PURE, ["net_test.py"], "build", "net"),
         Step("session", PURE, ["session_test.py"], "build", "net"),
         Step("steam", PURE, ["steam_test.py"], "build", "net"),

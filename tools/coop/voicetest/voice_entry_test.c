@@ -51,6 +51,9 @@ static int sCvarPrivateVolume;
 static int sCvarRadio;
 static int sCvarMute;
 static int sCvarSlotVolume[4];
+static int sCvarMonitor;
+static int sCvarMonitorRadio;
+static int sCvarMonitorVolume;
 static char sCvarKeyTap[16];
 static char sCvarKeyTalk[16];
 static char sCvarKeyPtt[16];
@@ -91,6 +94,15 @@ int CVarGetInteger(const char* name, int defaultValue) {
     if (strcmp(name, "gCoopVoiceRadio") == 0) {
         return sCvarRadio;
     }
+    if (strcmp(name, "gCoopVoiceMonitor") == 0) {
+        return sCvarMonitor;
+    }
+    if (strcmp(name, "gCoopVoiceMonitorRadio") == 0) {
+        return sCvarMonitorRadio;
+    }
+    if (strcmp(name, "gCoopVoiceMonitorVolume") == 0) {
+        return sCvarMonitorVolume;
+    }
     if (strcmp(name, "gCoopVoiceMute") == 0) {
         return sCvarMute;
     }
@@ -125,12 +137,35 @@ static Uint8 sKeys[32];
 static uint8_t sMic[4096];
 static Uint32 sMicLen;
 static Uint32 sMicPos;
+static uint8_t sFakePlayback[65536];
+static Uint32 sFakePlaybackLen;
+static int sFakeOpenCapture;
+static int sFakeOpenPlayback;
 
 void FakeSdl_Reset(void) {
     sTicks = 0;
     memset(sKeys, 0, sizeof(sKeys));
     sMicLen = 0;
     sMicPos = 0;
+    sFakePlaybackLen = 0;
+    sFakeOpenCapture = 0;
+    sFakeOpenPlayback = 0;
+}
+
+void FakeSdl_ClearPlayback(void) {
+    sFakePlaybackLen = 0;
+}
+
+Uint32 FakeSdl_PlaybackSize(void) {
+    return sFakePlaybackLen;
+}
+
+const uint8_t* FakeSdl_PlaybackData(void) {
+    return sFakePlayback;
+}
+
+int FakeSdl_DeviceIsOpen(int capture) {
+    return capture ? (sFakeOpenCapture > 0) : (sFakeOpenPlayback > 0);
 }
 
 void FakeSdl_SetKey(int scancode, int down) {
@@ -148,11 +183,11 @@ void FakeSdl_ClearMic(void) {
     sMicPos = 0;
 }
 
-static void FakeSdl_FillFrame(float amp) {
+void FakeSdl_FeedTone(float amp, float hz) {
     int i;
 
     for (i = 0; i < COOP_VOICE_FRAME_SAMPLES; i++) {
-        float v = amp * sinf(2.0f * 3.14159265358979323846f * 440.0f * (float) i / (float) COOP_VOICE_RATE);
+        float v = amp * sinf(2.0f * 3.14159265358979323846f * hz * (float) i / (float) COOP_VOICE_RATE);
         int16_t sample = (int16_t) lrintf(v);
 
         memcpy(sMic + i * 2, &sample, 2);
@@ -162,11 +197,11 @@ static void FakeSdl_FillFrame(float amp) {
 }
 
 void FakeSdl_FeedLoudFrame(void) {
-    FakeSdl_FillFrame(12000.0f);
+    FakeSdl_FeedTone(12000.0f, 440.0f);
 }
 
 void FakeSdl_FeedQuietFrame(void) {
-    FakeSdl_FillFrame(1.0f);
+    FakeSdl_FeedTone(1.0f, 440.0f);
 }
 
 Uint32 SDL_WasInit(Uint32 flags) {
@@ -212,6 +247,11 @@ SDL_AudioDeviceID SDL_OpenAudioDevice(const char* name, int iscapture, const SDL
     if (obtained != NULL) {
         *obtained = *desired;
     }
+    if (iscapture) {
+        sFakeOpenCapture++;
+    } else {
+        sFakeOpenPlayback++;
+    }
     return iscapture ? 2 : 1;
 }
 
@@ -221,7 +261,11 @@ void SDL_PauseAudioDevice(SDL_AudioDeviceID dev, int pause_on) {
 }
 
 void SDL_CloseAudioDevice(SDL_AudioDeviceID dev) {
-    (void) dev;
+    if ((dev == 2) && (sFakeOpenCapture > 0)) {
+        sFakeOpenCapture--;
+    } else if ((dev == 1) && (sFakeOpenPlayback > 0)) {
+        sFakeOpenPlayback--;
+    }
 }
 
 Uint32 SDL_GetQueuedAudioSize(SDL_AudioDeviceID dev) {
@@ -248,9 +292,15 @@ Uint32 SDL_DequeueAudio(SDL_AudioDeviceID dev, void* data, Uint32 len) {
 }
 
 int SDL_QueueAudio(SDL_AudioDeviceID dev, const void* data, Uint32 len) {
-    (void) dev;
-    (void) data;
-    (void) len;
+    if ((dev == 1) && (data != NULL) && (len > 0)) {
+        Uint32 room = (Uint32) sizeof(sFakePlayback) - sFakePlaybackLen;
+        Uint32 take = (len < room) ? len : room;
+
+        if (take > 0) {
+            memcpy(sFakePlayback + sFakePlaybackLen, data, take);
+            sFakePlaybackLen += take;
+        }
+    }
     return 0;
 }
 
@@ -406,6 +456,9 @@ static void ResetAll(bool host) {
     sCvarPrivate = 1;
     sCvarPrivateVolume = 100;
     sCvarRadio = 1;
+    sCvarMonitor = 0;
+    sCvarMonitorRadio = 0;
+    sCvarMonitorVolume = 100;
     sCvarMute = 0;
     for (i = 0; i < 4; i++) {
         sCvarSlotVolume[i] = 100;
@@ -819,11 +872,199 @@ static void TestLobbyRadioAndFallbackName(void) {
     CoopVoice_Shutdown();
 }
 
+static void FillTone(int16_t* samples, float amp, float hz) {
+    int i;
+
+    for (i = 0; i < COOP_VOICE_FRAME_SAMPLES; i++) {
+        samples[i] = (int16_t) lrintf(amp * sinf(2.0f * 3.14159265358979323846f * hz * (float) i /
+                                         (float) COOP_VOICE_RATE));
+    }
+}
+
+static double RmsOf(const int16_t* samples, int count) {
+    double sum = 0.0;
+    int i;
+
+    for (i = 0; i < count; i++) {
+        sum += (double) samples[i] * (double) samples[i];
+    }
+    return sqrt(sum / (double) count);
+}
+
+static int PlaybackAllZero(Uint32 bytes) {
+    const uint8_t* data = FakeSdl_PlaybackData();
+    Uint32 i;
+
+    for (i = 0; i < bytes; i++) {
+        if (data[i] != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void TestMicMonitor(void) {
+    int16_t expected[COOP_VOICE_FRAME_SAMPLES];
+    int16_t raw[COOP_VOICE_FRAME_SAMPLES];
+    const int16_t* out;
+    double rawRms;
+    double filteredRms;
+    int i;
+
+    // Monitor only: no session, voice off, UI blocked (as in the Co-op window).
+    ResetAll(true);
+    sCvarVoice = 0;
+    sCvarMonitor = 1;
+    sCvarMonitorRadio = 0;
+    sCvarMonitorVolume = 100;
+    FakeSdl_ClearPlayback();
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(NULL, 100, true);
+    Check(CoopVoice_MonitorStatus()[0] != '\0', "monitor opens with no session and voice off");
+    Check(FakeSdl_DeviceIsOpen(0) && FakeSdl_DeviceIsOpen(1), "monitor opens playback and microphone");
+    Check(CoopVoice_Status()[0] == '\0', "voice status stays empty in monitor-only mode");
+    FakeSdl_ClearPlayback();
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(NULL, 120, true);
+    FillLoud(expected);
+    Check(FakeSdl_PlaybackSize() == COOP_VOICE_FRAME_BYTES, "monitor queues one 20 ms frame while UI blocked");
+    Check(memcmp(FakeSdl_PlaybackData(), expected, COOP_VOICE_FRAME_BYTES) == 0,
+          "unfiltered monitor at 100 percent plays the captured frame");
+    CoopVoice_Shutdown();
+    Check(!FakeSdl_DeviceIsOpen(0) && !FakeSdl_DeviceIsOpen(1), "shutdown closes monitor audio devices");
+
+    // Monitor only with a session: no voice packets go out and radio stays off.
+    ResetAll(true);
+    sCvarVoice = 0;
+    sCvarMonitor = 1;
+    sCvarMonitorRadio = 0;
+    sCvarMonitorVolume = 100;
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(&sSession, 100, false);
+    Check(sSentCount == 0, "monitor-only session sends no team packets");
+    Check((CoopVoice_RadioTarget() == -1) && (CoopVoice_SpeakingMask() == 0),
+          "monitor-only session leaves radio and speaking marks off");
+    FakeSdl_ClearPlayback();
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(&sSession, 120, false);
+    Check(FakeSdl_PlaybackSize() == COOP_VOICE_FRAME_BYTES, "monitor plays with a session while voice is off");
+    CoopVoice_Shutdown();
+
+    // Voice on, UI blocked: voice capture stays blocked, monitor still plays.
+    ResetAll(true);
+    sCvarVoice = 1;
+    sCvarMonitor = 1;
+    sCvarMonitorRadio = 0;
+    sCvarMonitorVolume = 100;
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(&sSession, 100, true);
+    Check(sSentCount == 0, "monitor with UI blocked still sends no voice packets");
+    FakeSdl_ClearPlayback();
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(&sSession, 120, true);
+    Check(FakeSdl_PlaybackSize() == COOP_VOICE_FRAME_BYTES, "monitor plays while UI blocks voice capture");
+    CoopVoice_Shutdown();
+
+    // Voice on, open microphone: sending still works and monitor plays the same frame locally.
+    ResetAll(true);
+    sCvarVoice = 1;
+    sCvarMonitor = 1;
+    sCvarMonitorRadio = 0;
+    sCvarMonitorVolume = 100;
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(&sSession, 100, false);
+    Check(CountSentTo(0, COOP_MSG_VOICE) == 1, "voice and monitor together still send a team packet");
+    FakeSdl_ClearPlayback();
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(&sSession, 120, false);
+    Check(FakeSdl_PlaybackSize() == COOP_VOICE_FRAME_BYTES, "monitor plays alongside voice capture");
+    CoopVoice_Shutdown();
+
+    // Radio filter on monitor: the same 6 kHz tone is strongly quieter through the radio low pass.
+    ResetAll(true);
+    sCvarVoice = 0;
+    sCvarMonitor = 1;
+    sCvarMonitorRadio = 1;
+    sCvarMonitorVolume = 100;
+    FakeSdl_FeedTone(12000.0f, 6000.0f);
+    FillTone(raw, 12000.0f, 6000.0f);
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(NULL, 100, true);
+    FakeSdl_ClearPlayback();
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(NULL, 120, true);
+    out = (const int16_t*) (const void*) FakeSdl_PlaybackData();
+    rawRms = RmsOf(raw, COOP_VOICE_FRAME_SAMPLES);
+    filteredRms = RmsOf(out, COOP_VOICE_FRAME_SAMPLES);
+    Check(FakeSdl_PlaybackSize() == COOP_VOICE_FRAME_BYTES, "filtered monitor queues one frame");
+    Check((rawRms > 1000.0) && (filteredRms > 0.0) && (filteredRms < rawRms * 0.5),
+          "radio filter on monitor cuts a 6 kHz tone");
+    Check(memcmp(FakeSdl_PlaybackData(), raw, COOP_VOICE_FRAME_BYTES) != 0,
+          "radio filter on monitor changes the captured frame");
+    CoopVoice_Shutdown();
+
+    // Monitor volume scales the frame.
+    ResetAll(true);
+    sCvarVoice = 0;
+    sCvarMonitor = 1;
+    sCvarMonitorRadio = 0;
+    sCvarMonitorVolume = 50;
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(NULL, 100, true);
+    FakeSdl_ClearPlayback();
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(NULL, 120, true);
+    FillLoud(expected);
+    for (i = 0; i < COOP_VOICE_FRAME_SAMPLES; i++) {
+        expected[i] = (int16_t) ((int32_t) expected[i] * 50 / 100);
+    }
+    Check(FakeSdl_PlaybackSize() == COOP_VOICE_FRAME_BYTES, "half-volume monitor queues one frame");
+    Check(memcmp(FakeSdl_PlaybackData(), expected, COOP_VOICE_FRAME_BYTES) == 0,
+          "monitor volume 50 halves the samples");
+    CoopVoice_Shutdown();
+
+    // Monitor off closes devices and clears status; voice with monitor off plays no microphone audio.
+    ResetAll(true);
+    sCvarVoice = 0;
+    sCvarMonitor = 1;
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(NULL, 100, true);
+    Check(FakeSdl_DeviceIsOpen(0) && FakeSdl_DeviceIsOpen(1), "monitor on opens devices before switch off");
+    sCvarMonitor = 0;
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(NULL, 120, true);
+    Check(!FakeSdl_DeviceIsOpen(0) && !FakeSdl_DeviceIsOpen(1), "monitor off closes both audio devices");
+    Check(CoopVoice_MonitorStatus()[0] == '\0', "monitor status clears when monitor is off");
+    CoopVoice_Shutdown();
+    ResetAll(true);
+    sCvarVoice = 1;
+    sCvarMonitor = 0;
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(&sSession, 100, true);
+    FakeSdl_ClearPlayback();
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(&sSession, 120, true);
+    FakeSdl_ClearPlayback();
+    FakeSdl_SetTicks(140);
+    CoopVoice_Update(&sSession, 140, true);
+    Check((FakeSdl_PlaybackSize() == COOP_VOICE_FRAME_BYTES) && PlaybackAllZero(FakeSdl_PlaybackSize()),
+          "monitor off plays no microphone audio");
+    Check(sSentCount == 0, "voice with monitor off and UI blocked sends nothing");
+    CoopVoice_Shutdown();
+}
+
 int main(void) {
     TestHostEntryRouting();
     TestClientEntryRouting();
     TestCaptureAndSequences();
     TestLobbyRadioAndFallbackName();
+    TestMicMonitor();
     printf("%s %d checks, %d failed\n", (sFailCount == 0) ? "PASS" : "FAIL", sCheckCount, sFailCount);
     return (sFailCount == 0) ? 0 : 1;
 }

@@ -1,16 +1,24 @@
 #include "input_game.h"
 
 #include "input.h"
+#include "mouse_aim.h"
 #include "players.h"
 #include "split.h"
 
 #include "global.h"
 #include "port/hooks/Events.h"
 
+// COOP: mouse aim changes local port 0 before routing, so the same pad goes to lockstep and the other games.
+// Declared in src/sys/sys_joybus.c (the same function Controller_UpdateInput calls).
+extern void Controller_AddDeadZone(s32 contrNum);
+
 // Co-op off: the pads stay as Controller_UpdateInput and a replay left them, as upstream.
 static void CoopInput_OnGamePreUpdate(IEvent* event) {
     (void) event;
     CoopSplit_Tick(); // COOP: local split screen: start from the test switch, end when the game leaves the level
+    if (CoopMouseAim_Update(&gControllerHold[0])) { // COOP: mouse aim feeds local port 0 before route/lockstep
+        Controller_AddDeadZone(0);
+    }
     if (CoopSplit_Active() && !CoopSplit_Online()) {
         CoopInput_Rest(); // COOP: offline split screen: port i already drives player i, no routing
         return;

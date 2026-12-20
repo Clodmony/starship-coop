@@ -244,3 +244,23 @@ what shows whether two compute the same game. Before a first public release: the
   `coop_ranking.dat` (or an empty note).
 - **Per-seat ship colors (item 11).** `CoopSession_SetSeatShip` stores and sends one ship scheme per local seat; the
   host applies only the sent slot. The lobby shows a second picker (`ship-color2`) for the second seat of a pair.
+
+## 10. Mouse aim and microphone monitor (2026-12-20)
+
+- **Mouse aim.** `gCoopMouseAim` (default 0) and `gCoopMouseAimSensitivity` (10 to 300%, default 100) in the Co-op
+  window's Settings tab. In a co-op level, `mouse_aim.cpp` reads the window's frame mouse delta, captures the mouse
+  while aim is active (releasing it for the Co-op window, typing, menus and fullscreen changes; it drains buffered
+  mouse deltas on activation and release so no stale kick is applied), and applies it to local port 0 through the
+  pure `mouse_aim.c` helper. The helper uses the N64 dead-zone curve (16, limit 60) by
+  encoding the hold stick so small mouse moves still aim, and adds to the keyboard/gamepad base stick. This happens in
+  `CoopInput_OnGamePreUpdate` before `CoopInput_RouteSeats`, so the routed pad, `CoopInput_Controller` and lockstep
+  carry the same input as a gamepad; co-op off leaves input untouched. No game state, state hash, protocol or
+  lockstep data is added.
+- **Microphone monitor.** `gCoopVoiceMonitor` (default 0), `gCoopVoiceMonitorRadio` (default 0: off) and
+  `gCoopVoiceMonitorVolume` (0 to 100, default 100) in the Settings tab. Captured 16 kHz mono PCM is taken before the
+  voice gate, push-to-talk and UI block, optionally passed through the same radio filter (`CoopVoice_RadioFrame`),
+  scaled and mixed only into local playback. It works with voice chat off, without a session, and while the Co-op
+  window is open; the microphone picker is shown whenever voice chat or the monitor is on. Audio devices open when
+  either voice chat or the monitor needs them and close when neither does.
+  Monitor audio never enters the send path, voice packets, radio keys, speaking marks, game state, state hash or
+  lockstep. Incoming voice is ignored for local playback while voice chat is off. No protocol change.

@@ -9,6 +9,12 @@
 // is open: in a lobby (20 ms packets on the unreliable lane, 16 kHz mono IMA ADPCM), and in a level; in a lobby every
 // player is heard at full volume, and in a level received voice is filtered like a radio (CVar gCoopVoiceRadio,
 // default 1; voice_filter.h) and mixed at the volume that fits the sender's ship distance:
+// Microphone monitor, for testing the microphone:
+//   CVar gCoopVoiceMonitor 1: hear the chosen microphone locally through the sound output (default 0). It works in
+//     the Co-op window, with UI blocked, and without a session or with voice chat off; it never sends packets.
+//   CVar gCoopVoiceMonitorRadio 1: run monitor audio through the same radio filter as voice chat (default 0: off).
+//   CVar gCoopVoiceMonitorVolume  monitor volume, 0 to 100 (default 100).
+//   Monitor audio goes only to the local playback mix, never to the network. Use headphones to avoid echo.
 //   CVar gCoopVoiceVolume (0 to 100, default 100)
 //   CVar gCoopVoiceNear   (world units of full volume, default 200)
 //   CVar gCoopVoiceFar    (world units where the voice is gone, default 800)
@@ -49,9 +55,10 @@ extern "C" {
 #endif
 
 // Call every game tick (and while lockstep waits). Opens or closes the devices as the option and the session say, plays
-// received voice for the local player, and sends microphone frames while a level runs. nowMs is SDL_GetTicks().
-// uiBlocked: true while the Co-op window is open or an ImGui text field is typing; all microphone capture and radio
-// input are then blocked, and a held key must be released before it counts as a new press.
+// received voice for the local player, sends microphone frames while a level runs, and plays microphone monitor audio
+// locally when gCoopVoiceMonitor is on. nowMs is SDL_GetTicks(). uiBlocked: true while the Co-op window is open or an
+// ImGui text field is typing; all voice-chat capture and radio input are then blocked, and a held key must be released
+// before it counts as a new press. The local microphone monitor still runs while uiBlocked.
 void CoopVoice_Update(CoopSession* session, uint32_t nowMs, bool uiBlocked);
 // A COOP_MSG_VOICE message from transport peer `peer`: the host passes it on to the other clients, and every game
 // stores it for playback at the sender's proximity volume.
@@ -64,6 +71,8 @@ void CoopVoice_PrivateMessage(CoopSession* session, int peer, const uint8_t* dat
 void CoopVoice_Shutdown(void);
 // One line for the co-op window: what the voice chat is doing now; "" when the option is off or unused.
 const char* CoopVoice_Status(void);
+// One line for the co-op window: what the microphone monitor is doing now; "" when the monitor is off.
+const char* CoopVoice_MonitorStatus(void);
 // Capture devices SDL reports, for the microphone picker in the co-op window: the count and a device name (0 to
 // count - 1). The list is refreshed at most once a second; 0 when audio is not available.
 int32_t CoopVoice_InputCount(void);
