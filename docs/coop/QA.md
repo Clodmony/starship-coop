@@ -4130,3 +4130,62 @@ gamepad connected on this PC at test time (no present PnP device with VID_3537; 
   block list is player-side); Linux. `check.py` was not re-run; its pre-existing failures were not re-checked.
   Nothing committed.
 
+## 2026-12-23: co-op gate re-run after the check.py fixes (Windows short-path clone)
+
+- **What changed.** The gate fixes of this day: `b303ca86` (`check.py` was ALL OK: the `lockstep_mutants.py` break
+  table for the changed `lockstep.c`, `open_net_server_test.py` no longer reads the real user cache, `sp_audit`
+  verdicts and the single-player audit doc for the new `gPlayer[0]` sites); `c279ad63` (`HUD_TeammateStatus_Draw`
+  computes `shield` before its colour block, which removed the Debug run-time check dialog; `HashGlobals` hashes the
+  co-op globals only in co-op; `CoopLogSpdlog_Flush` before the replay report is written; view-check types names
+  through the run config `gCoopName`; `input_test.py` host path; menu pad scripts for the SHIP row and the ready
+  click; per-step replay files in `player_trace.py`; the ready click in `wait_bar_test.py`); `8d728e42` (`stop_game`
+  waits 0.25 s for a game that ends on its own; the crash-test flake); `08695763` (`menu_test.py`: the two split
+  games of `game_customization` fly the same seeds and replay, so their tag boxes stay on the same flight;
+  `toggle_window` sends the menu-bar click again, at most 4 times, when a click is lost).
+- **Checks run.**
+  - `check.py`: ALL OK (alone before, and in the gate).
+  - `menu_test.py --game --only game_customization,game_names --no-build` on the Release game: 2/2 passed. The two
+    split games' view traces agree on eye and player 0 on all 2881 common frames; the tag width ratio is 1.4949 to
+    1.5046 on all 1207 frames that have a tag box.
+  - `menu_test.py --game --only game_names` 8 times at once on the Release game: 8/8 passed (3.2 to 3.5 s each).
+  - `toggle_window` against a fake game that loses the first or second click (0, 1 or 2 menu-bar clicks lost; 0, 1
+    or 2 entry clicks lost): always opens; 9 lost entry clicks end in its Fail after 4 attempts.
+  - Full gate: `python -u tools/coop/test_all.py --mixed --base-exe <Debug build of b807e085>` in a short-path
+    clone (`C:\Users\jamir\AppData\Local\Temp\sc-gate`; the workspace path is over Windows' 260-character limit),
+    Windows 11, MSVC 19.44, 4 lanes, 13:38:28 to 14:51. **RESULT: FAILED, 61/63 steps ok, 72m55s** (logs
+    `local/test-all-20261223-133828` in the clone; copy in `C:\Users\jamir\AppData\Local\Temp\gate-run3-logs-20261223`).
+  - Steps ok (61): build (175 s), build-release (46 s), programs, checks (ALL OK, 174 s), package, injection-scan,
+    release-check, release-bundle, update, update-center, math, rand_order, handover, desync_dump, save-merge,
+    voice-test, webcam-test, picture-talk, accounts-server, account-test, mouse-aim, radio-text, net, session,
+    steam, rates-all-range, determinism, view-check, solar-heat, rates-rails, split, full-level, campaign-4,
+    wait-bar, lowhealth-rails, lowhealth-allrange, views, draw, replay-test, hash-run-1, hash-run-2, hash-start-1,
+    hash-start-2, hash-probe-1, hash-probe-2, rails-2, rails-4, shots, effects, effects-allrange, coop-off (97 s,
+    equal to the base build on all 5800 frames), builds (21m50s, Release against Debug, all-range equal on all 8000
+    frames), input (6/6), join (264 s), lockstep-full (161 s), session-mutants (all 533 breaks caught), net-mutants
+    (all 20), lockstep-mutants (all 23), desync-mutants (all 29), steam-mutants (all 38), tree (no tracked file
+    changed).
+  - FAILED `menu` (773 s): 45/47 scenarios. The two fixed scenarios pass (`game_customization`, `game_names`). The
+    two failures are `game_ship_model` (m45-a: the Play tab's address field was empty at Join: "Enter the host's
+    address.") and `game_leave` (client b joined as player 3, but the `pick-slippy` click did not take: "no
+    character yet"). Both are one lost input in the menu driver while the machine was busy (`builds` and the game
+    lane ran beside it); both passed in the earlier run of the day.
+  - FAILED `lockstep` (378 s): 70/88 scenarios. Failed: `frozen`, `resume`, `resume_three`, `resume_early`,
+    `resume_gone`, `resume_refused`, `resume_silent`, `resume_repair` (all "needs SIGSTOP": Linux only); `leave`,
+    `menu` ("the Co-op entry did not close after 4 clicks; items ['menu']"), `bot` ("no widget start after 60 s");
+    `log` ("host's log of player 1 never shows the home folder as ~"); `ma_turret_four`, `macbeth_bombs_four`
+    (probes); `player_names` ("player 1 marked on 1027 of 2701 frames, other marks ['FALCO'], its own player on
+    0"); `survive_desync`, `survive_checkpoint`, `survive_checkpoint_allrange` ("host: the first level start
+    carries a checkpoint: [0, 0, 1, 0, ...]").
+  - `lockstep_test.py --only menu` alone: at `--speed max` (what the mixed gate gives lockstep on Release) the
+    menu-bar click never opens the Co-op menu, with the Release and the Debug game; at `--speed 8` the Release game
+    opens the window and joins, then fails at the host's Start button ("no widget start"). The retry does not hide a
+    fixed case: these scenarios do not pass on this machine at either speed.
+  - An earlier run of the same gate on `8d728e42` in the same clone (12:24 to 13:35, interrupted in
+    `steam-mutants` when the runner restarted): 59 steps ok, `menu` 45/47 (`game_customization`, `game_names`),
+    `lockstep` 70/88 with the same failures as above, `steam-mutants` 5 minutes in the `send_takes_oversize`
+    `limits` case (its 300 s limit) before it was stopped here; it is ok in this run.
+- **Not checked.** Linux (the platform the earlier full gates ran on; the workspace has none); the 9 Linux-only
+  steps; why the menu driver loses a click now and then on this busy Windows machine (the four retried menu-bar
+  clicks of `leave` and `menu` suggest a lost click at max speed that the retry does not recover; the two menu
+  failures of this run are other lost inputs); two PCs; a real Steam account, webcam, microphone and a relay to the
+  internet; a person playing.
