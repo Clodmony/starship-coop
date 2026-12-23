@@ -98,7 +98,7 @@ import session_test  # noqa: E402
 BOOT_SECONDS = 180  # three games with software rendering on a busy machine
 STEP_SECONDS = 60
 WINDOW_SECONDS = 15  # one click on the menu bar entry or its item: 2-3 s at 8 frames a second, more on a busy machine
-WINDOW_TRIES = 4  # clicks of one toggle_window before it gives up
+WINDOW_TRIES = 2  # clicks of one toggle_window: one more when the first is lost
 TIMEOUT_MS = 10000  # COOP_MENU_TIMEOUT_MS, src/port/coop/ui/menu.h
 # Sets a CVar the handshake compares (src/port/coop/session/sim_cvars.c), and the name the player reads for it.
 ODD_CVAR, ODD_CVAR_NAME = "gInvincible", "Invincible"
@@ -292,9 +292,10 @@ class Game(join_test.LevelLog):
 def toggle_window(game):
     """Through the menu bar, as a player does. The entry has to close by itself: while it is open, it blocks the mouse
     in the window it just opened. A click is now and then lost while the game is busy: the menu bar entry does not
-    open its menu, or the entry in it leaves the menu open (menu_test's game_names saw the second in a gate run). Each
-    wait is WINDOW_SECONDS long and the click is sent again, at most WINDOW_TRIES times; a game that loses every click
-    still fails, after WINDOW_TRIES tries."""
+    open its menu, or the entry in it leaves the menu open (menu_test's game_names saw the second in a gate run).
+    The click is sent once more after WINDOW_SECONDS when nothing came of it (WINDOW_TRIES is 2); a game that loses
+    both fails. The frozen frames of the lockstep menu and leave scenarios at no frame limit on Windows were not a
+    lost click: the DXGI backend dropped every frame (gfx_dxgi.cpp, IsFrameReady)."""
     game.wait_item("menu", seconds=BOOT_SECONDS)
     for _ in range(WINDOW_TRIES):
         game.read()

@@ -5094,6 +5094,8 @@ def menu_level(args, folder, env):
         host.wait_text("status", r", 2 of 4 players\.")
         client.click("pick-falco")
         host.wait_text("player2", r"^Player 2: Falco")
+        client.click("ready")  # the host requires the ready check by default (gCoopReadyCheck)
+        host.wait_text("player2", r"^Player 2: Falco, ping \d+ ms, ready$")
         host.wait_item("start", enabled=True)
         host.click("start")
     except Exception:
