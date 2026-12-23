@@ -1133,6 +1133,7 @@ void HUD_TeammateStatus_Draw(void) {
 
         HUD_MsgWindowBg_Draw2(x[j][0] - 6.0f, y[j][1] - 1.0f, 2.4f, 0.7f);
 
+        shield = CoopTeam_DisplayShields(teamId); // COOP: a human's share of its larger gauge, not the held 255
         RCP_SetupDL(&gMasterDisp, SETUPDL_76_OPTIONAL);
         {
             const uint8_t* rgb = (coopPlayer >= 0) ? CoopShipColor_PlayerRgb(coopPlayer) : NULL;
@@ -1154,7 +1155,6 @@ void HUD_TeammateStatus_Draw(void) {
         }
 
         RCP_SetupDL(&gMasterDisp, SETUPDL_76_OPTIONAL);
-        shield = CoopTeam_DisplayShields(teamId); // COOP: a human's share of its larger gauge, not the held 255
 
         if (shield <= 0) {
             gDPSetPrimColor(gMasterDisp++, 0, 0, 48, 48, 48, 255);

@@ -37,10 +37,11 @@ Rules, on the frames they talk about:
                   same frames and player 0's resumes, then player 0's Start pauses, player 1's B does nothing, as the
                   pause menu stays player 0's, and its B resumes
   names_shown     a client marks the other player with its name wherever it draws that player's shield bar, never its
-                  own (#257, #258; the owner chose the name alone as the mark). Client 1 has the names of
-                  SF64_COOP_TEST_NAMES and shows player 0's; client 0 has none and shows FALCO, the character's name
-                  (player 1 is the Falco of the debug player count). The hash rule then shows that names on one client
-                  and none on the other, and other names drawn, are one game
+                  own (#257, #258; the owner chose the name alone as the mark). Client 1 typed CAPTAIN in the menu's
+                  name box (CVar gCoopName, the name a game with no session hands to player 0) and shows player 0's;
+                  client 0 has none and shows FALCO, the character's name (player 1 is the Falco of the debug player
+                  count). The hash rule then shows that names on one client and none on the other, and other names
+                  drawn, are one game
   speaking_mark   the speaking mark beside the name follows SF64_COOP_TEST_SPEAKING (mask 2: player 1 speaks): client 0
                   marks player 1's tag, client 1 marks none (player 0 is not speaking); a mark never appears without a
                   tag or for a slot the mask does not mark
@@ -111,8 +112,8 @@ PRESS_P0_RESUME = ACTIVE + 870  # B, in the pause menu
 PAUSE_SPANS = 2
 # R while paused (#140): player 1 hides its reticle, player 0 hides its, then each shows it again, in that order.
 PRESS_R_140 = ((ACTIVE + 806, 1), (ACTIVE + 811, 0), (ACTIVE + 816, 1), (ACTIVE + 821, 0))
-# #257, #258: client 1 has names (player 0's typed, player 1 none, as a game that typed nothing holds), client 0 none.
-NAMES_258 = {1: "CAPTAIN,"}
+# #257, #258: client 1 has a typed name (player 0 is CAPTAIN, player 1 none, as a game that typed nothing holds), client 0 none.
+NAMES_258 = {1: "CAPTAIN"}
 NAMES_SHOWN_258 = {0: {1: "FALCO"}, 1: {0: "CAPTAIN"}}  # by client, then by player marked
 # The speaking mask forced for the view trace: bit 1 (player 1) speaks, player 0 does not.
 SPEAKING_TEST_MASK = 2
@@ -576,12 +577,12 @@ def play_section(section, exe, args):
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         jobs = [pool.submit(hash_check.play, replay, exe, args.timeout, f"view-{section}-{index}",
-                            config={"CVars": cvars}, start=START,
+                            config={"CVars": {**cvars, **({"gCoopName": NAMES_258[index]} if index in NAMES_258 else {})}},
+                            start=START,
                             env_extra={"SF64_COOP_TEST_LOCAL_INDEX": str(index),
                                        "SF64_COOP_VIEW_TRACE": "view-trace.txt",
                                        "SF64_COOP_VIEW_POKE": pokes(section),
-                                       "SF64_COOP_TEST_SPEAKING": str(SPEAKING_TEST_MASK),
-                                       **({"SF64_COOP_TEST_NAMES": NAMES_258[index]} if index in NAMES_258 else {})})
+                                       "SF64_COOP_TEST_SPEAKING": str(SPEAKING_TEST_MASK)})
                 for index in (0, 1)]
         results = [job.result() for job in jobs]
 

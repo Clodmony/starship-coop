@@ -628,9 +628,6 @@ static void HashGlobals(uint64_t* h) {
     HASH_VAR_EQUAL(h, gCurrentLevel);
     HASH_VAR(h, gLevelPhase);
     HASH_VAR(h, gCoopGameMode); // COOP: Endless survival, Boss Rush or Arcade
-    HASH_VAR(h, gCoopSharedLives); // COOP: shared or separate lives
-    HASH_VAR(h, gCoopLives); // COOP: life count rule (0 default)
-    HASH_VAR(h, gCoopFriendlyFire); // COOP: friendly fire off, half or full
     HASH_VAR(h, gLevelType);
     HASH_VAR(h, gMissionStatus);
     HASH_VAR(h, gBossActive);
@@ -654,6 +651,11 @@ static void HashGlobals(uint64_t* h) {
         // The low-health radio timer (#87). A drifted one shows only at the next limit that draws a number, so it is
         // hashed on its own. Co-op only, so a single-player log lines up with one from an older build.
         HASH_VAR(h, gTeamLowHealthMsgTimer);
+        // The co-op rules (shared or separate lives, friendly fire): they change only a co-op game, so the co-op-only
+        // block keeps a single-player log in line with one from an older build.
+        HASH_VAR(h, gCoopSharedLives);
+        HASH_VAR(h, gCoopLives);
+        HASH_VAR(h, gCoopFriendlyFire);
         HashKeptTargets(h);
         HashVoiceClock(h);
         HashSave(h);

@@ -185,6 +185,8 @@ def play(host, client):
     """The two games through the two freezes. Returns the host's and the client's wait-trace lines."""
     menu_test.open_windows([host, client])
     port = menu_test.host_session(host)
+    # Ready check off: the host starts the level by hand once the client has picked Falco (no 3 s all-ready countdown).
+    host.click("ready-check")
     menu_test.join(client, port, 2)
     client.wait_item("pick-falco", enabled=True)
     client.click("pick-falco")

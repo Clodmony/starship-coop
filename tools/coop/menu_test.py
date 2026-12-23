@@ -1939,6 +1939,8 @@ def scenario_game_custom_ship_color(args, exe, out):
     def body():
         open_windows(games)
         port = host_session(host)
+        # Ready check off: with it on, every player ready starts the 3 s countdown by itself while the palette is picked.
+        host.click("ready-check")
         join(a, port, 2)
         host.wait_text("status", r", 2 of 4 players\.")
         a.wait_item("pick-falco", enabled=True)
@@ -3350,15 +3352,16 @@ def scenario_game_lobby(args, exe, out):
     the 3 s countdown begins by itself (no Start click or pad press); the client unreadying cancels it (no level for
     4 s), and readying again starts the countdown and the level on both games."""
     pads = {
-        # B, Z, R on the virtual gamepad (X, LB, RB): Hi!, Good luck!, Ready?; then Start at frame 6000, well after
-        # the clients' picks at 2500 to 2660 (whose games boot later than the host's)
+                # B, Z, R on the virtual gamepad (X, LB, RB): Hi!, Good luck!, Ready?; then Start at frame 6000, well after
+        # the clients' picks at 2500 to 2700 (whose games boot later than the host's)
         "host": [(2700, 0x4000, 0, 4), (2760, 0x2000, 0, 4), (2820, 0x10, 0, 4), (6000, 0x1000, 0, 4)],
-        # D-pad down, A: Slippy; D-pad down twice to Ship color; D-pad right: Crimson
+        # D-pad down, A: Slippy; past Peppy and the SHIP row (ship model) with three D-pad downs to Ship color; then
+        # D-pad right: Crimson
         "a": [(2500, 0x400, 0, 4), (2540, 0x8000, 0, 4), (2580, 0x400, 0, 4), (2620, 0x400, 0, 4),
-              (2660, 0x100, 0, 4)],
-        # C-down twice, A: Peppy; D-pad down to Ship color; stick left: Rose
+              (2660, 0x400, 0, 4), (2700, 0x100, 0, 4)],
+        # C-down twice, A: Peppy; past the SHIP row (ship model) with two D-pad downs to Ship color; then stick left: Rose
         "b": [(2500, 0x4, 0, 4), (2540, 0x4, 0, 4), (2580, 0x8000, 0, 4), (2620, 0x400, 0, 4),
-              (2660, 0, -80, 4)],
+              (2660, 0x400, 0, 4), (2700, 0, -80, 4)],
     }
     games = []
     for name in ("host", "a", "b"):
