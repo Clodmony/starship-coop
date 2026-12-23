@@ -292,9 +292,9 @@ class Game(join_test.LevelLog):
 def toggle_window(game):
     """Through the menu bar, as a player does. The entry has to close by itself: while it is open, it blocks the mouse
     in the window it just opened. A click is now and then lost while the game is busy: the menu bar entry does not
-    open its menu, or the entry in it leaves the menu open (the gate saw both in menu_test's game_names and in the
-    lockstep scenarios leave and menu). Each wait is WINDOW_SECONDS long and the click is sent again, at most
-    WINDOW_TRIES times."""
+    open its menu, or the entry in it leaves the menu open (menu_test's game_names saw the second in a gate run). Each
+    wait is WINDOW_SECONDS long and the click is sent again, at most WINDOW_TRIES times; a game that loses every click
+    still fails, after WINDOW_TRIES tries."""
     game.wait_item("menu", seconds=BOOT_SECONDS)
     for _ in range(WINDOW_TRIES):
         game.read()

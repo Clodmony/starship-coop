@@ -4180,10 +4180,12 @@ gamepad connected on this PC at test time (no present PnP device with VID_3537; 
     menu-bar click never opens the Co-op menu, with the Release and the Debug game; at `--speed 8` the Release game
     opens the window and joins, then fails at the host's Start button ("no widget start"). The retry does not hide a
     fixed case: these scenarios do not pass on this machine at either speed.
-  - An earlier run of the same gate on `8d728e42` in the same clone (12:24 to 13:35, interrupted in
-    `steam-mutants` when the runner restarted): 59 steps ok, `menu` 45/47 (`game_customization`, `game_names`),
-    `lockstep` 70/88 with the same failures as above, `steam-mutants` 5 minutes in the `send_takes_oversize`
-    `limits` case (its 300 s limit) before it was stopped here; it is ok in this run.
+  - An earlier run of the same gate on `8d728e42` in the same clone (12:24 to 13:35): the runner restarted at
+    13:01 during `lockstep-full`, the gate went on, and it was stopped at 13:35 in `steam-mutants` (5 minutes in
+    the `send_takes_oversize` `limits` case, its 300 s limit). It had 59 steps ok, `menu` 45/47
+    (`game_customization`, `game_names`), `lockstep` 70/88 (the same 18 scenarios; `leave` and `menu` then said
+    "no widget open after 60 s; items ['menu']", before the retry existed), and no result for `steam-mutants`.
+    In this run `steam-mutants` is ok and the other two are as above.
 - **Not checked.** Linux (the platform the earlier full gates ran on; the workspace has none); the 9 Linux-only
   steps; why the menu driver loses a click now and then on this busy Windows machine (the four retried menu-bar
   clicks of `leave` and `menu` suggest a lost click at max speed that the retry does not recover; the two menu
