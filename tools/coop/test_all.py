@@ -127,7 +127,7 @@ def all_steps():
         Step("release-check", PURE, ["release_check_test.py"]),
         Step("release-bundle", PURE, ["release_bundle_test.py"]),
         Step("update", PURE, ["update_test.py"]),
-        Step("update-center", PURE, ["update_center_test.py"], "build", "update-center"),
+        Step("update-center", PURE, ["update_center_test.py"], "build", "net"),
         Step("math", PURE, ["math_test.py"]),
         Step("rand_order", PURE, ["rand_order_test.py"]),
         Step("handover", PURE, ["handover_test.py"]),
