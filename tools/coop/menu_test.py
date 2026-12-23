@@ -97,6 +97,8 @@ import session_test  # noqa: E402
 
 BOOT_SECONDS = 180  # three games with software rendering on a busy machine
 STEP_SECONDS = 60
+WINDOW_SECONDS = 15  # one click on the menu bar entry or its item: 2-3 s at 8 frames a second, more on a busy machine
+WINDOW_TRIES = 4  # clicks of one toggle_window before it gives up
 TIMEOUT_MS = 10000  # COOP_MENU_TIMEOUT_MS, src/port/coop/ui/menu.h
 # Sets a CVar the handshake compares (src/port/coop/session/sim_cvars.c), and the name the player reads for it.
 ODD_CVAR, ODD_CVAR_NAME = "gInvincible", "Invincible"
@@ -289,11 +291,31 @@ class Game(join_test.LevelLog):
 
 def toggle_window(game):
     """Through the menu bar, as a player does. The entry has to close by itself: while it is open, it blocks the mouse
-    in the window it just opened."""
-    game.click("menu")
-    game.wait_item("open")
-    game.click("open")
-    game.wait(lambda: "open" not in game.items, "the Co-op entry closing")
+    in the window it just opened. A click is now and then lost while the game is busy: the menu bar entry does not
+    open its menu, or the entry in it leaves the menu open (the gate saw both in menu_test's game_names and in the
+    lockstep scenarios leave and menu). Each wait is WINDOW_SECONDS long and the click is sent again, at most
+    WINDOW_TRIES times."""
+    game.wait_item("menu", seconds=BOOT_SECONDS)
+    for _ in range(WINDOW_TRIES):
+        game.read()
+        if "open" not in game.items:
+            game.send("click menu")
+            try:
+                game.wait(lambda g=game: "open" in g.items, "the Co-op entry in the menu bar", WINDOW_SECONDS)
+            except Fail:
+                if game.proc.poll() is not None:
+                    raise
+                continue
+        game.send("click open")
+        try:
+            game.wait(lambda g=game: "open" not in g.items, "the Co-op entry closing", WINDOW_SECONDS)
+            return
+        except Fail:
+            if game.proc.poll() is not None:
+                raise
+            continue
+    raise Fail(f"{game.name}: the Co-op entry did not close after {WINDOW_TRIES} clicks; texts {game.texts}, "
+               f"items {sorted(game.items)}\n{game.log_tail()}")
 
 
 def join(game, port, player):
@@ -1597,10 +1619,14 @@ def scenario_game_customization(args, exe, out):
                 env_extra={"SF64_COOP_VIEW_TRACE": "view-trace.txt", "SF64_COOP_TEST_NO_DRAW": "0"})
     a = Game(exe, "a", out, seeds=join_test.SEEDS["client0"],
              env_extra={"SF64_COOP_VIEW_TRACE": "view-trace.txt", "SF64_COOP_TEST_NO_DRAW": "0"})
-    split = Game(exe, "split", out, cvars={"gCoopSplitLayout": 1, "gCoopSplitSwap": 1},
+    # The tag boxes of the two split games are compared frame by frame, and a tag's size on the screen changes with
+    # its ship's distance: both fly the same seeds and the same replay (no input) so they stay on the same flight.
+    # With the clock seeds they used to get, one took a hit the other did not and the boxes drifted apart.
+    split = Game(exe, "split", out, seeds=join_test.SEEDS["host"],
+                 cvars={"gCoopSplitLayout": 1, "gCoopSplitSwap": 1},
                  env_extra={"SF64_COOP_VIEW_TRACE": "view-trace.txt", "SF64_COOP_TEST_SPLIT": "0",
                             "SF64_COOP_TEST_NO_DRAW": "0"})
-    split_hi = Game(exe, "split-hi", out,
+    split_hi = Game(exe, "split-hi", out, seeds=join_test.SEEDS["host"],
                     cvars={"gCoopSplitLayout": 1, "gCoopSplitSwap": 1, "gCoopTagScale": 150},
                     env_extra={"SF64_COOP_VIEW_TRACE": "view-trace.txt", "SF64_COOP_TEST_SPLIT": "0",
                                "SF64_COOP_TEST_NO_DRAW": "0"})
