@@ -45,7 +45,8 @@ def located_in_order():
         got = helper.find_server(script_dir=empty, env=env)
         if got != (cached, "cache"):
             return f"the cached server was not found: {got}"
-        got = helper.find_server(script_dir=empty, env={"PATH": ""})
+        # An empty cache folder of our own: the user's cache may hold a built server, and this test must not need it.
+        got = helper.find_server(script_dir=empty, env={"PATH": "", "OPEN_NET_CACHE": str(root / "no-cache")})
         if got != (None, None):
             return f"a missing server was reported as found: {got}"
         try:
