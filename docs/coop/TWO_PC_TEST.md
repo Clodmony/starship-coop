@@ -85,15 +85,25 @@ one happens, is caught, repaired and reported.
   was reached, as after a death but without a life lost, otherwise from its start with the host's lives, shields and
   score as they were on entering it. One line in the co-op window says so. If the games part again at once after a
   level start, twice in a row, the session ends. A repair between a Windows and a Linux game is not tried.
-- Steam: the Co-op window's **Steam** tab has the Steam controls (Host on Steam, Join with Steam ID, Invite friends; no port forwarding
-  and no relay server). It has not been played on two real Steam accounts yet. To try it, both PCs need Steam running
-  and logged in and `steam_api64.dll` (or `libsteam_api.so`) next to `Starship.exe`; the host clicks Host on Steam and
-  either clicks Invite friends (Steam's invite window) or clicks Copy Steam ID; the other accepts the invite or clicks
-  Join game in the Steam friends list, or types the ID in Host's Steam ID and clicks Join with Steam ID (the game need
-  not be running first: Join game or an accepted invite starts it with the lobby ID, and it joins the lobby when it
-  starts; a game already running brings its Co-op window up by itself when a friend asks to play). The Co-op window
+- Steam: the Co-op window's **Steam** tab has the Steam controls (Host on Steam, Join with Steam name, Invite friends;
+  no port forwarding and no relay server). It has not been played on two real Steam accounts yet. To try it, both PCs
+  need Steam running and logged in and `steam_api64.dll` (or `libsteam_api.so`) next to `Starship.exe`; the host clicks
+  Host on Steam and either clicks Invite friends (Steam's invite window) or tells the other player the Steam name the
+  window shows; the other accepts the invite or clicks Join game in the Steam friends list, or types that Steam name
+  in Host's Steam name and clicks Join with Steam name (a 17-digit Steam ID works in the same field too). The game
+  need not be running first: Join game or an accepted invite starts it with the lobby ID, and it joins the lobby when
+  it starts; a game already running brings its Co-op window up by itself when a friend asks to play. The Co-op window
   shows your Steam name, not your Steam ID, on both PCs; the connecting line names the host by Steam name when Steam
-  has one.
+  has one. A join by name finds the host's public Steam lobby in Steam's lobby list and can take a few seconds to
+  find a lobby the host made a moment ago.
+  The Steam tab's **Public games** list shows the open games: the host's game appears with the host's Steam name,
+  players (`n/4`) and version, and the other player clicks Join on that row; the list updates itself while the tab
+  stays open (a full game (4/4) leaves it, a changed player count or version shows on the row), and Refresh public
+  games asks Steam again at once. While hosting a public Open Net room, its Steam lobby is shown as `... - Open Net
+  room` and Join on that row joins the Open Net room. **Friends only** (ticked before Host on Steam) hosts a
+  friends-only lobby: it is not in the Public games list and cannot be found by name; the friend joins from the
+  Steam friends list or an invite. **Block** on a row (and the Blocked players list with Unblock) hides that host's
+  games and refuses joins to them on this PC; a row whose lobby name differs from the owner's Steam name says so.
 - Steam friends list and lobby: while the host is in a Steam session, the friend sees under the game's name in the
   Steam friends list `Hosting on Steam, N of 4 players - <version>` (the client sees `In a Co-op game on Steam, N of 4
   players - <version>`), with the player count and the game's version; no status remains after the game leaves the

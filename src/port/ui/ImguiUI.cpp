@@ -358,7 +358,7 @@ void DrawSettingsMenu(){
             UIWidgets::Spacer(0);
 
             UIWidgets::CVarCheckbox("Menubar Controller Navigation", "gControlNav", {
-                .tooltip = "Allows controller navigation of the SOH menu bar (Settings, Enhancements,...)\nCAUTION: This will disable game inputs while the menubar is visible.\n\nD-pad to move between items, A to select, and X to grab focus on the menu bar"
+                .tooltip = "Allows controller navigation of the SOH menu bar (Settings, Enhancements,...)\nCAUTION: Outside a level this will disable game inputs while the menubar is visible.\n\nD-pad to move between items, A to select, and X to grab focus on the menu bar"
             });
 
             UIWidgets::CVarCheckbox("Invert Y Axis", "gInvertYAxis",{

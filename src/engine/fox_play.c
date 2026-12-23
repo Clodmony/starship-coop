@@ -6195,7 +6195,7 @@ void Player_Update(Player* player) {
                                 if ((gCurrentLevel == LEVEL_SECTOR_X) || (gCurrentLevel == LEVEL_METEO)) {
                                     gLevelPhase = 0;
                                 }
-                                if (gLifeCount[gPlayerNum] < 0) {
+                                if (gLifeCount[CoopScore_LifeSlot(gPlayerNum)] < 0) {
                                     gNextGameState = GSTATE_GAME_OVER;
                                     gSavedGoldRingCount[0] = 0;
                                 } else {

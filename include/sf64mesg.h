@@ -16,6 +16,8 @@ s32 Message_GetWidth(u16* msgPtr);
 s32 Message_GetCharCount(u16* msgPtr);
 void Message_DisplayChar(Gfx** gfxPtr, u16 msgChar, s32 xpos, s32 ypos);
 bool Message_DisplayText(Gfx** gfxPtr, u16* msgPtr, s32 xPos, s32 yPos, s32 len);
+// As Message_DisplayText, with the glyphs and their pen positions scaled horizontally by xScale (1.0 is original).
+bool Message_DisplayTextScaled(Gfx** gfxPtr, u16* msgPtr, s32 xPos, s32 yPos, s32 len, f32 xScale);
 void Message_DisplayScrollingText(Gfx** gfxPtr, u16* msgPtr, s32 xPos, s32 yPos, s32 yRangeHi, s32 yRangeLo, s32 len);
 bool Message_IsPrintingChar(u16* msgPtr, s32 charPos);
 

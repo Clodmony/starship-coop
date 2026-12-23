@@ -34,11 +34,23 @@ void CoopSplit_ClearView(void);
 // calls, radio damage, the gold ring and bomb animations) runs only when this is nonzero (WP-15).
 int32_t CoopSplit_HudFirst(void);
 
-// The y shift, in screen pixels, of the 2D texture rectangles drawn now: 0, or half the screen height for the lower
-// view of split screen. Texture rectangles bypass the viewport (libultraship Fast3D), so the lower view's HUD moves
-// them by hand. Mesh HUD is moved by the overlay viewport instead (Game_InitSplitViewport).
-int32_t CoopSplit_TextureYOffset(void);
-void CoopSplit_SetTextureYOffset(int32_t y);
+// Split-screen layout (CVars gCoopSplitLayout and gCoopSplitSwap):
+//  - gCoopSplitLayout 0 (default): stacked, each view full width and half the height.
+//  - gCoopSplitLayout 1: side by side, each view half the width and full the height.
+//  - gCoopSplitSwap 0 (default): view 0 (top or left) shows player 1, view 1 shows player 2. 1 swaps them.
+int32_t CoopSplit_Layout(void);
+int32_t CoopSplit_Swap(void);
+
+// The player who uses the one gamepad in split screen (CVar gCoopSplitPadPlayer): 1 or 2, 2 by default. The other
+// player gets the keyboard and mouse. Two or more gamepads: gamepad 1 drives player 1, gamepad 2 drives player 2.
+int32_t CoopSplit_SinglePadPlayer(void);
+
+// The 2D HUD transform of the view drawn now: a logical 320x240 HUD point maps to screen pixels through
+// CoopSplit_TextureX/Y. Stacked: offset x 0, y 0 or half the height, scale 1. Side by side: offset x 0 or half the
+// width, y a quarter of the height (the HUD is half size, centred), scale 1/2.
+void CoopSplit_SetTextureView(int32_t view);
+float CoopSplit_TextureX(float x);
+float CoopSplit_TextureY(float y);
 
 // Calls CoopSplit_Start for the level and wingman given on the first title frame after boot; for tests
 // (SF64_COOP_TEST_SPLIT=<level>[,<wingman>], src/port/coop/test/switches.h). A wingman below 0 keeps the default.
@@ -52,9 +64,8 @@ void CoopSplit_OnlineClear(void);
 int32_t CoopSplit_Online(void);
 
 // Start local split from the menu: `level` (LevelId) and `wingman` (a CoopCharacter) as player 2. Player 1 is Fox.
-// Starts in the level straight away, as the menu's own level start does. Refused before GSTATE_TITLE: during boot the
-// logo adds 1 to gGameState when its one-second timer fires (fox_game.c, GSTATE_CHECK_SAVE), which would turn
-// GSTATE_PLAY into GSTATE_ENDING (the same reason a session start waits in menu_game.c).
+// Starts in the level straight away, as the menu's own level start does. Refused before GSTATE_TITLE, while the game
+// state is not set up yet. (The logo's one-second timer ends only the logo wait: Game_LogoWaitDone, fox_game.c.)
 void CoopSplit_Start(int32_t mode, uint8_t level, uint8_t wingman);
 
 // Stop local split and go back to the title screen (the menu's Stop button), from a level or from the map.
@@ -68,7 +79,8 @@ void CoopSplit_End(void);
 void CoopSplit_Tick(void);
 
 // The pads of the two local players (split_pads.cpp): with two gamepads, gamepad 0 drives port 0 and gamepad 1 port 1;
-// with one, it drives port 1 and port 0 stays on the keyboard and mouse. Enable on Start, Disable when split ends.
+// with one, it drives the player picked by CoopSplit_SinglePadPlayer (port 0 or port 1) and the other player has the
+// keyboard and mouse. Enable on Start, Disable when split ends.
 void CoopSplitPads_Enable(void);
 void CoopSplitPads_Disable(void);
 // Follow-up item 5: re-hand the gamepads to the two local ports when one is plugged in or taken out.

@@ -28,7 +28,7 @@ WORK = ROOT / "local" / "test-voice"
 SOURCES = [DRIVER, VOICE / "voice_protocol.c", VOICE / "voice_filter.c", VOICE / "voice_route.c"]
 INCLUDES = [ROOT / "src", ROOT / "src" / "port" / "coop" / "voice"]
 ENTRY_SOURCES = [ENTRY_DRIVER, VOICE / "voice.c", VOICE / "voice_protocol.c", VOICE / "voice_filter.c",
-                 VOICE / "voice_route.c"]
+                 VOICE / "voice_route.c", ROOT / "src" / "port" / "coop" / "game" / "key_state.c"]
 ENTRY_INCLUDES = [ROOT / "vfakes", ROOT / "src", ROOT / "src" / "port" / "coop" / "voice"]
 
 
@@ -45,13 +45,16 @@ def build(cc, folder, name, sources, includes):
     exe = folder / (name + (".exe" if sys.platform == "win32" else ""))
     source_args = [str(source) for source in sources]
     if Path(cc).stem.lower() == "cl":
+        libs = ["user32.lib"] if sys.platform == "win32" else []
         tries = [([cc, "/nologo", "/W3", "/Od", "/D_CRT_SECURE_NO_WARNINGS", "/DUSE_NETWORKING",
-                   *[f"/I{include}" for include in includes], *source_args, f"/Fe:{exe}"], "cl")]
+                   *[f"/I{include}" for include in includes], *source_args, f"/Fe:{exe}", *libs], "cl")]
     else:
         base = [cc, "-std=gnu11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-DUSE_NETWORKING"]
         for include in includes:
             base += ["-I", str(include)]
         base += [*source_args, "-o", str(exe), "-lm"]
+        if sys.platform == "win32":
+            base += ["-luser32"]  # key_state.c reads GetAsyncKeyState when the game window is in front
         tries = [(base + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"], "with ASan and UBSan"),
                  (base, "without sanitizers")]
     errors = ""

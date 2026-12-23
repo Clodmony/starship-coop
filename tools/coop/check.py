@@ -121,6 +121,10 @@ def main():
     if helper.returncode != 0:
         failures.append("tools/coop/open_net_server_test.py failed:\n  "
                         + "\n  ".join((helper.stdout + helper.stderr).strip().splitlines()))
+    accounts = run_tool("accounts_server_test.py")
+    if accounts.returncode != 0:
+        failures.append("tools/coop/accounts_server_test.py failed:\n  "
+                        + "\n  ".join((accounts.stdout + accounts.stderr).strip().splitlines()))
 
     # 8c. hash_check.py slots: its rule tells a leak from a burst or a set that ends by itself (#284, no game).
     slots = run_tool("hash_check.py", "slots", "--rule-test")
@@ -149,6 +153,12 @@ def main():
     if waits.returncode != 0:
         failures.append("tools/coop/replay_test_test.py failed:\n  "
                         + "\n  ".join((waits.stdout + waits.stderr).strip().splitlines()))
+
+    # 8f. ship_swap.py: the ship swap mod built from a made-up archive and read back (a stand-in, no build, no ROM).
+    swaps = run_tool("ship_swap_test.py")
+    if swaps.returncode != 0:
+        failures.append("tools/coop/ship_swap_test.py failed:\n  "
+                        + "\n  ".join((swaps.stdout + swaps.stderr).strip().splitlines()))
 
     # 9. Build folders: libultraship's archives belong to one build folder, or a second config shares them.
     cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")

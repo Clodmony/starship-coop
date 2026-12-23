@@ -103,6 +103,15 @@ bool CoopTestPad_LivePress(const char* button, bool pressed) {
     return false;
 }
 
+// SF64_COOP_TEST_VPAD: a virtual gamepad at rest, attached on the first frame; no port is written, so the game's own
+// controller path (and the split-screen pad hand-out) sees one connected gamepad.
+static void CoopTestPad_VpadOnGamePreUpdate(IEvent* event) {
+    (void) event;
+    if (sJoystick == NULL) {
+        CoopTestPad_Attach();
+    }
+}
+
 static void CoopTestPad_OnGamePreUpdate(IEvent* event) {
     s32 port;
 
@@ -141,6 +150,11 @@ void CoopTestPad_Init(void) {
     FILE* file;
 
     if ((path == NULL) || (path[0] == '\0')) {
+        const char* vpad = getenv("SF64_COOP_TEST_VPAD");
+
+        if ((vpad != NULL) && (vpad[0] != '\0')) {
+            REGISTER_LISTENER(GamePreUpdateEvent, CoopTestPad_VpadOnGamePreUpdate, EVENT_PRIORITY_NORMAL);
+        }
         return;
     }
     file = fopen(path, "r");

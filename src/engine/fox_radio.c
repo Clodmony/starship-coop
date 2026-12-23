@@ -20,7 +20,15 @@
 #include "assets/ast_zoness.h"
 #include "port/hooks/Events.h"
 #include "port/mods/PortEnhancements.h"
-#include "port/coop/game/team.h" // COOP: the wingman's bar of a human shows its share of a larger gauge
+#include "port/coop/game/team.h"      // COOP: the wingman's bar of a human shows its share of a larger gauge
+#include "port/coop/game/avatar.h"    // COOP: a player's own picture in the radio box
+#include "port/coop/game/names.h"     // COOP: a player's own name in the radio box and its text
+#include "port/coop/game/players.h"   // COOP: player count and characters
+#include "port/coop/game/radio_box.h" // COOP: test trace of what the radio box drew
+#include "port/coop/game/radio_text.h" // COOP: player names inside the radio text (follow-up item 2)
+#include "port/coop/game/ship_color.h" // COOP: player colors on the radio gauge
+
+void HUD_TeamShields_DrawTint(f32 xPos, f32 yPos, s32 arg2, const uint8_t* rgb, f32 scale);
 
 u16** gRadioMsgList;
 s32 gRadioMsgListIndex;
@@ -56,8 +64,86 @@ s32 func_radio_800BA7BC(u16* msg, s32 priority) {
     }
 }
 
+// COOP: player names inside the radio text (follow-up item 2). Only a human player with a typed name replaces a whole
+// word FOX, FALCO, SLIPPY or PEPPY. gRadioMsg stays the original message for the state machine, its timing, the voice
+// and the state hash; the longer named text is used only to draw (func_radio_800BB388), with sCoopRadioMap telling how
+// much of it to show for the original message's typed positions.
+static u16 sCoopRadioText[COOP_RADIO_TEXT_MAX];
+static s32 sCoopRadioMap[COOP_RADIO_TEXT_MAX];
+static u16* sCoopRadioSource;
+static s32 sCoopRadioOrigLen;
+static s32 sCoopRadioOutLen;
+static bool sCoopRadioTextOn;
+static f32 sCoopRadioScale = 1.0f;
+
+static void Radio_CoopText(u16* msg) {
+    static const RadioCharacterId kIds[4] = { RCID_FOX, RCID_FALCO, RCID_SLIPPY, RCID_PEPPY };
+    const char* names[4] = { NULL, NULL, NULL, NULL };
+    s32 i;
+
+    sCoopRadioSource = msg;
+    sCoopRadioTextOn = false;
+    sCoopRadioScale = 1.0f;
+    if (CVarGetInteger("gCoopPlayerNames", 1) == 0) {
+        CoopRadio_NoteText(false);
+        return;
+    }
+    for (i = 0; i < 4; i++) {
+        s32 player = CoopTeam_RadioPlayer((s32) kIds[i]);
+
+        if (player >= 0) {
+            const char* typed = CoopNames_Typed(player);
+
+            if ((typed != NULL) && (typed[0] != '\0')) {
+                names[i] = typed;
+            }
+        }
+    }
+    if ((names[0] == NULL) && (names[1] == NULL) && (names[2] == NULL) && (names[3] == NULL)) {
+        CoopRadio_NoteText(false);
+        return;
+    }
+    if (CoopRadioText_ReplaceNamesMapped(msg, names, sCoopRadioText, COOP_RADIO_TEXT_MAX, sCoopRadioMap,
+                                         COOP_RADIO_TEXT_MAX)) {
+        s32 count = 0;
+
+        while ((count < COOP_RADIO_TEXT_MAX) && (msg[count] != MSGCHAR_END)) {
+            count++;
+        }
+        sCoopRadioOrigLen = count;
+        count = 0;
+        while ((count < COOP_RADIO_TEXT_MAX) && (sCoopRadioText[count] != MSGCHAR_END)) {
+            count++;
+        }
+        sCoopRadioOutLen = count;
+        // An 8-character name can make a line wider than the radio box: shrink the named text to fit.
+        sCoopRadioScale = CoopRadioText_FitScale(sCoopRadioText, COOP_RADIO_TEXT_BOX_COLS);
+        sCoopRadioTextOn = true;
+        CoopRadio_NoteText(true);
+    } else {
+        CoopRadio_NoteText(false);
+    }
+}
+
+static u16* Radio_CoopDisplayMsg(void) {
+    return (sCoopRadioTextOn && (gRadioMsg == sCoopRadioSource)) ? sCoopRadioText : gRadioMsg;
+}
+
+static s32 Radio_CoopDisplayLen(s32 originalIndex) {
+    if (!sCoopRadioTextOn || (gRadioMsg != sCoopRadioSource) || (originalIndex <= 0)) {
+        return originalIndex;
+    }
+    if ((originalIndex >= sCoopRadioOrigLen) || (originalIndex >= COOP_RADIO_TEXT_MAX)) {
+        return sCoopRadioOutLen;
+    }
+    return sCoopRadioMap[originalIndex];
+}
+
+static f32 Radio_CoopDisplayScale(void) {
+    return (sCoopRadioTextOn && (gRadioMsg == sCoopRadioSource)) ? sCoopRadioScale : 1.0f;
+}
+
 void Radio_PlayMessage(u16* msg, RadioCharacterId character) {
-    TeamId teamId;
     s32 pad;
     s32 priority;
     msg = SEGMENTED_TO_VIRTUAL(msg);
@@ -79,19 +165,11 @@ void Radio_PlayMessage(u16* msg, RadioCharacterId character) {
     }
 
     if (gGameState == GSTATE_PLAY) {
-        if ((character == RCID_FALCO) || (character == RCID_SLIPPY) || (character == RCID_PEPPY)) {
-            if (character == RCID_FALCO) {
-                teamId = TEAM_ID_FALCO;
-            }
-            if (character == RCID_SLIPPY) {
-                teamId = TEAM_ID_SLIPPY;
-            }
-            if (character == RCID_PEPPY) {
-                teamId = TEAM_ID_PEPPY;
-            }
-            if ((gTeamShields[teamId] <= 0) && (gTeamShields[teamId] != -2)) {
-                return;
-            }
+        s32 teamId = CoopTeam_RadioTeam((s32) character);
+
+        // Only the wingmen (normal and red-alert lines): a down wingman's line does not play.
+        if ((teamId >= TEAM_ID_FALCO) && (gTeamShields[teamId] <= 0) && (gTeamShields[teamId] != -2)) {
+            return;
         }
     }
 
@@ -128,6 +206,7 @@ void Radio_PlayMessage(u16* msg, RadioCharacterId character) {
 
     gRadioMsgId = Message_IdFromPtr(msg);
     Audio_PlayVoice(gRadioMsgId);
+    Radio_CoopText(msg);
 }
 
 void Radio_CalculatePositions() {
@@ -196,6 +275,11 @@ void func_radio_800BAAE8(void) {
     u16* radioPortraitTex = NULL;
     s32 mirror;
     s32 i;
+    s32 coopPlayer;
+    u32 portraitWidth = 44;
+    u32 portraitHeight = 44;
+    f32 portraitScaleX = 1.0f;
+    f32 portraitScaleY;
     f32 sp38;
     f32 temp_fa0;
 
@@ -453,6 +537,24 @@ void func_radio_800BAAE8(void) {
             }
             break;
     }
+    // COOP: a human player's own picture replaces the character portrait, scaled to the same 44 x 44 box as the
+    // original portrait; while the line is on screen the picture flips with its squashed talking copy, as Fox's
+    // portrait does (avatar.h, picture_talk.h). Without a picture the character portrait stays as the fallback.
+    portraitScaleY = gRadioPortraitScaleY;
+    coopPlayer = CoopTeam_RadioPlayer((s32) gCurrentRadioPortrait);
+    if ((coopPlayer >= 0) && (CVarGetInteger("gCoopPlayerPictures", 1) != 0) && CoopAvatar_Has(coopPlayer)) {
+        const uint16_t* avatar = CoopAvatar_TexNow(coopPlayer);
+
+        if (avatar != NULL) {
+            radioPortraitTex = (u16*) avatar;
+            portraitWidth = COOP_AVATAR_SIZE;
+            portraitHeight = COOP_AVATAR_SIZE;
+            portraitScaleX = 44.0f / (f32) COOP_AVATAR_SIZE;
+            portraitScaleY = gRadioPortraitScaleY * portraitScaleX;
+            mirror = false;
+            CoopRadio_NotePortrait(coopPlayer); // COOP: test trace
+        }
+    }
     if ((radioPortraitTex != NULL) && (gRadioPortraitScaleY != 0.0f)) {
         temp_fa0 = (2.0f * gRadioPortraitScaleY) + gRadioPortraitPosY;
         if ((gRadioPortraitPosY + 20.0f) <= temp_fa0) {
@@ -466,13 +568,13 @@ void func_radio_800BAAE8(void) {
         gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 255, 255, 255);
 
         if (mirror) {
-            Lib_TextureRect_RGBA16_MirX(&gMasterDisp, radioPortraitTex, 44, 44, gRadioPortraitPosX,
+            Lib_TextureRect_RGBA16_MirX(&gMasterDisp, radioPortraitTex, portraitWidth, portraitHeight, gRadioPortraitPosX,
                                         gRadioPortraitPosY + 20.0f + sp38 + gRadioPortraitScaleY, 1.0f,
                                         gRadioPortraitScaleY);
         } else {
-            Lib_TextureRect_RGBA16(&gMasterDisp, radioPortraitTex, 44, 44, gRadioPortraitPosX,
-                                   gRadioPortraitPosY + 20.0f + sp38 + gRadioPortraitScaleY, 1.0f,
-                                   gRadioPortraitScaleY);
+            Lib_TextureRect_RGBA16(&gMasterDisp, radioPortraitTex, portraitWidth, portraitHeight, gRadioPortraitPosX,
+                                   gRadioPortraitPosY + 20.0f + sp38 + gRadioPortraitScaleY, portraitScaleX,
+                                   portraitScaleY);
         }
     }
 }
@@ -524,8 +626,9 @@ void func_radio_800BB388(void) {
 
     if (gRadioTextBoxScaleY == 1.3f) {
         RCP_SetupDL(&gMasterDisp, SETUPDL_85_OPTIONAL);
-        gMsgCharIsPrinting =
-            Message_DisplayText(&gMasterDisp, gRadioMsg, gRadioPrintPosX, gRadioPrintPosY, gRadioMsgCharIndex);
+        gMsgCharIsPrinting = Message_DisplayTextScaled(&gMasterDisp, Radio_CoopDisplayMsg(), gRadioPrintPosX,
+                                                       gRadioPrintPosY, Radio_CoopDisplayLen(gRadioMsgCharIndex),
+                                                       Radio_CoopDisplayScale());
     }
 }
 
@@ -539,6 +642,7 @@ void Radio_Draw(void) {
     RadioCharacterId radioCharId;
     u32 ret;
     s32 fakeTemp;
+    u16* nextMsg;
 
     if ((gPlayState == PLAY_PAUSE) && (gGameState != GSTATE_ENDING)) {
         return;
@@ -618,8 +722,10 @@ void Radio_Draw(void) {
         case 32:
             if (Audio_GetCurrentVoice() == 0) {
                 gRadioMsgListIndex++;
-                gRadioMsg = SEGMENTED_TO_VIRTUAL(gRadioMsgList[gRadioMsgListIndex]);
-                Audio_PlayVoice(Message_IdFromPtr(gRadioMsg));
+                nextMsg = SEGMENTED_TO_VIRTUAL(gRadioMsgList[gRadioMsgListIndex]);
+                Audio_PlayVoice(Message_IdFromPtr(nextMsg));
+                gRadioMsg = nextMsg;
+                Radio_CoopText(nextMsg);
                 gRadioMsgCharIndex = 0;
                 sRadioCheckMouthFlag = 0;
                 gRadioStateTimer = 80;
@@ -733,16 +839,9 @@ void Radio_Draw(void) {
 
         radioCharId = (s32) gRadioMsgRadioId;
 
-        if (((radioCharId == RCID_FALCO) || (radioCharId == RCID_SLIPPY)) || (radioCharId == RCID_PEPPY)) {
-            if (radioCharId == RCID_FALCO) {
-                idx = TEAM_ID_FALCO;
-            }
-            if (radioCharId == RCID_SLIPPY) {
-                idx = TEAM_ID_SLIPPY;
-            }
-            if (radioCharId == RCID_PEPPY) {
-                idx = TEAM_ID_PEPPY;
-            }
+        // COOP: the wingman's gauge and DOWN mark show for red-alert lines too (follow-up 3).
+        idx = CoopTeam_RadioTeam(radioCharId);
+        if (idx >= TEAM_ID_FALCO) {
             if ((gTeamShields[idx] <= 0) && (gGameFrameCount & 4) && (gTeamShields[idx] != -2) &&
                 (gCurrentRadioPortrait != RCID_STATIC) && (gCurrentRadioPortrait != RCID_STATIC + 1) &&
                 (gCurrentRadioPortrait != RCID_1000)) {
@@ -757,11 +856,16 @@ void Radio_Draw(void) {
             }
             if (((gCurrentRadioPortrait != RCID_STATIC) && (gCurrentRadioPortrait != RCID_STATIC + 1)) &&
                 (gCurrentRadioPortrait != RCID_1000)) {
-                if (CVarGetInteger("gRadioCommBox.expand", 0) == 1) {
-                    HUD_TeamShields_Draw(OTRGetRectDimensionFromLeftEdgeOverride(22.0f), 165.0f,
-                                         CoopTeam_DisplayShields(idx)); // COOP: as the status rows
-                } else {
-                    HUD_TeamShields_Draw(22.0f, 165.0f, CoopTeam_DisplayShields(idx)); // COOP
+                {
+                    const s32 coopPlayer = CoopTeam_Player(idx);
+                    const uint8_t* rgb = (coopPlayer >= 0) ? CoopShipColor_PlayerRgb(coopPlayer) : NULL;
+
+                    if (CVarGetInteger("gRadioCommBox.expand", 0) == 1) {
+                        HUD_TeamShields_DrawTint(OTRGetRectDimensionFromLeftEdgeOverride(22.0f), 165.0f,
+                                                 CoopTeam_DisplayShields(idx), rgb, 1.0f); // COOP: as the status rows
+                    } else {
+                        HUD_TeamShields_DrawTint(22.0f, 165.0f, CoopTeam_DisplayShields(idx), rgb, 1.0f); // COOP
+                    }
                 }
             }
         }

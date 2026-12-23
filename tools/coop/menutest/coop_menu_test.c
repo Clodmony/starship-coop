@@ -23,7 +23,11 @@
 #include "port/coop/session/session.h"
 #include "port/coop/chat/chat.h"
 #include "port/coop/game/balance.h"
+#include "port/coop/game/modes.h"
 #include "port/coop/game/names.h"
+#include "port/coop/game/rules.h"
+#include "port/coop/game/ship_color.h"
+#include "port/coop/game/ship_model.h"
 #include "port/coop/session/sim_cvars.h"
 #include "port/coop/ui/lobby.h"
 #include "port/coop/ui/menu.h"
@@ -338,6 +342,7 @@ static struct {
     char infoWhy[COOP_MENU_LINE_SIZE];
     int hostState; // what steamHost reports when it fails
     char hostWhy[COOP_MENU_LINE_SIZE];
+    bool hostFriendsOnly; // the friendsOnly flag the last steamHost call was given
     int connectState; // what steamConnect reports when it fails
     char connectWhy[COOP_MENU_LINE_SIZE];
     char lastHostId[COOP_MENU_STEAM_ID_SIZE]; // the host ID steamConnect was given
@@ -353,6 +358,22 @@ static struct {
     char joinLobbyId[COOP_MENU_STEAM_LOBBY_SIZE]; // the last lobby ID steamJoinLobby was given
     char joinLobbyHost[COOP_MENU_STEAM_ID_SIZE];
     char joinLobbyWhy[COOP_MENU_LINE_SIZE];
+    int findCalls;
+    char findName[COOP_MENU_STEAM_NAME_SIZE]; // the last host name steamFindHost was given
+    int findBusyCalls; // calls that report "still looking" before the answer
+    int findResult; // 1 host found, 2 failed: what steamFindHost reports after the busy calls
+    char findHostId[COOP_MENU_STEAM_ID_SIZE];
+    char findHostName[COOP_MENU_STEAM_NAME_SIZE];
+    char findWhy[COOP_MENU_LINE_SIZE];
+    int lobbyListCalls;
+    int lobbyListBusyCalls; // calls that report "still looking" before the answer
+    int lobbyListResult; // 1 the list is in, 2 failed: what steamLobbies reports after the busy calls
+    CoopMenuPublicGame lobbyGames[COOP_MENU_PUBLIC_GAMES_MAX];
+    int lobbyGameCount;
+    char lobbyListWhy[COOP_MENU_LINE_SIZE];
+    int lobbyWatchCalls;
+    int lobbyWatchResult; // 0 nothing, 1 changed (lobbyGames), 2 failed with lobbyWatchWhy: what steamLobbiesWatch reports
+    char lobbyWatchWhy[COOP_MENU_LINE_SIZE];
     char infoName[COOP_MENU_STEAM_NAME_SIZE]; // this player's Steam name, when Steam is OK
     char hostName[COOP_MENU_STEAM_NAME_SIZE]; // the host's Steam name steamConnect reports
     int presenceCalls;
@@ -371,6 +392,7 @@ static struct {
     char presenceServer[COOP_MENU_ADDRESS_SIZE];
     uint16_t presencePort;
     char presenceRoom[COOP_MENU_OPENNET_ROOM_SIZE];
+    int presenceRoomPlayers; // players steamOpenNetPresence was told
 } sSteam;
 
 static void Sim_FillSteam(CoopMenuSteamInfo* out, int state, const char* id, const char* why) {
@@ -392,8 +414,9 @@ static void Sim_SteamInfo(CoopMenuSteamInfo* out) {
     Sim_FillSteam(out, sSteam.infoState, sSteam.infoState == COOP_MENU_STEAM_OK ? sSteam.infoId : "", sSteam.infoWhy);
 }
 
-static CoopTransport* Sim_SteamHost(CoopMenuSteamInfo* out, const CoopNetConfig* config) {
+static CoopTransport* Sim_SteamHost(CoopMenuSteamInfo* out, bool friendsOnly, const CoopNetConfig* config) {
     sSteam.hostCalls++;
+    sSteam.hostFriendsOnly = friendsOnly;
     if (sSteam.hostState != COOP_MENU_STEAM_OK) {
         Sim_FillSteam(out, sSteam.hostState, "", sSteam.hostWhy);
         return NULL;
@@ -461,6 +484,95 @@ static int Sim_SteamJoinLobby(const char* lobbyId, char* hostId, size_t hostIdSi
     return sSteam.joinLobbyResult;
 }
 
+// Steam setup lookup by host name: 0 while findBusyCalls lasts, then findResult (1 host named, 2 failed with findWhy).
+static int Sim_SteamFindHost(const char* name, char* hostId, size_t hostIdSize, char* hostName, size_t hostNameSize,
+                             char* why, size_t whySize) {
+    sSteam.findCalls++;
+    snprintf(sSteam.findName, sizeof(sSteam.findName), "%s", name != NULL ? name : "");
+    if ((hostId != NULL) && (hostIdSize > 0)) {
+        hostId[0] = '\0';
+    }
+    if ((hostName != NULL) && (hostNameSize > 0)) {
+        hostName[0] = '\0';
+    }
+    if (whySize > 0) {
+        why[0] = '\0';
+    }
+    if (sSteam.findBusyCalls > 0) {
+        sSteam.findBusyCalls--;
+        return 0;
+    }
+    if (sSteam.findResult == 1) {
+        snprintf(hostId, hostIdSize, "%s", sSteam.findHostId);
+        if (hostNameSize > 0) {
+            snprintf(hostName, hostNameSize, "%s", sSteam.findHostName);
+        }
+    } else if (sSteam.findResult == 2) {
+        snprintf(why, whySize, "%s", sSteam.findWhy);
+    }
+    return sSteam.findResult;
+}
+
+// The public games list: 0 while lobbyListBusyCalls lasts, then lobbyListResult (1 the list is in with lobbyGameCount
+// games, 2 failed with lobbyListWhy).
+static int Sim_SteamLobbies(CoopMenuPublicGame* out, int max, int* count, char* why, size_t whySize) {
+    int n;
+
+    sSteam.lobbyListCalls++;
+    if (count != NULL) {
+        *count = 0;
+    }
+    if ((why != NULL) && (whySize > 0)) {
+        why[0] = '\0';
+    }
+    if (sSteam.lobbyListBusyCalls > 0) {
+        sSteam.lobbyListBusyCalls--;
+        return 0;
+    }
+    if (sSteam.lobbyListResult == 1) {
+        n = (sSteam.lobbyGameCount < max) ? sSteam.lobbyGameCount : max;
+        if ((out != NULL) && (n > 0)) {
+            memcpy(out, sSteam.lobbyGames, (size_t) n * sizeof(*out));
+        }
+        if (count != NULL) {
+            *count = n;
+        }
+    } else if (sSteam.lobbyListResult == 2) {
+        if (whySize > 0) {
+            snprintf(why, whySize, "%s", sSteam.lobbyListWhy);
+        }
+    }
+    return sSteam.lobbyListResult;
+}
+
+// Live updates of the public games list: lobbyWatchResult (0 nothing, 1 the list changed with lobbyGameCount games
+// in lobbyGames, 2 failed with lobbyWatchWhy).
+static int Sim_SteamLobbiesWatch(CoopMenuPublicGame* out, int max, int* count, char* why, size_t whySize) {
+    int n;
+
+    sSteam.lobbyWatchCalls++;
+    if (count != NULL) {
+        *count = 0;
+    }
+    if ((why != NULL) && (whySize > 0)) {
+        why[0] = '\0';
+    }
+    if (sSteam.lobbyWatchResult == 1) {
+        n = (sSteam.lobbyGameCount < max) ? sSteam.lobbyGameCount : max;
+        if ((out != NULL) && (n > 0)) {
+            memcpy(out, sSteam.lobbyGames, (size_t) n * sizeof(*out));
+        }
+        if (count != NULL) {
+            *count = n;
+        }
+    } else if (sSteam.lobbyWatchResult == 2) {
+        if (whySize > 0) {
+            snprintf(why, whySize, "%s", sSteam.lobbyWatchWhy);
+        }
+    }
+    return sSteam.lobbyWatchResult;
+}
+
 // What the menu tells Steam about the session for the friends list and lobby data: who hosts, and how many players.
 static void Sim_SteamPresence(bool hosting, int players) {
     sSteam.presenceCalls++;
@@ -499,8 +611,9 @@ static bool Sim_SteamHandoff(char* server, size_t serverSize, uint16_t* port, ch
     return true;
 }
 
-static void Sim_SteamOpenNetPresence(const char* server, uint16_t port, const char* room) {
+static void Sim_SteamOpenNetPresence(const char* server, uint16_t port, const char* room, int players) {
     sSteam.presenceCalls++;
+    sSteam.presenceRoomPlayers = players;
     if ((server == NULL) || (room == NULL) || (room[0] == 0)) {
         sSteam.presenceServer[0] = 0;
         sSteam.presencePort = 0;
@@ -520,7 +633,10 @@ static const CoopMenuBackend sSimBackend = { Sim_Host,       Sim_Connect,       
                                              Sim_RelayJoinState, Sim_SteamInfo, Sim_SteamHost, Sim_SteamConnect,
                                              Sim_SteamInvite, Sim_SteamJoinRequest, Sim_SteamJoinLobby,
                                              Sim_SteamPresence, Sim_HostOpenNet, Sim_ConnectOpenNet,
-                                             Sim_OpenNetState, Sim_OpenNetRoom };
+                                             Sim_OpenNetState, Sim_OpenNetRoom, NULL,
+                                             NULL, NULL, NULL, NULL,
+                                             NULL, NULL, NULL, NULL, Sim_SteamFindHost, Sim_SteamLobbies,
+                                             Sim_SteamLobbiesWatch };
 
 // A backend with the Steam controls but without the Steam friends calls: no Invite friends, no polling, no lobby join.
 static const CoopMenuBackend sNoSteamFriendsBackend = { Sim_Host,           Sim_Connect,        Sim_Port,
@@ -3039,7 +3155,7 @@ static void Test_OpenNetErrors(void) {
 static CoopLobby sLobbies[MENUS];
 
 static void Lobby_See(const CoopLobby* lobby, const CoopMenu* m, CoopLobbyView* out) {
-    CoopMenuView menuView;
+    static CoopMenuView menuView; // static: Test_Lobby inlines this call site, so a stack copy would be taken many times
 
     CoopMenu_View(m, &menuView);
     CoopLobby_View(lobby, &menuView, out);
@@ -3156,7 +3272,7 @@ static void Test_Lobby(void) {
     Lobby_See(&sLobbies[0], HOST, &lv);
     Lobby_Check(&lv);
     EXPECT(strcmp(lv.version, "CO-OP ABCDEF12") == 0, "the lobby's build line");
-    EXPECT(strcmp(lv.updateHint, "UPDATES: CO-OP WINDOW - F1") == 0, "the lobby's update hint");
+    EXPECT(strcmp(lv.updateHint, "F1: UPDATES") == 0, "the lobby's update hint");
     CoopLobby_SetVersion("abcdef123456", "v0.1.0-coop-alpha1");
     Lobby_See(&sLobbies[0], HOST, &lv);
     EXPECT(strcmp(lv.version, "CO-OP V0.1.0-A1") == 0, "the lobby's release line");
@@ -3164,41 +3280,45 @@ static void Test_Lobby(void) {
     Lobby_See(&sLobbies[0], HOST, &lv);
     EXPECT(lv.host, "the host is not named host");
     EXPECT(lv.playerLines == 1, "the host alone does not show one player");
-    Expect_Has(lv.players[0], "P1 YOU: CAPTAIN - FOX - STANDARD", "the host's player line");
+    Expect_Has(lv.players[0], "P1 YOU HOST: CAPTAIN-FOX-ARW-STD", "the host's player line");
     Lobby_JoinLines(lv.status, lv.statusLines, joined, sizeof(joined));
     EXPECT(strcmp(joined, "HOSTING ON PORT 45000 1 OF 4 PLAYERS.") == 0,
            "the host's status wrapped with split words");
-    EXPECT(lv.rowCount == 3, "the host alone has no Start, Ship color and Leave rows");
+    EXPECT(lv.rowCount == 4, "the host alone has no Start, Ship, Ship color and Leave rows");
     EXPECT(lv.rows[0].kind == COOP_LOBBY_ROW_START && lv.rows[0].enabled, "the host alone cannot start");
+    EXPECT(CoopLobby_StartRow(&lv) == 0, "the host's enabled Start row is not found");
     EXPECT(strcmp(lv.rows[0].label, "START THE LEVEL") == 0, "the Start row label");
-    EXPECT(lv.rows[1].kind == COOP_LOBBY_ROW_SHIP && strcmp(lv.rows[1].label, "SHIP COLOR: STANDARD") == 0,
+    EXPECT(lv.rows[1].kind == COOP_LOBBY_ROW_SHIP_MODEL && strcmp(lv.rows[1].label, "SHIP: ARWING") == 0,
+           "the host's ship row");
+    EXPECT(lv.rows[2].kind == COOP_LOBBY_ROW_SHIP && strcmp(lv.rows[2].label, "SHIP COLOR: STANDARD") == 0,
            "the host's ship color row");
-    EXPECT(lv.rows[2].kind == COOP_LOBBY_ROW_LEAVE && lv.rows[2].enabled, "the host has no Leave row");
+    EXPECT(lv.rows[3].kind == COOP_LOBBY_ROW_LEAVE && lv.rows[3].enabled, "the host has no Leave row");
     EXPECT(lv.selected == 0, "the host starts on another row");
 
     // A row click selects the row and confirms it, like Down or the mouse on the RmlUi lobby.
-    CoopLobby_Choose(&sLobbies[0], HOST, 1);
+    CoopLobby_Choose(&sLobbies[0], HOST, 2);
     Run(500);
     CoopLobby_Choose(&sLobbies[0], HOST, 99);
     Lobby_See(&sLobbies[0], HOST, &lv);
-    EXPECT(lv.selected == 1 && strcmp(lv.rows[1].label, "SHIP COLOR: CRIMSON") == 0,
+    EXPECT(lv.selected == 2 && strcmp(lv.rows[2].label, "SHIP COLOR: CRIMSON") == 0,
            "Choose on Ship color did not select and cycle the scheme");
-    CoopLobby_Choose(&sLobbies[0], HOST, 1);
+    CoopLobby_Choose(&sLobbies[0], HOST, 2);
     Run(500);
     Lobby_See(&sLobbies[0], HOST, &lv);
-    EXPECT(lv.selected == 1 && strcmp(lv.rows[1].label, "SHIP COLOR: GOLD") == 0,
+    EXPECT(lv.selected == 2 && strcmp(lv.rows[2].label, "SHIP COLOR: GOLD") == 0,
            "the second Choose on Ship color did not move to the next scheme");
     CoopMenu_SetShip(HOST, COOP_SHIP_SCHEME_DEFAULT);
     Run(500);
     Lobby_See(&sLobbies[0], HOST, &lv);
-    EXPECT(strcmp(lv.rows[1].label, "SHIP COLOR: STANDARD") == 0, "the host's ship color did not reset");
+    EXPECT(strcmp(lv.rows[2].label, "SHIP COLOR: STANDARD") == 0, "the host's ship color did not reset");
     CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_UP);
     Lobby_See(&sLobbies[0], HOST, &lv);
-    EXPECT(lv.selected == 0, "Up after Choose did not return to Start");
+    EXPECT(lv.selected == 1, "Up after Choose did not return to Ship");
+    CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_UP);
     CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_LEFT);
     CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_RIGHT);
     Lobby_See(&sLobbies[0], HOST, &lv);
-    EXPECT(strcmp(lv.rows[1].label, "SHIP COLOR: STANDARD") == 0,
+    EXPECT(lv.selected == 0 && strcmp(lv.rows[2].label, "SHIP COLOR: STANDARD") == 0,
            "Left or Right changed the ship color while Start was selected");
 
     // A client on the way in: status and Leave only.
@@ -3206,9 +3326,9 @@ static void Test_Lobby(void) {
     Lobby_See(&sLobbies[1], A, &lv);
     Lobby_Check(&lv);
     EXPECT(!lv.host, "a connecting client is named host");
-    EXPECT(lv.rowCount == 2 && lv.rows[0].kind == COOP_LOBBY_ROW_SHIP &&
-               lv.rows[1].kind == COOP_LOBBY_ROW_LEAVE,
-           "a connecting client gets more than Ship color and Leave");
+    EXPECT(lv.rowCount == 3 && lv.rows[0].kind == COOP_LOBBY_ROW_SHIP_MODEL &&
+               lv.rows[1].kind == COOP_LOBBY_ROW_SHIP && lv.rows[2].kind == COOP_LOBBY_ROW_LEAVE,
+           "a connecting client gets more than Ship, Ship color and Leave");
     EXPECT(Lobby_Lines_Have(lv.status, lv.statusLines, "CONNECTING"), "a connecting client does not show the status");
     Run(500);
     EXPECT(View(A)->phase == COOP_MENU_JOINED, "the client did not get in");
@@ -3224,22 +3344,22 @@ static void Test_Lobby(void) {
     Lobby_See(&sLobbies[0], HOST, &lv);
     EXPECT(lv.ships[0] == 4 && lv.ships[1] == 2 && lv.ships[2] == 0,
            "the lobby view does not carry each player's ship color");
-    EXPECT(strcmp(lv.rows[1].label, "SHIP COLOR: AZURE") == 0, "the host's own ship color row");
-    Expect_Has(lv.players[0], "P1 YOU: CAPTAIN - FOX - AZURE", "the host's player line with a ship color");
+    EXPECT(strcmp(lv.rows[2].label, "SHIP COLOR: AZURE") == 0, "the host's own ship color row");
+    Expect_Has(lv.players[0], "P1 YOU HOST: CAPTAIN-FOX-ARW-AZR", "the host's player line with a ship color");
     EXPECT(View(HOST)->players[1].ship == 2 && View(HOST)->shipScheme == 4, "the host does not see the ships");
     Lobby_See(&sLobbies[1], A, &lv);
-    Expect_Has(lv.players[0], "P1: CAPTAIN - FOX - AZURE", "player 2's line for the host");
+    Expect_Has(lv.players[0], "P1 HOST: CAPTAIN-FOX-ARW-AZR", "player 2's line for the host");
     EXPECT(View(A)->players[0].ship == 4 && View(A)->players[1].ship == 2 && View(A)->shipScheme == 2,
            "player 2 does not see the ships");
 
     Lobby_See(&sLobbies[0], HOST, &lv);
     Lobby_Check(&lv);
     EXPECT(lv.playerLines == 3, "the host does not show three players");
-    Expect_Has(lv.players[1], "P2: SAM!-NO CHARACTER YET-GLD", "player 2's tight line before a pick");
-    Expect_Has(lv.players[2], "P3: BUZZ-NO CHARACTER YET-STD", "player 3's tight line before a pick");
+    Expect_Has(lv.players[1], "P2: SAM! - NONE - ARW - GLD", "player 2's short line before a pick");
+    Expect_Has(lv.players[2], "P3: BUZZ - NONE - ARW - STD", "player 3's short line before a pick");
     EXPECT(!lv.rows[0].enabled, "the host can start while players have no character");
     Lobby_JoinLines(lv.hint, lv.hintLines, joined, sizeof(joined));
-    EXPECT(strcmp(joined, "EVERY PLAYER HAS TO CHOOSE A CHARACTER FIRST.") == 0,
+    EXPECT(strcmp(joined, "CHOOSE A CHARACTER FIRST.") == 0,
            "the host hint about unpicked players wrapped with split words");
     CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_CONFIRM); // on the disabled Start row
     CoopLobby_Choose(&sLobbies[0], HOST, 0);
@@ -3249,18 +3369,20 @@ static void Test_Lobby(void) {
     Lobby_See(&sLobbies[0], HOST, &lv);
     EXPECT(lv.selected == 0, "Choose on the disabled Start row did not select it");
 
-    // A client's rows: three wingmen, Ship color and Leave. Up and Down stop at the ends.
+    // A client's rows: three wingmen, Ship, Ship color and Leave. Up and Down stop at the ends.
     Lobby_See(&sLobbies[1], A, &lv);
     Lobby_Check(&lv);
-    EXPECT(lv.showChoiceHeading, "the client does not get the character heading");
-    EXPECT(lv.rowCount == 5, "the client has no three choices, Ship color and Leave");
+    EXPECT(lv.rowCount == 6, "the client has no three choices, Ship, Ship color and Leave");
+    EXPECT(CoopLobby_StartRow(&lv) == -1, "a client's lobby has a Start row");
     EXPECT(lv.rows[0].kind == COOP_LOBBY_ROW_CHOICE && lv.rows[0].character == FALCO, "the Falco row");
     EXPECT(lv.rows[0].enabled && !lv.rows[0].current, "the free Falco row is not free");
     EXPECT(strcmp(lv.rows[0].label, "FALCO") == 0, "the Falco row label");
     EXPECT(lv.rows[1].character == SLIPPY && lv.rows[2].character == PEPPY, "the other wingmen rows");
-    EXPECT(lv.rows[3].kind == COOP_LOBBY_ROW_SHIP && strcmp(lv.rows[3].label, "SHIP COLOR: GOLD") == 0,
+    EXPECT(lv.rows[3].kind == COOP_LOBBY_ROW_SHIP_MODEL && strcmp(lv.rows[3].label, "SHIP: ARWING") == 0,
+           "the client's ship row");
+    EXPECT(lv.rows[4].kind == COOP_LOBBY_ROW_SHIP && strcmp(lv.rows[4].label, "SHIP COLOR: GOLD") == 0,
            "the client's ship color row");
-    EXPECT(lv.rows[4].kind == COOP_LOBBY_ROW_LEAVE && lv.rows[4].enabled, "the client has no Leave row");
+    EXPECT(lv.rows[5].kind == COOP_LOBBY_ROW_LEAVE && lv.rows[5].enabled, "the client has no Leave row");
     Lobby_JoinLines(lv.hint, lv.hintLines, joined, sizeof(joined));
     EXPECT(strcmp(joined, "WAITING FOR THE HOST TO START THE LEVEL.") == 0, "the client hint wrapped with split words");
     EXPECT(lv.selected == 0, "the client starts on another row");
@@ -3273,45 +3395,53 @@ static void Test_Lobby(void) {
     EXPECT(lv.selected == 1 && lv.rows[1].character == SLIPPY, "Down did not move to Slippy");
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
     Lobby_See(&sLobbies[1], A, &lv);
-    EXPECT(lv.selected == 3 && lv.rows[3].kind == COOP_LOBBY_ROW_SHIP, "Down did not reach Ship color");
+    EXPECT(lv.selected == 4 && lv.rows[4].kind == COOP_LOBBY_ROW_SHIP, "Down did not reach Ship color");
     // A on Ship color cycles to the next preset and every game sees it.
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_CONFIRM);
     Run(500);
     Lobby_See(&sLobbies[1], A, &lv);
-    EXPECT(lv.rows[3].kind == COOP_LOBBY_ROW_SHIP && strcmp(lv.rows[3].label, "SHIP COLOR: EMERALD") == 0,
+    EXPECT(lv.rows[4].kind == COOP_LOBBY_ROW_SHIP && strcmp(lv.rows[4].label, "SHIP COLOR: EMERALD") == 0,
            "A did not cycle the ship color");
     // Left and Right cycle the Ship color row backward and forward, wrapping at Standard; they do nothing elsewhere.
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_LEFT);
     Lobby_See(&sLobbies[1], A, &lv);
-    EXPECT(strcmp(lv.rows[3].label, "SHIP COLOR: GOLD") == 0, "Left did not move Emerald to Gold");
+    EXPECT(strcmp(lv.rows[4].label, "SHIP COLOR: GOLD") == 0, "Left did not move Emerald to Gold");
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_LEFT);
     Lobby_See(&sLobbies[1], A, &lv);
-    EXPECT(strcmp(lv.rows[3].label, "SHIP COLOR: CRIMSON") == 0, "Left did not move Gold to Crimson");
+    EXPECT(strcmp(lv.rows[4].label, "SHIP COLOR: CRIMSON") == 0, "Left did not move Gold to Crimson");
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_LEFT);
     Lobby_See(&sLobbies[1], A, &lv);
-    EXPECT(strcmp(lv.rows[3].label, "SHIP COLOR: STANDARD") == 0, "Left did not move Crimson to Standard");
+    EXPECT(strcmp(lv.rows[4].label, "SHIP COLOR: STANDARD") == 0, "Left did not move Crimson to Standard");
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_LEFT);
     Lobby_See(&sLobbies[1], A, &lv);
-    EXPECT(strcmp(lv.rows[3].label, "SHIP COLOR: ROSE") == 0, "Left did not wrap Standard to Rose");
+    EXPECT(strcmp(lv.rows[4].label, "SHIP COLOR: ROSE") == 0, "Left did not wrap Standard to Rose");
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_LEFT);
+    Lobby_See(&sLobbies[1], A, &lv);
+    EXPECT(strcmp(lv.rows[4].label, "SHIP COLOR: TEAL") == 0, "Left did not move Rose to Teal");
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_RIGHT);
     Lobby_See(&sLobbies[1], A, &lv);
-    EXPECT(strcmp(lv.rows[3].label, "SHIP COLOR: STANDARD") == 0, "Right did not wrap Rose to Standard");
+    EXPECT(strcmp(lv.rows[4].label, "SHIP COLOR: ROSE") == 0, "Right did not move Teal to Rose");
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_RIGHT);
+    Lobby_See(&sLobbies[1], A, &lv);
+    EXPECT(strcmp(lv.rows[4].label, "SHIP COLOR: STANDARD") == 0, "Right did not wrap Rose to Standard");
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_RIGHT);
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_RIGHT);
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_RIGHT);
     Run(500);
     Lobby_See(&sLobbies[1], A, &lv);
-    EXPECT(strcmp(lv.rows[3].label, "SHIP COLOR: EMERALD") == 0,
+    EXPECT(strcmp(lv.rows[4].label, "SHIP COLOR: EMERALD") == 0,
            "Right did not move Standard to Crimson, Gold and Emerald");
     Lobby_See(&sLobbies[0], HOST, &lv);
-    Expect_Has(lv.players[1], "P2: SAM!-NO CHARACTER YET-EMR", "the host did not see player 2's new color");
+    Expect_Has(lv.players[1], "P2: SAM! - NONE - ARW - EMR", "the host did not see player 2's new color");
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
     Lobby_See(&sLobbies[1], A, &lv);
-    EXPECT(lv.selected == 4 && lv.rows[4].kind == COOP_LOBBY_ROW_LEAVE, "Down did not reach Leave");
+    EXPECT(lv.selected == 5 && lv.rows[5].kind == COOP_LOBBY_ROW_LEAVE, "Down did not reach Leave");
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
     Lobby_See(&sLobbies[1], A, &lv);
-    EXPECT(lv.selected == 4, "Down moved past the last row");
+    EXPECT(lv.selected == 5, "Down moved past the last row");
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_UP);
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_UP);
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_UP);
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_UP);
@@ -3326,7 +3456,7 @@ static void Test_Lobby(void) {
     Lobby_Check(&lv);
     EXPECT(lv.rows[0].current && !lv.rows[0].enabled, "the picked character is not marked as ours and disabled");
     EXPECT(strcmp(lv.rows[0].label, "FALCO YOU") == 0, "our picked row label");
-    Expect_Has(lv.players[1], "P2 YOU: SAM! - FALCO - EMERALD", "the client's own line with a character");
+    Expect_Has(lv.players[1], "P2 YOU: SAM! - FALCO - ARWING - EMR", "the client's own line with a character");
     EXPECT(lv.rows[1].enabled && lv.rows[2].enabled, "another wingman was disabled by our pick");
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_START);
     Run(100);
@@ -3374,8 +3504,9 @@ static void Test_Lobby(void) {
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
     Lobby_See(&sLobbies[1], A, &lv);
-    EXPECT(lv.selected == 4 && lv.rows[4].kind == COOP_LOBBY_ROW_LEAVE, "Leave is not the fifth row");
+    EXPECT(lv.selected == 5 && lv.rows[5].kind == COOP_LOBBY_ROW_LEAVE, "Leave is not the last row");
     CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_CONFIRM);
     EXPECT(sLobbies[1].selected == 0, "Leave did not put the selection back to the top");
     Run(500);
@@ -3390,11 +3521,393 @@ static void Test_Lobby(void) {
     // The host's Leave row ends hosting.
     CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_DOWN);
     CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_DOWN);
+    CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_DOWN);
     Lobby_See(&sLobbies[0], HOST, &lv);
-    EXPECT(lv.selected == 2 && lv.rows[2].kind == COOP_LOBBY_ROW_LEAVE, "the host's third row is not Leave");
+    EXPECT(lv.selected == 3 && lv.rows[3].kind == COOP_LOBBY_ROW_LEAVE, "the host's last row is not Leave");
     CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_CONFIRM);
     EXPECT(View(HOST)->phase == COOP_MENU_IDLE, "the host's Leave row did not end hosting");
     Menus_Close();
+}
+
+// ---- Lobby extras: room rows, rules, ready check, room info, event line, pictures and chat ----
+
+static int32_t sFakeMode;
+static int32_t sFakeLevel;
+
+static int32_t Fake_ModeCount(void) {
+    return 3;
+}
+
+static const char* Fake_ModeName(int32_t index) {
+    static const char* const names[3] = { "Campaign", "Endless survival", "Boss Rush" };
+
+    return ((index >= 0) && (index < 3)) ? names[index] : "";
+}
+
+static int32_t Fake_Mode(void) {
+    return sFakeMode;
+}
+
+static void Fake_SetMode(int32_t index) {
+    if ((index >= 0) && (index < 3)) {
+        sFakeMode = index;
+    }
+}
+
+static int32_t Fake_LevelCount(void) {
+    return 3;
+}
+
+static const char* Fake_LevelName(int32_t index) {
+    static const char* const names[3] = { "Corneria", "Aquas", "Venom 2" };
+
+    return ((index >= 0) && (index < 3)) ? names[index] : "";
+}
+
+static int32_t Fake_LevelIndex(void) {
+    return sFakeLevel;
+}
+
+static void Fake_SetLevel(int32_t index) {
+    if ((index >= 0) && (index < 3)) {
+        sFakeLevel = index;
+    }
+}
+
+static const CoopLobbyRoomApi sFakeRoomApi = { Fake_ModeCount, Fake_ModeName,   Fake_Mode,       Fake_SetMode,
+                                               Fake_LevelCount, Fake_LevelName, Fake_LevelIndex, Fake_SetLevel };
+
+static void Test_LobbyExtras(void) {
+    CoopLobbyView lv;
+    CoopMenuView mv;
+    CoopRoomInfo info;
+    CoopRoomInfo got;
+    CoopChat chat;
+    char joined[COOP_SESSION_TEXT];
+    uint32_t now;
+    int i;
+
+    sScenario = "lobby_extras";
+    sFakeMode = 0;
+    sFakeLevel = 0;
+    Menus_Init(20);
+    for (i = 0; i < MENUS; i++) {
+        CoopLobby_Reset(&sLobbies[i]);
+    }
+    CoopLobby_SetRoomApi(&sFakeRoomApi);
+
+    // Host alone: Start, Mode, Start level, Ship, Ship color and Leave; the rules line; its own line says HOST.
+    CoopMenu_SetName(HOST, "Captain");
+    Start_Host();
+    Run(500);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    Lobby_Check(&lv);
+    EXPECT(lv.rowCount == 6, "the host's lobby with room choices does not have six rows");
+    EXPECT(lv.rows[0].kind == COOP_LOBBY_ROW_START && lv.rows[1].kind == COOP_LOBBY_ROW_MODE &&
+               lv.rows[2].kind == COOP_LOBBY_ROW_LEVEL && lv.rows[3].kind == COOP_LOBBY_ROW_SHIP_MODEL &&
+               lv.rows[4].kind == COOP_LOBBY_ROW_SHIP && lv.rows[5].kind == COOP_LOBBY_ROW_LEAVE,
+           "the host's room rows are not Start, Mode, Start level, Ship, Ship color and Leave");
+    EXPECT(strcmp(lv.rows[1].label, "MODE: CAMPAIGN") == 0, "the Mode row label");
+    EXPECT(strcmp(lv.rows[2].label, "START LEVEL: CORNERIA") == 0, "the Start level row label");
+    EXPECT(lv.ruleLines > 0, "the host's lobby shows no rules");
+    Lobby_JoinLines(lv.rules, lv.ruleLines, joined, sizeof(joined));
+    Expect_Has(joined, "ORIGINAL - SHARED LIVES - FRIENDLY OFF - READY OFF - MAX 4 - LATE JOIN", "the host's rules line");
+
+    // Left and Right cycle the Mode and Start level rows; A moves each to its next choice.
+    CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_DOWN);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(lv.selected == 1 && lv.rows[1].kind == COOP_LOBBY_ROW_MODE, "Down did not reach the Mode row");
+    CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_RIGHT);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(sFakeMode == 1 && strcmp(lv.rows[1].label, "MODE: ENDLESS SURVIVAL") == 0,
+           "Right did not move the mode to Endless survival");
+    CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_LEFT);
+    CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_LEFT);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(sFakeMode == 2 && strcmp(lv.rows[1].label, "MODE: BOSS RUSH") == 0,
+           "Left did not wrap the mode from Endless survival to Boss Rush");
+    CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_CONFIRM);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(sFakeMode == 0 && strcmp(lv.rows[1].label, "MODE: CAMPAIGN") == 0, "A on the Mode row did not move to the next mode");
+    CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_DOWN);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(lv.selected == 2 && lv.rows[2].kind == COOP_LOBBY_ROW_LEVEL, "Down did not reach the Start level row");
+    CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_RIGHT);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(sFakeLevel == 1 && strcmp(lv.rows[2].label, "START LEVEL: AQUAS") == 0,
+           "Right did not move the start level to Aquas");
+    CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_LEFT);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(sFakeLevel == 0 && strcmp(lv.rows[2].label, "START LEVEL: CORNERIA") == 0,
+           "Left did not move the start level back to Corneria");
+    CoopLobby_SetRoomApi(NULL);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(lv.rowCount == 4 && lv.rows[1].kind == COOP_LOBBY_ROW_SHIP_MODEL && lv.rows[2].kind == COOP_LOBBY_ROW_SHIP,
+           "the room rows stay without the room API");
+    CoopLobby_SetRoomApi(&sFakeRoomApi);
+    CoopMenu_Leave(HOST);
+    Run(500);
+
+    // Ready check on: the client gets a Ready row and NOT READY in its line; the host's hint names player 2.
+    Menus_Init(20);
+    for (i = 0; i < MENUS; i++) {
+        CoopLobby_Reset(&sLobbies[i]);
+    }
+    CoopMenu_SetName(HOST, "Captain");
+    CoopMenu_SetName(A, "Sam");
+    CoopMenu_SetReadyCheck(HOST, true);
+    Start_Host();
+    Run(100);
+    Join(A);
+    Pick(A, FALCO);
+    Run(500);
+    Lobby_See(&sLobbies[1], A, &lv);
+    Lobby_Check(&lv);
+    EXPECT(lv.rowCount == 7 && lv.rows[3].kind == COOP_LOBBY_ROW_SHIP_MODEL && lv.rows[4].kind == COOP_LOBBY_ROW_SHIP &&
+               lv.rows[5].kind == COOP_LOBBY_ROW_READY && lv.rows[5].enabled && lv.rows[6].kind == COOP_LOBBY_ROW_LEAVE,
+           "the client's rows with the ready check are not three choices, Ship, Ship color, Ready and Leave");
+    EXPECT(strcmp(lv.rows[5].label, "READY") == 0, "the Ready row label with the client not ready");
+    Expect_Has(lv.players[1], "NOT READY", "the client's line does not say not ready");
+    Expect_Has(lv.players[0], "P1 HOST: CAPTAIN", "the host's line on the client does not say HOST");
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    Lobby_Check(&lv);
+    EXPECT(lv.hintLines > 0, "the host shows no hint with player 2 not ready");
+    Lobby_JoinLines(lv.hint, lv.hintLines, joined, sizeof(joined));
+    EXPECT(strcmp(joined, "WAITING FOR P2 TO GET READY.") == 0, "the host hint does not name player 2 not ready");
+    Expect_Has(lv.players[1], "NOT READY", "the host's line for player 2 does not say not ready");
+    Expect_Has(lv.players[0], " OK", "the host's own line does not say ready");
+    EXPECT(!lv.rows[0].enabled, "the host can start while player 2 is not ready");
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
+    Lobby_See(&sLobbies[1], A, &lv);
+    EXPECT(lv.selected == 5, "Down did not reach the Ready row");
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_CONFIRM);
+    Run(500);
+    Lobby_See(&sLobbies[1], A, &lv);
+    EXPECT(strcmp(lv.rows[5].label, "CANCEL READY") == 0, "A on the Ready row did not set ready");
+    Expect_Has(lv.players[1], " READY", "the client's line does not say ready after Ready");
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    Lobby_Check(&lv);
+    EXPECT(lv.hintLines == 0 && lv.rows[0].enabled, "the host still waits when player 2 is ready");
+    Expect_Has(lv.players[1], " READY", "the host's line for player 2 does not say ready");
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_CONFIRM);
+    Run(500);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(!lv.rows[0].enabled, "the host can start after player 2 cancelled ready");
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_CONFIRM);
+    Run(500);
+
+    // Host room info: the client sees the host's rules, mode, start level and countdown; a client cannot set it.
+    memset(&info, 0, sizeof(info));
+    info.valid = true;
+    info.balance = 1;
+    info.sharedLives = 1;
+    info.lives = 5;
+    info.friendlyFire = 1;
+    info.maxPlayers = 3;
+    info.lateJoin = 0;
+    info.readyCheck = 1;
+    info.mode = 1;
+    info.level = 1;
+    info.countdown = 3;
+    snprintf(info.modeName, sizeof(info.modeName), "Endless survival");
+    snprintf(info.levelName, sizeof(info.levelName), "Aquas");
+    EXPECT(CoopSession_SetRoomInfo(sMenus[0].session, &info), "the host could not set the room info");
+    Run(500);
+    {
+        const CoopMenuView* v = View(A);
+
+        EXPECT(v->hostRoom && v->hostBalanceCoop == 1 && v->hostSharedLives == 1 && v->hostLives == 5 &&
+                   v->hostFriendlyFire == 1 && v->hostMaxPlayers == 3 && v->hostLateJoin == 0 &&
+                   v->hostReadyCheck == 1 && v->hostCountdown == 3 && strcmp(v->hostModeName, "Endless survival") == 0 &&
+                   strcmp(v->hostLevelName, "Aquas") == 0,
+               "the client did not get the host's room info");
+    }
+    Lobby_See(&sLobbies[1], A, &lv);
+    Lobby_Check(&lv);
+    Lobby_JoinLines(lv.rules, lv.ruleLines, joined, sizeof(joined));
+    Expect_Has(joined, "MODE: ENDLESS SURVIVAL - LEVEL: AQUAS - CO-OP - SHARED LIVES 5", "the client's rules do not start with the host's mode and level");
+    Expect_Has(joined, "FRIENDLY HALF - READY ON - MAX 3", "the client's rules do not carry the host's rules");
+    EXPECT(strstr(joined, "..") == NULL, "the client's rules were cut short");
+    EXPECT(strstr(joined, "LATE JOIN") == NULL, "the client's rules show late join while the host has it off");
+    EXPECT(lv.countdown == 3, "the client's lobby does not show the host's start countdown");
+    info.countdown = 0;
+    EXPECT(CoopSession_SetRoomInfo(sMenus[0].session, &info), "the host could not clear the countdown");
+    Run(500);
+    Lobby_See(&sLobbies[1], A, &lv);
+    EXPECT(lv.countdown == 0, "the client's countdown stays after the host cleared it");
+    EXPECT(!CoopSession_SetRoomInfo(sMenus[1].session, &info), "a client set room info");
+    EXPECT(CoopSession_RoomInfo(sMenus[0].session, &got) && got.valid && got.lives == 5 && got.countdown == 0,
+           "the host's room info is not kept");
+    EXPECT(CoopSession_RoomInfo(sMenus[1].session, &got) && got.valid && got.maxPlayers == 3,
+           "the client's room info is not kept");
+    Menus_Close();
+    Run(200);
+
+    // The event line: nothing on the first tick, then a pick, a ship color, a join and a leave; it expires.
+    Menus_Init(20);
+    for (i = 0; i < MENUS; i++) {
+        CoopLobby_Reset(&sLobbies[i]);
+    }
+    CoopLobby_SetRoomApi(NULL);
+    CoopMenu_SetName(HOST, "Captain");
+    CoopMenu_SetName(A, "Sam");
+    Start_Host();
+    Join(A);
+    now = 1000;
+    CoopMenu_View(HOST, &mv);
+    CoopLobby_Tick(&sLobbies[0], &mv, now);
+    CoopMenu_View(A, &mv);
+    CoopLobby_Tick(&sLobbies[1], &mv, now);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(lv.log[0] == '\0', "the first lobby tick announced something");
+    Pick(A, FALCO);
+    Run(500);
+    now += 100;
+    CoopMenu_View(HOST, &mv);
+    CoopLobby_Tick(&sLobbies[0], &mv, now);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    Lobby_TextOk(lv.log, "the event line for a character pick");
+    EXPECT(strcmp(lv.log, "P2 CHOSE FALCO") == 0, "the event line does not name the character pick");
+    CoopMenu_SetShip(HOST, 2);
+    Run(500);
+    now += 100;
+    CoopMenu_View(HOST, &mv);
+    CoopLobby_Tick(&sLobbies[0], &mv, now);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(strcmp(lv.log, "P1 CHANGED COLOR TO GOLD") == 0, "the event line does not name the ship color");
+    CoopMenu_SetSeatShipModel(HOST, 0, 1);
+    Run(500);
+    now += 100;
+    CoopMenu_View(HOST, &mv);
+    CoopLobby_Tick(&sLobbies[0], &mv, now);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(strcmp(lv.log, "P1 CHANGED SHIP TO WOLFEN") == 0, "the event line does not name the ship model");
+    CoopMenu_View(HOST, &mv);
+    CoopLobby_Tick(&sLobbies[0], &mv, now + COOP_LOBBY_LOG_MS + 1);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(lv.log[0] == '\0', "the event line stays after its time");
+    CoopMenu_SetName(B, "Buzz");
+    EXPECT(CoopMenu_Join(B, SIM_ADDRESS, "45000", sNet.now), "joining did not start");
+    Run(500);
+    now += 200;
+    CoopMenu_View(HOST, &mv);
+    CoopLobby_Tick(&sLobbies[0], &mv, now);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(strcmp(lv.log, "P3 JOINED") == 0, "the event line does not announce a join");
+    CoopMenu_Leave(B);
+    Run(500);
+    now += 100;
+    CoopMenu_View(HOST, &mv);
+    CoopLobby_Tick(&sLobbies[0], &mv, now);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(strcmp(lv.log, "P3 LEFT") == 0, "the event line does not announce a leave");
+    Menus_Close();
+    Run(200);
+
+    // Player pictures: 48 x 48 from the session is sampled to 10 x 10 for the player list.
+    {
+        static uint8_t rgb[COOP_AVATAR_BYTES];
+
+        Menus_Init(20);
+        for (i = 0; i < MENUS; i++) {
+            CoopLobby_Reset(&sLobbies[i]);
+        }
+        Start_Host();
+        Join(A);
+        for (i = 0; i < COOP_AVATAR_BYTES; i += 3) {
+            rgb[i] = 200;
+            rgb[i + 1] = 100;
+            rgb[i + 2] = 50;
+        }
+        CoopMenu_SetAvatar(A, rgb);
+        Run(3000);
+        CoopMenu_View(HOST, &mv);
+        CoopLobby_View(&sLobbies[0], &mv, &lv);
+        CoopLobby_SetPictures(&lv, CoopSession_Avatars(sMenus[0].session));
+        EXPECT(lv.playerLines == 2 && !lv.hasPicture[0] && lv.hasPicture[1],
+               "the lobby pictures are not set from the session");
+        EXPECT(lv.pictures[1][0] == 200 && lv.pictures[1][1] == 100 && lv.pictures[1][2] == 50 &&
+                   lv.pictures[1][(COOP_LOBBY_PIC * COOP_LOBBY_PIC - 1) * 3 + 2] == 50,
+               "the sampled picture pixels are not the picture's color");
+        CoopLobby_SetPictures(&lv, NULL);
+        EXPECT(!lv.hasPicture[1], "a NULL avatar list keeps the pictures");
+        Menus_Close();
+        Run(200);
+    }
+
+    // Chat and emote lines in the footer: the newest message within the chat show time, wrapped to the lobby's width.
+    memset(&lv, 0, sizeof(lv));
+    memset(&chat, 0, sizeof(chat));
+    chat.count = 2;
+    chat.lines[0].sender = 0;
+    snprintf(chat.lines[0].speaker, sizeof(chat.lines[0].speaker), "Captain");
+    snprintf(chat.lines[0].text, sizeof(chat.lines[0].text), "Nice shot!");
+    chat.lines[0].atMs = 1000;
+    chat.lines[1].sender = 1;
+    snprintf(chat.lines[1].speaker, sizeof(chat.lines[1].speaker), "Sam");
+    snprintf(chat.lines[1].text, sizeof(chat.lines[1].text), "Good luck!");
+    chat.lines[1].atMs = 2000;
+    CoopLobby_SetChat(&lv, &chat, 2500);
+    EXPECT(strcmp(lv.chat, "SAM: GOOD LUCK!") == 0, "the lobby does not show the newest chat line");
+    CoopLobby_SetChat(&lv, &chat, 2000 + COOP_CHAT_SHOW_MS);
+    EXPECT(lv.chat[0] == '\0', "chat lines stay after their time in the lobby");
+    chat.count = 1;
+    snprintf(chat.lines[0].text, sizeof(chat.lines[0].text), "ABCDEFGHIJKLMNOPQRSTUVWXYZ ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    chat.lines[0].atMs = 1000;
+    CoopLobby_SetChat(&lv, &chat, 1500);
+    EXPECT(strcmp(lv.chat, "CAPTAIN: ABCDEFGHIJKLMNOPQRSTUVWXYZ..") == 0,
+           "the long chat message is not cut to one line");
+    Lobby_TextOk(lv.chat, "a chat line the small font cannot draw in one line");
+
+    // Quick emotes: the pad's B, Z and R bits and the raw keyboard letter B (once per press), blocked while the Co-op
+    // window or a text field takes the keys, the key state kept through the frames the lobby is closed.
+    {
+        CoopLobby emoteLobby;
+
+        memset(&emoteLobby, 0, sizeof(emoteLobby));
+        EXPECT(CoopLobby_Emotes(&emoteLobby, true, 0x4000, false, false) == COOP_LOBBY_EMOTE_HI,
+               "pad B is not the Hi! emote");
+        EXPECT(CoopLobby_Emotes(&emoteLobby, true, 0x2000, false, false) == COOP_LOBBY_EMOTE_GOOD_LUCK,
+               "pad Z is not the Good luck! emote");
+        EXPECT(CoopLobby_Emotes(&emoteLobby, true, 0x0010, false, false) == COOP_LOBBY_EMOTE_READY,
+               "pad R is not the Ready? emote");
+        EXPECT(CoopLobby_Emotes(&emoteLobby, true, 0, false, false) == 0, "no key sends an emote");
+        EXPECT(CoopLobby_Emotes(&emoteLobby, true, 0, true, false) == COOP_LOBBY_EMOTE_HI,
+               "the keyboard letter B is not Hi!");
+        EXPECT(CoopLobby_Emotes(&emoteLobby, true, 0, true, false) == 0, "a held B sends Hi! again");
+        EXPECT(CoopLobby_Emotes(&emoteLobby, true, 0, false, false) == 0, "releasing B sends an emote");
+        EXPECT(CoopLobby_Emotes(&emoteLobby, true, 0, true, true) == 0, "a blocked B sends an emote");
+        EXPECT(CoopLobby_Emotes(&emoteLobby, true, 0x2000, true, true) == COOP_LOBBY_EMOTE_GOOD_LUCK,
+               "the pad's Z emote does not send while the Co-op window is open");
+        EXPECT(CoopLobby_Emotes(&emoteLobby, true, 0, true, false) == 0,
+               "closing the window while B is held sends Hi!");
+        EXPECT(CoopLobby_Emotes(&emoteLobby, false, 0, false, false) == 0, "a closed lobby sends an emote");
+        EXPECT(CoopLobby_Emotes(&emoteLobby, true, 0, true, false) == COOP_LOBBY_EMOTE_HI,
+               "B pressed while the lobby is closed is not Hi! once it opens");
+        EXPECT(CoopLobby_Emotes(&emoteLobby, false, 0, true, false) == 0, "a closed lobby sends an emote");
+        EXPECT(CoopLobby_Emotes(&emoteLobby, true, 0, true, false) == 0,
+               "B held across the lobby's closed frames sends Hi!");
+    }
+
+    // Host auto start: one countdown per all-ready state; when the room is no longer eligible (a player unreadies,
+    // joins or leaves) the next all-ready state begins a countdown again. A manual start or a cancel keeps it off.
+    {
+        CoopLobby autoLobby;
+
+        memset(&autoLobby, 0, sizeof(autoLobby));
+        EXPECT(!CoopLobby_AutoStart(NULL, true), "auto start with no lobby");
+        EXPECT(!CoopLobby_AutoStart(&autoLobby, false), "auto start begins while not eligible");
+        EXPECT(CoopLobby_AutoStart(&autoLobby, true), "auto start does not begin when every player is ready");
+        EXPECT(!CoopLobby_AutoStart(&autoLobby, true), "auto start begins a second countdown for the same ready state");
+        autoLobby.autoDone = true; // a manual start, or the host cancelled the countdown
+        EXPECT(!CoopLobby_AutoStart(&autoLobby, true), "auto start begins again after the host cancelled");
+        EXPECT(!CoopLobby_AutoStart(&autoLobby, false), "auto start begins while not eligible");
+        EXPECT(CoopLobby_AutoStart(&autoLobby, true), "auto start does not begin when the room is ready again");
+    }
 }
 
 static void Status_Check(const CoopStatusView* sv, const char* want, const char* what) {
@@ -3538,16 +4051,24 @@ static void Test_SteamInfo(void) {
 }
 
 static void Test_SteamBadInput(void) {
-    static const char* const badIds[] = { "", NULL, "   ", "12345", "7656119000000000", "765611900000000002",
-                                          "7656119000000000a", "7656 1190000000001", "+76561190000000001",
-                                          "07656119000000001", "7656119000000000-" };
+    static const char* const badNames[] = { "", NULL, "   " };
+    char tooLong[COOP_MENU_STEAM_NAME_CHARS + 2];
+    char ctrl[8] = "Sim Fox";
     size_t i;
 
     sScenario = "steam_bad_input";
     Menus_Init(0);
-    for (i = 0; i < sizeof(badIds) / sizeof(badIds[0]); i++) {
-        Bad_JoinSteam(A, badIds[i], "Enter the host's Steam ID: 17 digits.");
+    memset(tooLong, 'a', sizeof(tooLong) - 1);
+    tooLong[sizeof(tooLong) - 1] = '\0';
+    for (i = 0; i < sizeof(badNames) / sizeof(badNames[0]); i++) {
+        Bad_JoinSteam(A, badNames[i], "Enter the host's Steam name.");
     }
+    // A Steam name is 1 to 64 bytes and has no control character in it; a 17-digit ID is still taken as an ID.
+    Bad_JoinSteam(A, tooLong, "Enter the host's Steam name.");
+    ctrl[3] = 0x0A;
+    Bad_JoinSteam(A, ctrl, "Enter the host's Steam name.");
+    ctrl[3] = 0x7F;
+    Bad_JoinSteam(A, ctrl, "Enter the host's Steam name.");
     // A well-formed ID reaches Steam, and Steam's answer is the message.
     sSteam.connectState = COOP_MENU_STEAM_NOT_RUNNING;
     EXPECT(!CoopMenu_JoinSteam(A, SIM_STEAM_HOST, sNet.now), "Steam joining started with Steam not running");
@@ -3663,6 +4184,122 @@ static void Test_SteamHostJoin(void) {
 
 // What Steam friends see while a Steam session is open: on every tick the menu tells the backend who hosts and how
 // many players are in the session (0 while a client connects), and nothing after the session ends.
+// A Steam join by the host's Steam name: the lookup runs on the ticks, the connecting line names the host from the
+// lookup even when Steam has no name for the host's ID, and a lookup that fails says why.
+static void Test_SteamFind(void) {
+    const CoopMenuView* v;
+    CoopMenu m;
+    CoopMenuBackend noFind;
+    char longName[COOP_MENU_STEAM_NAME_CHARS + 2];
+    char ctrl[8] = "Sim Fox";
+    int connects;
+
+    sScenario = "steam_find";
+    // The name reaches the lookup trimmed; the first ticks report "still looking" (the status says so and a friend's
+    // request waits), then the host it names is joined.
+    Sim_Reset(0);
+    CoopMenu_Init(&m, &sSimBackend);
+    sSteam.findBusyCalls = 2;
+    sSteam.findResult = 1;
+    snprintf(sSteam.findHostId, sizeof(sSteam.findHostId), "%s", SIM_STEAM_HOST);
+    snprintf(sSteam.findHostName, sizeof(sSteam.findHostName), "%s", "Sim Falco");
+    sSteam.hostName[0] = '\0'; // Steam has no name for the host's ID: the lookup's name is used
+    EXPECT(CoopMenu_JoinSteam(&m, "  Sim Falco  ", sNet.now), "joining by Steam name did not start");
+    EXPECT(sSteam.findCalls == 1 && strcmp(sSteam.findName, "Sim Falco") == 0,
+           "the Steam name join did not reach the lookup trimmed");
+    v = View(&m);
+    EXPECT(v->phase == COOP_MENU_IDLE && v->message[0] == '\0',
+           "a lookup on its way opened a session or left a message");
+    EXPECT(strcmp(v->status, "Looking for Sim Falco on Steam...") == 0, "the looking status is wrong");
+    CoopMenu_Tick(&m, sNet.now);
+    EXPECT(sSteam.findCalls == 2 && m.phase == COOP_MENU_IDLE, "the tick did not ask the lookup again");
+    EXPECT(sSteam.joinRequestCalls == 0, "a friend's request was polled while a Steam name lookup was on its way");
+    EXPECT(strcmp(View(&m)->status, "Looking for Sim Falco on Steam...") == 0, "the looking status did not stay");
+    CoopMenu_Tick(&m, sNet.now);
+    v = View(&m);
+    EXPECT(sSteam.findCalls == 3 && v->phase == COOP_MENU_CONNECTING && m.steam,
+           "the host the lookup named was not joined");
+    EXPECT(sSteam.connectCalls == 1 && strcmp(sSteam.lastHostId, SIM_STEAM_HOST) == 0,
+           "the lookup's host ID did not reach the Steam transport");
+    EXPECT(strcmp(v->status, "Connecting to Sim Falco over Steam...") == 0,
+           "the connecting line did not use the lookup's host name");
+    CoopMenu_Leave(&m);
+    // A corrected name clicked while a lookup is on its way asks Steam for the new name and joins that host.
+    Sim_Reset(0);
+    CoopMenu_Init(&m, &sSimBackend);
+    sSteam.findBusyCalls = 1;
+    sSteam.findResult = 1;
+    snprintf(sSteam.findHostId, sizeof(sSteam.findHostId), "%s", SIM_STEAM_HOST);
+    snprintf(sSteam.findHostName, sizeof(sSteam.findHostName), "%s", "Sim Fox");
+    sSteam.hostName[0] = '\0';
+    EXPECT(CoopMenu_JoinSteam(&m, "Sim Falco", sNet.now), "joining by a Steam name did not start");
+    EXPECT(CoopMenu_JoinSteam(&m, "Sim Fox", sNet.now), "joining by the corrected Steam name did not start");
+    EXPECT(sSteam.findCalls == 2 && strcmp(sSteam.findName, "Sim Fox") == 0,
+           "the corrected Steam name did not reach the lookup");
+    v = View(&m);
+    EXPECT(v->phase == COOP_MENU_CONNECTING && strcmp(v->status, "Connecting to Sim Fox over Steam...") == 0,
+           "the corrected Steam name did not join the host it named");
+    CoopMenu_Leave(&m);
+    // A lookup that fails says why and brings the window up, once; it is not asked again.
+    Sim_Reset(0);
+    CoopMenu_Init(&m, &sSimBackend);
+    sSteam.findResult = 2;
+    snprintf(sSteam.findWhy, sizeof(sSteam.findWhy), "%s",
+             "no Steam game was found under the host name Nobody. Check the name, and that the host clicked Host on "
+             "Steam");
+    EXPECT(!CoopMenu_JoinSteam(&m, "Nobody", sNet.now), "a Steam name that was not found reported a start");
+    v = View(&m);
+    EXPECT(v->phase == COOP_MENU_IDLE && m.steamFind[0] == '\0', "a failed lookup left a join pending");
+    EXPECT(strcmp(v->status, "Not in a session.") == 0, "the status after a failed lookup is wrong");
+    EXPECT(strcmp(v->message, sSteam.findWhy) == 0, "the failed lookup does not say why");
+    EXPECT(CoopMenu_WantsEyes(&m), "the window did not come up for a failed lookup");
+    EXPECT(!CoopMenu_WantsEyes(&m), "the window wants the player's eyes twice for one failed lookup");
+    connects = sSteam.connectCalls;
+    CoopMenu_Tick(&m, sNet.now);
+    EXPECT(sSteam.findCalls == 1 && sSteam.connectCalls == connects,
+           "a failed lookup was asked again or asked the Steam transport");
+    // A 17-digit Steam ID still joins directly, with no lookup; a name longer than 64 bytes, or with a control
+    // character, is refused before Steam is asked.
+    Sim_Reset(0);
+    CoopMenu_Init(&m, &sSimBackend);
+    EXPECT(CoopMenu_JoinSteam(&m, SIM_STEAM_HOST, sNet.now), "joining by Steam ID did not start");
+    EXPECT(sSteam.findCalls == 0 && sSteam.connectCalls == 1 && strcmp(sSteam.lastHostId, SIM_STEAM_HOST) == 0,
+           "a Steam ID went to the lookup instead of the Steam transport");
+    CoopMenu_Leave(&m);
+    memset(longName, 'a', sizeof(longName) - 1);
+    longName[sizeof(longName) - 1] = '\0';
+    Bad_JoinSteam(&m, longName, "Enter the host's Steam name.");
+    ctrl[3] = 0x0A;
+    Bad_JoinSteam(&m, ctrl, "Enter the host's Steam name.");
+    ctrl[3] = 0x7F;
+    Bad_JoinSteam(&m, ctrl, "Enter the host's Steam name.");
+    EXPECT(sSteam.findCalls == 0, "a bad Steam name reached the lookup");
+    // A build with Steam but without the lookup: a name says so, and an ID still works.
+    Sim_Reset(0);
+    noFind = sSimBackend;
+    noFind.steamFindHost = NULL;
+    CoopMenu_Init(&m, &noFind);
+    EXPECT(!CoopMenu_JoinSteam(&m, "Sim Falco", sNet.now), "a build without the lookup joined by name");
+    EXPECT(strcmp(View(&m)->message, "This build cannot join by Steam name.") == 0,
+           "a build without the lookup does not say why");
+    EXPECT(CoopMenu_JoinSteam(&m, SIM_STEAM_HOST, sNet.now), "a Steam ID did not work without the lookup");
+    CoopMenu_Leave(&m);
+    // A session the player opens while a lookup is on its way drops the lookup.
+    Sim_Reset(0);
+    CoopMenu_Init(&m, &sSimBackend);
+    sSteam.findBusyCalls = 1;
+    sSteam.findResult = 1;
+    snprintf(sSteam.findHostId, sizeof(sSteam.findHostId), "%s", SIM_STEAM_HOST);
+    EXPECT(CoopMenu_JoinSteam(&m, "Sim Falco", sNet.now), "joining by Steam name did not start");
+    EXPECT(CoopMenu_Host(&m, "0"), "hosting did not start while a lookup was on its way");
+    CoopMenu_Leave(&m);
+    connects = sSteam.connectCalls;
+    CoopMenu_Tick(&m, sNet.now);
+    EXPECT(sSteam.findCalls == 1 && sSteam.connectCalls == connects && m.phase == COOP_MENU_IDLE,
+           "a Steam name lookup survived a session the player opened");
+    Menus_Close();
+}
+
 static void Test_SteamPresence(void) {
     int calls;
 
@@ -4134,6 +4771,359 @@ static void Test_SteamLobby(void) {
            "the largest 64-bit lobby ID did not reach the lobby join");
 }
 
+// The Steam tab's Public games list: the backend lists the open Steam Co-op lobbies and the Open Net public rooms
+// published on Steam; the view carries each game (host name, players, version, and for an Open Net room its server,
+// port and room); Join joins a Steam lobby over Steam by the host's Steam ID or the Open Net room on its server; a list
+// that fails says why; a build without the list says so.
+static void Test_SteamPublicGames(void) {
+    const CoopMenuView* v;
+    CoopMenuBackend b;
+    CoopMenuBackend noList;
+    CoopMenu m;
+    int connects;
+    int roomJoins;
+
+    sScenario = "steam_public_games";
+    Sim_Reset(0);
+    // The same backend with the Open Net public rooms calls, so an Open Net room from the list joins its server.
+    b = sSimBackend;
+    b.hostOpenNetPublic = Sim_HostOpenNetPublic;
+    b.connectOpenNetRoom = Sim_ConnectOpenNetRoom;
+    b.searchOpenNet = Sim_SearchOpenNet;
+    b.searchOpenNetPage = Sim_SearchOpenNetPage;
+    CoopMenu_Init(&m, &b);
+    EXPECT(CoopMenu_CheckSteam(&m), "the Steam check failed");
+    v = View(&m);
+    EXPECT(v->steamLobbies, "the view does not offer the public games list");
+    EXPECT(!v->publicGamesSearched && !v->publicGamesLooking && v->publicGameCount == 0,
+           "a new menu already has a public games list");
+    memset(sSteam.lobbyGames, 0, sizeof(sSteam.lobbyGames));
+    sSteam.lobbyGameCount = 2;
+    sSteam.lobbyGames[0].openNet = false;
+    snprintf(sSteam.lobbyGames[0].hostId, sizeof(sSteam.lobbyGames[0].hostId), "%s", SIM_STEAM_HOST);
+    snprintf(sSteam.lobbyGames[0].hostName, sizeof(sSteam.lobbyGames[0].hostName), "%s", "Sim Falco");
+    sSteam.lobbyGames[0].players = 2;
+    sSteam.lobbyGames[0].maxPlayers = 4;
+    snprintf(sSteam.lobbyGames[0].version, sizeof(sSteam.lobbyGames[0].version), "%s", "v0.2.0-a2");
+    sSteam.lobbyGames[1].openNet = true;
+    snprintf(sSteam.lobbyGames[1].hostId, sizeof(sSteam.lobbyGames[1].hostId), "%s", "76561198000000003");
+    snprintf(sSteam.lobbyGames[1].hostName, sizeof(sSteam.lobbyGames[1].hostName), "%s", "Open Alice");
+    sSteam.lobbyGames[1].players = 1;
+    sSteam.lobbyGames[1].maxPlayers = 4;
+    snprintf(sSteam.lobbyGames[1].version, sizeof(sSteam.lobbyGames[1].version), "%s", "68418ad9-dirty");
+    snprintf(sSteam.lobbyGames[1].openNetServer, sizeof(sSteam.lobbyGames[1].openNetServer), "%s", "open.example.com");
+    sSteam.lobbyGames[1].openNetPort = 36100;
+    snprintf(sSteam.lobbyGames[1].openNetRoom, sizeof(sSteam.lobbyGames[1].openNetRoom), "%s", "555666777");
+    sSteam.lobbyListBusyCalls = 2;
+    sSteam.lobbyListResult = 1;
+    EXPECT(CoopMenu_RefreshPublicGames(&m), "asking for public games did not start");
+    v = View(&m);
+    EXPECT(sSteam.lobbyListCalls == 1 && v->publicGamesLooking && v->publicGamesSearched && v->publicGameCount == 0,
+           "the public games list is not shown as on its way");
+    CoopMenu_Tick(&m, sNet.now);
+    EXPECT(sSteam.lobbyListCalls == 2 && View(&m)->publicGamesLooking, "the list poll stopped while it was on its way");
+    CoopMenu_Tick(&m, sNet.now);
+    v = View(&m);
+    EXPECT(sSteam.lobbyListCalls == 3 && !v->publicGamesLooking && v->publicGamesSearched && v->publicGameCount == 2 &&
+               v->publicGamesError[0] == '\0',
+           "the public games list is not in the view");
+    EXPECT(!v->publicGameList[0].openNet && strcmp(v->publicGameList[0].hostName, "Sim Falco") == 0 &&
+               strcmp(v->publicGameList[0].hostId, SIM_STEAM_HOST) == 0 && v->publicGameList[0].players == 2 &&
+               v->publicGameList[0].maxPlayers == 4 && strcmp(v->publicGameList[0].version, "v0.2.0-a2") == 0,
+           "the Steam Co-op lobby row is wrong");
+    EXPECT(v->publicGameList[1].openNet && strcmp(v->publicGameList[1].hostName, "Open Alice") == 0 &&
+               strcmp(v->publicGameList[1].hostId, "76561198000000003") == 0 && v->publicGameList[1].players == 1 &&
+               v->publicGameList[1].maxPlayers == 4 &&
+               strcmp(v->publicGameList[1].version, "68418ad9-dirty") == 0 &&
+               strcmp(v->publicGameList[1].openNetServer, "open.example.com") == 0 &&
+               v->publicGameList[1].openNetPort == 36100 &&
+               strcmp(v->publicGameList[1].openNetRoom, "555666777") == 0,
+           "the Open Net room row is wrong");
+    {
+        int calls = sSteam.lobbyListCalls;
+
+        CoopMenu_Tick(&m, sNet.now);
+        EXPECT(sSteam.lobbyListCalls == calls, "the tick asked for the public games list after it was in");
+    }
+    // Join the Steam Co-op lobby: over Steam by the host's Steam ID, with its name on the connecting line.
+    connects = sSteam.connectCalls;
+    EXPECT(CoopMenu_JoinPublicGame(&m, 0, sNet.now), "joining a public Steam game failed");
+    EXPECT(sSteam.connectCalls == connects + 1 && strcmp(sSteam.lastHostId, SIM_STEAM_HOST) == 0,
+           "the public Steam game join did not use the host's Steam ID");
+    Expect_Has(View(&m)->status, "Connecting to Sim Falco over Steam...",
+               "the public Steam game join status is wrong");
+    EXPECT(!CoopMenu_JoinPublicGame(&m, 0, sNet.now), "a public game join started with a session open");
+    CoopMenu_Leave(&m);
+    // A session the player opened drops the list; asking again and joining the Open Net room uses its server and room.
+    v = View(&m);
+    EXPECT(!v->publicGamesSearched && v->publicGameCount == 0, "opening a session kept the public games list");
+    sSteam.lobbyListBusyCalls = 0;
+    EXPECT(CoopMenu_RefreshPublicGames(&m), "asking for public games again did not start");
+    v = View(&m);
+    EXPECT(!v->publicGamesLooking && v->publicGameCount == 2, "the list that answered at once is not in the view");
+    roomJoins = sOpenNet.connectRoomCalls;
+    EXPECT(CoopMenu_JoinPublicGame(&m, 1, sNet.now), "joining a public Open Net room from the list failed");
+    EXPECT(sOpenNet.connectRoomCalls == roomJoins + 1 && strcmp(sOpenNet.connectRoomId, "555666777") == 0 &&
+               strcmp(sOpenNet.connectServer, "open.example.com") == 0 && sOpenNet.connectPort == 36100,
+           "the public Open Net room join did not use its server, port and room");
+    EXPECT(m.phase == COOP_MENU_CONNECTING && m.openNet && m.openNetPublic,
+           "the Open Net join from the list is not connecting to a public room");
+    CoopMenu_Leave(&m);
+    // Bad indexes and rows without an address or room: nothing starts and the message says why.
+    EXPECT(CoopMenu_RefreshPublicGames(&m), "asking for public games again did not start");
+    EXPECT(!CoopMenu_JoinPublicGame(&m, -1, sNet.now) && !CoopMenu_JoinPublicGame(&m, 2, sNet.now),
+           "an out of range public game was joined");
+    snprintf(sSteam.lobbyGames[1].openNetServer, sizeof(sSteam.lobbyGames[1].openNetServer), "%s", "");
+    snprintf(sSteam.lobbyGames[0].hostId, sizeof(sSteam.lobbyGames[0].hostId), "%s", "");
+    EXPECT(CoopMenu_RefreshPublicGames(&m), "asking for public games again did not start");
+    connects = sSteam.connectCalls;
+    roomJoins = sOpenNet.connectRoomCalls;
+    EXPECT(!CoopMenu_JoinPublicGame(&m, 0, sNet.now), "a Steam game without a host ID was joined");
+    Expect_Has(View(&m)->message, "Refresh public games", "a Steam game without a host ID does not say why");
+    EXPECT(!CoopMenu_JoinPublicGame(&m, 1, sNet.now), "an Open Net room without a server was joined");
+    Expect_Has(View(&m)->message, "Refresh public games", "an Open Net room without a server does not say why");
+    EXPECT(sSteam.connectCalls == connects && sOpenNet.connectRoomCalls == roomJoins,
+           "an unjoinable public game reached a transport");
+    // The player's own Steam ID (a lobby of this account): refused as the own Steam ID.
+    snprintf(sSteam.lobbyGames[0].hostId, sizeof(sSteam.lobbyGames[0].hostId), "%s", SIM_STEAM_SELF);
+    snprintf(sSteam.lobbyGames[0].hostName, sizeof(sSteam.lobbyGames[0].hostName), "%s", "Sim Fox");
+    EXPECT(CoopMenu_RefreshPublicGames(&m), "asking for public games again did not start");
+    EXPECT(!CoopMenu_JoinPublicGame(&m, 0, sNet.now), "the player's own Steam ID was joined from the list");
+    Expect_Has(View(&m)->message, "That is your own Steam ID", "the own Steam ID refusal is wrong");
+    // A list that fails: the view says why, with no games. A failure without a reason has a general line; an empty
+    // list is shown as empty.
+    sSteam.lobbyListResult = 2;
+    snprintf(sSteam.lobbyListWhy, sizeof(sSteam.lobbyListWhy), "%s", "Steam refused the lobby search");
+    EXPECT(CoopMenu_RefreshPublicGames(&m), "asking for public games did not start");
+    v = View(&m);
+    EXPECT(v->publicGamesSearched && !v->publicGamesLooking && v->publicGameCount == 0 &&
+               strcmp(v->publicGamesError, "Steam refused the lobby search") == 0,
+           "a failed public games list does not say why in the view");
+    sSteam.lobbyListWhy[0] = '\0';
+    EXPECT(CoopMenu_RefreshPublicGames(&m), "asking for public games did not start");
+    EXPECT(strcmp(View(&m)->publicGamesError, "Could not list public games.") == 0,
+           "a failed public games list with no reason has no general line");
+    sSteam.lobbyListResult = 1;
+    sSteam.lobbyGameCount = 0;
+    EXPECT(CoopMenu_RefreshPublicGames(&m), "asking for public games did not start");
+    v = View(&m);
+    EXPECT(v->publicGamesSearched && v->publicGameCount == 0 && v->publicGamesError[0] == '\0',
+           "an empty public games list is not shown as empty");
+    // A list still on its way when a session opens is dropped: the session leaves no list and the next Refresh asks
+    // again and shows the new list.
+    snprintf(sSteam.lobbyGames[0].hostId, sizeof(sSteam.lobbyGames[0].hostId), "%s", SIM_STEAM_HOST);
+    snprintf(sSteam.lobbyGames[0].hostName, sizeof(sSteam.lobbyGames[0].hostName), "%s", "Sim Falco");
+    sSteam.lobbyGames[0].openNet = false;
+    sSteam.lobbyGames[0].players = 1;
+    sSteam.lobbyGames[0].maxPlayers = 4;
+    sSteam.lobbyGameCount = 1;
+    sSteam.lobbyListResult = 1;
+    sSteam.lobbyListBusyCalls = 5;
+    EXPECT(CoopMenu_RefreshPublicGames(&m), "asking for public games did not start");
+    v = View(&m);
+    EXPECT(v->publicGamesLooking, "the list is not on its way before the session opens");
+    EXPECT(CoopMenu_Host(&m, "45000"), "hosting did not start");
+    v = View(&m);
+    EXPECT(v->phase == COOP_MENU_HOSTING && !v->publicGamesLooking && !v->publicGamesSearched &&
+               v->publicGameCount == 0,
+           "opening a session while the list is on its way did not drop the list");
+    CoopMenu_Leave(&m);
+    sSteam.lobbyListBusyCalls = 0;
+    {
+        int calls = sSteam.lobbyListCalls;
+
+        EXPECT(CoopMenu_RefreshPublicGames(&m), "asking for public games after the session did not start");
+        v = View(&m);
+        EXPECT(sSteam.lobbyListCalls == calls + 1 && !v->publicGamesLooking && v->publicGamesSearched &&
+                   v->publicGameCount == 1,
+               "the list after the session is not a fresh one");
+    }
+    // A build without the Steam lobby list: the view says so and Refresh refuses, with the reason in the view.
+    noList = sSimBackend;
+    noList.steamLobbies = NULL;
+    CoopMenu_Init(&m, &noList);
+    EXPECT(!CoopMenu_RefreshPublicGames(&m), "a build without the lobby list started one");
+    v = View(&m);
+    EXPECT(!v->steamLobbies && strcmp(v->publicGamesError, "This build cannot list public games.") == 0,
+           "a build without the lobby list does not say so");
+    // A session open: Refresh does nothing.
+    Menus_Init(0);
+    Start_Host();
+    EXPECT(!CoopMenu_RefreshPublicGames(HOST), "a hosting menu asked for public games");
+    Menus_Close();
+}
+
+// Follow-ups 2, 3 and 5 after the Public games list, menu side: the auto refresh while the Steam tab stays open, live
+// updates from the watch, the friends-only host choice, the block list (hidden rows, refused joins) and the lobby-name
+// mismatch mark. The two filtered Steam searches behind them are in coop_steam_test list.
+static void Test_SteamListPrivacy(void) {
+    CoopMenuBackend b = sSimBackend;
+    const CoopMenuView* v;
+    CoopMenu m;
+    const uint32_t t = 100000;
+    int calls;
+    int watches;
+    char id[COOP_MENU_STEAM_ID_SIZE];
+
+    sScenario = "steam_list_privacy";
+    Sim_Reset(0);
+    b.hostOpenNetPublic = Sim_HostOpenNetPublic;
+    b.connectOpenNetRoom = Sim_ConnectOpenNetRoom;
+    b.searchOpenNet = Sim_SearchOpenNet;
+    b.searchOpenNetPage = Sim_SearchOpenNetPage;
+    b.steamFriends = Sim_SteamFriends;
+    b.steamInviteFriend = Sim_SteamInviteFriend;
+    b.steamHandoff = Sim_SteamHandoff;
+    b.steamOpenNetPresence = Sim_SteamOpenNetPresence;
+    // Two public games: a Steam Co-op lobby and an Open Net room published on Steam.
+    memset(sSteam.lobbyGames, 0, sizeof(sSteam.lobbyGames));
+    sSteam.lobbyGameCount = 2;
+    sSteam.lobbyListResult = 1;
+    snprintf(sSteam.lobbyGames[0].hostId, sizeof(sSteam.lobbyGames[0].hostId), "%s", SIM_STEAM_HOST);
+    snprintf(sSteam.lobbyGames[0].hostName, sizeof(sSteam.lobbyGames[0].hostName), "%s", "Sim Falco");
+    sSteam.lobbyGames[0].players = 2;
+    sSteam.lobbyGames[0].maxPlayers = 4;
+    snprintf(sSteam.lobbyGames[0].version, sizeof(sSteam.lobbyGames[0].version), "%s", "v0.2.0-a2");
+    sSteam.lobbyGames[1].openNet = true;
+    snprintf(sSteam.lobbyGames[1].hostId, sizeof(sSteam.lobbyGames[1].hostId), "%s", "76561198000000003");
+    snprintf(sSteam.lobbyGames[1].hostName, sizeof(sSteam.lobbyGames[1].hostName), "%s", "Open Alice");
+    sSteam.lobbyGames[1].players = 1;
+    sSteam.lobbyGames[1].maxPlayers = 4;
+    snprintf(sSteam.lobbyGames[1].version, sizeof(sSteam.lobbyGames[1].version), "%s", "68418ad9-dirty");
+    snprintf(sSteam.lobbyGames[1].openNetServer, sizeof(sSteam.lobbyGames[1].openNetServer), "%s", "open.example.com");
+    sSteam.lobbyGames[1].openNetPort = 36100;
+    snprintf(sSteam.lobbyGames[1].openNetRoom, sizeof(sSteam.lobbyGames[1].openNetRoom), "%s", "555666777");
+    CoopMenu_Init(&m, &b);
+    // With Steam not OK the tab show asks for nothing; with Steam OK the first show loads the list once.
+    sSteam.infoState = COOP_MENU_STEAM_FAILED;
+    EXPECT(!CoopMenu_CheckSteam(&m), "the Steam check passed with Steam failed");
+    CoopMenu_PublicGamesShown(&m, t);
+    EXPECT(!View(&m)->publicGamesSearched && sSteam.lobbyListCalls == 0,
+           "showing the Steam tab asked for public games with Steam not OK");
+    sSteam.infoState = COOP_MENU_STEAM_OK;
+    EXPECT(CoopMenu_CheckSteam(&m), "the Steam check failed");
+    CoopMenu_PublicGamesShown(&m, t);
+    v = View(&m);
+    EXPECT(sSteam.lobbyListCalls == 1 && v->publicGamesSearched && !v->publicGamesLooking && v->publicGameCount == 2,
+           "the first show of the Steam tab did not load the public games list");
+    // No new list before COOP_MENU_PUBLIC_GAMES_AUTO_MS has passed...
+    CoopMenu_PublicGamesShown(&m, t + 100);
+    CoopMenu_PublicGamesShown(&m, t + COOP_MENU_PUBLIC_GAMES_AUTO_MS - 1);
+    EXPECT(sSteam.lobbyListCalls == 1, "the public games list refreshed before its time");
+    // ...then a background refresh: the shown rows stay while the new list is on its way, and are replaced when it
+    // arrives.
+    sSteam.lobbyListBusyCalls = 1;
+    sSteam.lobbyGameCount = 1;
+    sSteam.lobbyGames[0] = sSteam.lobbyGames[1];
+    CoopMenu_PublicGamesShown(&m, t + COOP_MENU_PUBLIC_GAMES_AUTO_MS);
+    v = View(&m);
+    EXPECT(sSteam.lobbyListCalls == 2 && v->publicGamesLooking && v->publicGameCount == 2 &&
+               v->publicGamesError[0] == '\0',
+           "the auto refresh did not keep the shown rows while the new list is on its way");
+    CoopMenu_Tick(&m, t + COOP_MENU_PUBLIC_GAMES_AUTO_MS + 10);
+    v = View(&m);
+    EXPECT(!v->publicGamesLooking && v->publicGameCount == 1 && v->publicGameList[0].openNet &&
+               strcmp(v->publicGameList[0].hostName, "Open Alice") == 0,
+           "the auto-refreshed public games list is not in the view");
+    // Live updates: an idle tick watches the shown list; a change replaces the rows; a watch error keeps them.
+    watches = sSteam.lobbyWatchCalls;
+    CoopMenu_Tick(&m, t + COOP_MENU_PUBLIC_GAMES_AUTO_MS + 20);
+    EXPECT(sSteam.lobbyWatchCalls == watches + 1, "an idle tick did not watch the public games list");
+    sSteam.lobbyWatchResult = 1;
+    sSteam.lobbyGameCount = 2;
+    sSteam.lobbyGames[0].openNet = false;
+    snprintf(sSteam.lobbyGames[0].hostId, sizeof(sSteam.lobbyGames[0].hostId), "%s", SIM_STEAM_HOST);
+    snprintf(sSteam.lobbyGames[0].hostName, sizeof(sSteam.lobbyGames[0].hostName), "%s", "Sim Falco");
+    sSteam.lobbyGames[0].players = 4;
+    sSteam.lobbyGames[0].maxPlayers = 4;
+    snprintf(sSteam.lobbyGames[0].version, sizeof(sSteam.lobbyGames[0].version), "%s", "v0.2.0-a3");
+    sSteam.lobbyGames[0].nameMismatch = true;
+    CoopMenu_Tick(&m, t + COOP_MENU_PUBLIC_GAMES_AUTO_MS + 30);
+    v = View(&m);
+    EXPECT(v->publicGameCount == 2 && !v->publicGameList[0].openNet && v->publicGameList[0].players == 4 &&
+               strcmp(v->publicGameList[0].version, "v0.2.0-a3") == 0 && v->publicGameList[0].nameMismatch &&
+               !v->publicGameList[1].nameMismatch,
+           "a watched public games list change is not in the view");
+    sSteam.lobbyWatchResult = 2;
+    snprintf(sSteam.lobbyWatchWhy, sizeof(sSteam.lobbyWatchWhy), "%s", "watch failed");
+    sSteam.lobbyGameCount = 0;
+    CoopMenu_Tick(&m, t + COOP_MENU_PUBLIC_GAMES_AUTO_MS + 40);
+    v = View(&m);
+    EXPECT(v->publicGameCount == 2 && v->publicGamesError[0] == '\0' && !v->publicGamesLooking,
+           "a failed watch dropped or failed the shown list");
+    sSteam.lobbyWatchResult = 0;
+    // The block list: a blocked host leaves the shown list at once and on every list, and joins to them are refused.
+    EXPECT(!CoopMenu_BlockSteamId(&m, "not a Steam ID") && CoopMenu_BlockedCount(&m) == 0,
+           "a bad Steam ID was blocked");
+    Expect_Has(View(&m)->message, "17 digits", "blocking a bad Steam ID does not say why");
+    EXPECT(CoopMenu_BlockSteamId(&m, SIM_STEAM_HOST) && CoopMenu_IsBlockedSteamId(&m, SIM_STEAM_HOST) &&
+               CoopMenu_BlockedCount(&m) == 1 && strcmp(CoopMenu_BlockedId(&m, 0), SIM_STEAM_HOST) == 0 &&
+               strcmp(CoopMenu_BlockedId(&m, 1), "") == 0,
+           "blocking a host did not go into the block list");
+    v = View(&m);
+    EXPECT(v->publicGameCount == 1 && v->blockedCount == 1 && strcmp(v->blockedIds[0], SIM_STEAM_HOST) == 0 &&
+               v->publicGameList[0].openNet,
+           "blocking a host did not hide their game at once");
+    EXPECT(CoopMenu_BlockSteamId(&m, SIM_STEAM_HOST) && CoopMenu_BlockedCount(&m) == 1,
+           "blocking the same host twice changed the block list");
+    sSteam.lobbyGameCount = 2;
+    EXPECT(CoopMenu_RefreshPublicGames(&m), "asking for public games did not start");
+    v = View(&m);
+    EXPECT(v->publicGameCount == 1 && v->publicGameList[0].openNet, "a refreshed list showed a blocked host");
+    // A watched list stays filtered too.
+    calls = sSteam.lobbyListCalls;
+    sSteam.lobbyWatchResult = 1;
+    sSteam.lobbyGameCount = 2; // the Steam row at 0 and the Open Net room at 1, as given above
+    CoopMenu_Tick(&m, t + COOP_MENU_PUBLIC_GAMES_AUTO_MS + 50);
+    v = View(&m);
+    EXPECT(sSteam.lobbyListCalls == calls && v->publicGameCount == 1 && v->publicGameList[0].openNet,
+           "a watched list showed a blocked host");
+    sSteam.lobbyWatchResult = 0;
+    // Joins to a blocked host are refused: by Steam ID and from the Steam friends list.
+    calls = sSteam.connectCalls;
+    EXPECT(!CoopMenu_JoinSteam(&m, SIM_STEAM_HOST, sNet.now), "a blocked Steam ID was joined");
+    Expect_Has(View(&m)->message, "You blocked this player", "the blocked Steam join does not say why");
+    memset(sSteam.friends, 0, sizeof(sSteam.friends));
+    sSteam.friendCount = 1;
+    snprintf(sSteam.friends[0].id, sizeof(sSteam.friends[0].id), "%s", SIM_STEAM_HOST);
+    snprintf(sSteam.friends[0].name, sizeof(sSteam.friends[0].name), "%s", "Sim Falco");
+    sSteam.friends[0].online = true;
+    sSteam.friends[0].hosting = true;
+    CoopMenu_RefreshSteamFriends(&m);
+    EXPECT(!CoopMenu_JoinSteamFriend(&m, 0, sNet.now), "a blocked Steam friend's game was joined");
+    Expect_Has(View(&m)->message, "You blocked this player", "the blocked friend join does not say why");
+    EXPECT(sSteam.connectCalls == calls, "a blocked host reached the Steam transport");
+    // The block list is full at COOP_MENU_BLOCKED_MAX: an extra ID is refused with a message.
+    for (int i = 0; i < (COOP_MENU_BLOCKED_MAX - 1); i++) {
+        snprintf(id, sizeof(id), "7656119000000%04d", 100 + i);
+        EXPECT(CoopMenu_BlockSteamId(&m, id), "the block list refused an ID before it was full");
+    }
+    EXPECT(CoopMenu_BlockedCount(&m) == COOP_MENU_BLOCKED_MAX, "the block list count is wrong");
+    EXPECT(!CoopMenu_BlockSteamId(&m, "76561190000009999") && CoopMenu_BlockedCount(&m) == COOP_MENU_BLOCKED_MAX,
+           "a full block list took another ID");
+    Expect_Has(View(&m)->message, "blocked list is full", "a full block list does not say why");
+    // Unblocking takes the host off the list; their game shows again on the next list.
+    EXPECT(CoopMenu_UnblockSteamId(&m, SIM_STEAM_HOST) && !CoopMenu_IsBlockedSteamId(&m, SIM_STEAM_HOST) &&
+               CoopMenu_BlockedCount(&m) == (COOP_MENU_BLOCKED_MAX - 1),
+           "unblocking did not remove the host");
+    EXPECT(!CoopMenu_UnblockSteamId(&m, SIM_STEAM_HOST), "unblocking a host that is not blocked succeeded");
+    EXPECT(CoopMenu_RefreshPublicGames(&m), "asking for public games did not start");
+    EXPECT(View(&m)->publicGameCount == 2, "an unblocked host's game did not show again");
+    // Friends-only: the host choice reaches steamHost; public is the default.
+    CoopMenu_Init(&m, &b);
+    EXPECT(CoopMenu_CheckSteam(&m), "the Steam check failed");
+    EXPECT(CoopMenu_HostSteam(&m), "hosting over Steam did not start");
+    EXPECT(!sSteam.hostFriendsOnly && !View(&m)->steamFriendsOnly, "the default Steam host is not public");
+    CoopMenu_PublicGamesShown(&m, t);
+    EXPECT(!View(&m)->publicGamesSearched, "showing the Steam tab with a session open asked for public games");
+    CoopMenu_Leave(&m);
+    CoopMenu_SetSteamFriendsOnly(&m, true);
+    EXPECT(View(&m)->steamFriendsOnly, "the view does not show the friends-only choice");
+    EXPECT(CoopMenu_HostSteam(&m), "friends-only hosting over Steam did not start");
+    EXPECT(sSteam.hostFriendsOnly && View(&m)->steamFriendsOnly, "the friends-only choice did not reach steamHost");
+    CoopMenu_Leave(&m);
+}
+
 // Follow-up items 2, 6, 8, 10 and 11: balance scaling, quick messages, public Open Net rooms and the Steam friends list.
 static void Test_FollowUps(void) {
     CoopMenuBackend b = sSimBackend;
@@ -4251,8 +5241,9 @@ static void Test_FollowUps(void) {
     Expect_Has(v->invite, "open.example.com:36100", "the public room invite lacks the server");
     Run(16);
     EXPECT(sSteam.presenceCalls > 0 && strcmp(sSteam.presenceServer, "open.example.com") == 0 &&
-               sSteam.presencePort == 36100 && strcmp(sSteam.presenceRoom, "123456789") == 0,
-           "the public room was not published to Steam");
+               sSteam.presencePort == 36100 && strcmp(sSteam.presenceRoom, "123456789") == 0 &&
+               sSteam.presenceRoomPlayers == 1,
+           "the public room was not published to Steam with its player count");
     // Item 2: Steam friends list shows online and hosting state, invites one friend while public Open Net hosts.
     memset(sSteam.friends, 0, sizeof(sSteam.friends));
     sSteam.friendCount = 2;
@@ -4702,6 +5693,624 @@ static void Test_RoomControls(void) {
     Menus_Close();
 }
 
+// Follow-up items 3, 4, 5, 7, 8: host rules, room presets with a share code, custom ship colors with palette codes,
+// and the profile's preferred wingman picked on join.
+static void Test_SettingsFollowUps(void) {
+    static const uint8_t primaryRgb[3] = { 0x11, 0x22, 0x33 };
+    static const uint8_t accentRgb[3] = { 0x44, 0x55, 0x66 };
+    const CoopMenuView* v;
+    CoopRoomPreset preset;
+    CoopRoomPreset parsed;
+    char code[COOP_ROOM_PRESET_CODE_SIZE];
+    char palette[COOP_SHIP_PALETTE_CODE_SIZE];
+    char why[96];
+    int32_t mode = -1;
+    int32_t level = -1;
+    uint8_t scheme = 0;
+    uint8_t accent = 0;
+    uint8_t rgb[3] = { 0, 0, 0 };
+    uint8_t palAccent[3] = { 0, 0, 0 };
+
+    sScenario = "settings_followups";
+    Menus_Init(20);
+    v = View(HOST);
+    EXPECT(v->sharedLives && (v->lives == COOP_RULES_LIVES_DEFAULT) &&
+               (v->friendlyFire == COOP_RULES_FRIENDLY_FIRE_OFF) && (v->maxPlayers == COOP_SESSION_PLAYERS) &&
+               v->lateJoin,
+           "host rule defaults changed");
+    CoopMenu_SetSharedLives(HOST, false);
+    CoopMenu_SetLives(HOST, 5);
+    CoopMenu_SetFriendlyFire(HOST, COOP_RULES_FRIENDLY_FIRE_HALF);
+    CoopMenu_SetBalance(HOST, true);
+    v = View(HOST);
+    EXPECT(!v->sharedLives && (v->lives == 5) && (v->friendlyFire == COOP_RULES_FRIENDLY_FIRE_HALF) &&
+               v->balanceCoop,
+           "host rules not in the view");
+    CoopMenu_SetLives(HOST, 10);
+    CoopMenu_SetFriendlyFire(HOST, 9);
+    v = View(HOST);
+    EXPECT((v->lives == COOP_RULES_LIVES_DEFAULT) && (v->friendlyFire == COOP_RULES_FRIENDLY_FIRE_OFF),
+           "bad rule values were kept");
+
+    Start_Host();
+    EXPECT(CoopMenu_SetMaxPlayers(HOST, 3), "the room limit could not be set for the preset");
+    EXPECT(CoopMenu_SetLateJoin(HOST, false), "late join could not be turned off for the preset");
+    CoopMenu_SetReadyCheck(HOST, true);
+    CoopMenu_SetLives(HOST, 5);
+    CoopMenu_SetFriendlyFire(HOST, COOP_RULES_FRIENDLY_FIRE_HALF);
+    CoopMenu_PresetCapture(HOST, &preset);
+    preset.used = true;
+    snprintf(preset.name, sizeof(preset.name), "Boss Rush Night");
+    EXPECT(preset.balanceCoop && !preset.sharedLives && (preset.lives == 5) &&
+               (preset.friendlyFire == COOP_RULES_FRIENDLY_FIRE_HALF) && (preset.maxPlayers == 3) && !preset.lateJoin &&
+               preset.readyCheck,
+           "preset capture lost a setting");
+    EXPECT(CoopMenu_PresetFormat(&preset, COOP_MODE_BOSS_RUSH, 4, code, sizeof(code)), "preset format failed");
+    EXPECT(strcmp(code, "STARSHIP-ROOM-1|Boss Rush Night|1|0|1|3|0|1|2|4|5") == 0, "preset code fields are wrong");
+    EXPECT(CoopMenu_PresetParse(code, &parsed, &mode, &level, why, sizeof(why)), "a valid preset code was rejected");
+    EXPECT(parsed.used && (strcmp(parsed.name, "Boss Rush Night") == 0) && parsed.balanceCoop && !parsed.sharedLives &&
+               (parsed.lives == 5) && (parsed.friendlyFire == COOP_RULES_FRIENDLY_FIRE_HALF) &&
+               (parsed.maxPlayers == 3) && !parsed.lateJoin && parsed.readyCheck && (mode == COOP_MODE_BOSS_RUSH) &&
+               (level == 4),
+           "preset parse lost a setting");
+    EXPECT(!CoopMenu_PresetParse("BAD|X|1|0|1|3|0|1|2|4|5", &parsed, &mode, &level, why, sizeof(why)) &&
+               (why[0] != '\0'),
+           "a bad preset prefix was taken");
+    EXPECT(!CoopMenu_PresetParse("STARSHIP-ROOM-1|X|1|0|3|3|0|1|2|4|5", &parsed, &mode, &level, why, sizeof(why)),
+           "a bad friendly fire level was taken");
+    EXPECT(!CoopMenu_PresetParse("STARSHIP-ROOM-1|X|1|0|1|5|0|1|2|4|5", &parsed, &mode, &level, why, sizeof(why)),
+           "a bad room limit was taken");
+    EXPECT(!CoopMenu_PresetParse("STARSHIP-ROOM-1|X|1|0|1|3|0|1|2|4|10", &parsed, &mode, &level, why, sizeof(why)),
+           "a bad life count was taken");
+    EXPECT(!CoopMenu_PresetParse("STARSHIP-ROOM-1||1|0|1|3|0|1|2|4|5", &parsed, &mode, &level, why, sizeof(why)),
+           "an empty preset name was taken");
+    CoopMenu_SetBalance(HOST, false);
+    CoopMenu_SetSharedLives(HOST, true);
+    CoopMenu_SetLives(HOST, 0);
+    CoopMenu_SetFriendlyFire(HOST, COOP_RULES_FRIENDLY_FIRE_OFF);
+    EXPECT(CoopMenu_SetMaxPlayers(HOST, 4) && CoopMenu_SetLateJoin(HOST, true), "the host room options did not reset");
+    CoopMenu_SetReadyCheck(HOST, false);
+    EXPECT(CoopMenu_PresetApply(HOST, &parsed), "a valid preset could not be applied");
+    v = View(HOST);
+    EXPECT(v->balanceCoop && !v->sharedLives && (v->lives == 5) &&
+               (v->friendlyFire == COOP_RULES_FRIENDLY_FIRE_HALF) && (v->maxPlayers == 3) && !v->lateJoin &&
+               CoopMenu_ReadyCheck(HOST),
+           "an applied preset is not in the host settings");
+    parsed.maxPlayers = 9;
+    EXPECT(!CoopMenu_PresetApply(HOST, &parsed), "a bad preset was applied");
+    Menus_Close();
+
+    // Friendly fire strength scales the damage the game applies to a teammate.
+    CoopRules_SetFriendlyFire(COOP_RULES_FRIENDLY_FIRE_OFF);
+    EXPECT(!CoopRules_FriendlyFire() && (CoopRules_FriendlyDamage(60) == 0), "friendly fire off did damage");
+    CoopRules_SetFriendlyFire(COOP_RULES_FRIENDLY_FIRE_HALF);
+    EXPECT(CoopRules_FriendlyFire() && (CoopRules_FriendlyDamage(60) == 30) && (CoopRules_FriendlyDamage(1) == 1) &&
+               (CoopRules_FriendlyDamage(0) == 0),
+           "half friendly fire did not halve the damage");
+    CoopRules_SetFriendlyFire(COOP_RULES_FRIENDLY_FIRE_FULL);
+    EXPECT(CoopRules_FriendlyDamage(60) == 60, "full friendly fire did not keep the damage");
+    CoopRules_SetFriendlyFire(COOP_RULES_FRIENDLY_FIRE_OFF);
+
+    // Custom ship colors and the palette share code.
+    Menus_Init(20);
+    Start_Host();
+    CoopMenu_SetShip(HOST, COOP_SHIP_SCHEME_CUSTOM);
+    CoopMenu_SetShipAccent(HOST, COOP_SHIP_ACCENT_CUSTOM);
+    CoopMenu_SetSeatShipCustom(HOST, 0, primaryRgb);
+    CoopMenu_SetSeatShipAccentCustom(HOST, 0, accentRgb);
+    CoopShipColor_SetCustom(0, primaryRgb);
+    CoopShipColor_SetAccentCustom(0, accentRgb);
+    Run(200);
+    v = View(HOST);
+    EXPECT((v->players[0].ship == COOP_SHIP_SCHEME_CUSTOM) && (v->players[0].accent == COOP_SHIP_ACCENT_CUSTOM),
+           "custom ship scheme is not in the host view");
+    EXPECT((v->players[0].custom[0] == 0x11) && (v->players[0].custom[1] == 0x22) && (v->players[0].custom[2] == 0x33) &&
+               (v->players[0].accentCustom[0] == 0x44) && (v->players[0].accentCustom[1] == 0x55) &&
+               (v->players[0].accentCustom[2] == 0x66),
+           "custom ship RGB is not in the host view");
+    EXPECT((v->players[0].rgb[0] == 0x11) && (v->players[0].rgb[1] == 0x22) && (v->players[0].rgb[2] == 0x33),
+           "custom ship primary RGB did not resolve");
+    EXPECT(CoopShipColor_FormatPalette(COOP_SHIP_SCHEME_CUSTOM, COOP_SHIP_ACCENT_CUSTOM, primaryRgb, accentRgb, palette,
+                                       sizeof(palette)),
+           "palette format failed");
+    EXPECT(strcmp(palette, "STARSHIP-COLOR-1|Custom|Custom|112233|445566") == 0, "palette code is wrong");
+    EXPECT(CoopShipColor_ParsePalette("STARSHIP-COLOR-1|Custom|Custom|112233|445566", &scheme, &accent, rgb, palAccent,
+                                      why, sizeof(why)),
+           "a valid palette code was rejected");
+    EXPECT((scheme == COOP_SHIP_SCHEME_CUSTOM) && (accent == COOP_SHIP_ACCENT_CUSTOM) && (rgb[0] == 0x11) &&
+               (rgb[1] == 0x22) && (rgb[2] == 0x33) && (palAccent[0] == 0x44) && (palAccent[1] == 0x55) &&
+               (palAccent[2] == 0x66),
+           "palette parse lost a color");
+    EXPECT(CoopShipColor_ParsePalette("STARSHIP-COLOR-1|Gold|Violet|FFCD3C|C364FF", &scheme, &accent, rgb, palAccent,
+                                      why, sizeof(why)),
+           "a preset palette code was rejected");
+    EXPECT((scheme == 2) && (accent == 6), "palette names mapped to the wrong scheme or accent");
+    EXPECT(!CoopShipColor_ParsePalette("STARSHIP-COLOR-1|Custom|Custom|12345|445566", &scheme, &accent, rgb,
+                                       palAccent, why, sizeof(why)) &&
+               (why[0] != '\0'),
+           "a bad palette color was taken");
+    EXPECT(!CoopShipColor_ParsePalette("STARSHIP-COLOR-1|Mystery|Custom|112233|445566", &scheme, &accent, rgb,
+                                       palAccent, why, sizeof(why)),
+           "an unknown palette color was taken");
+    EXPECT(!CoopShipColor_ParsePalette("not a palette", &scheme, &accent, rgb, palAccent, why, sizeof(why)),
+           "a bad palette prefix was taken");
+    Menus_Close();
+
+    // The profile's preferred wingman is asked for on join when free, and ignored when someone else holds it.
+    Menus_Init(20);
+    CoopMenu_SetPreferredPick(A, FALCO);
+    CoopMenu_SetPreferredPick(B, FALCO);
+    EXPECT(View(A)->preferredPick == FALCO, "the preferred wingman is not in the view");
+    CoopMenu_SetPreferredPick(B, FOX);
+    EXPECT(View(B)->preferredPick == 0, "a preferred wingman that is not a pick was kept");
+    CoopMenu_SetPreferredPick(B, FALCO);
+    Start_Host();
+    Join(A);
+    v = View(A);
+    EXPECT(v->players[v->self].character == FALCO, "the preferred wingman was not picked on join");
+    EXPECT(View(HOST)->players[1].character == FALCO, "the host did not see the preferred wingman");
+    Join(B);
+    v = View(B);
+    EXPECT(v->players[v->self].character == UNPICKED, "a taken preferred wingman was picked anyway");
+    EXPECT(v->phase == COOP_MENU_JOINED, "the client without its preferred wingman did not join");
+    Menus_Close();
+}
+
+// The ship model table (src/port/coop/game/ship_model.c): the game's own ships the lobby picker offers.
+static void Test_ShipModels(void) {
+    static const char* const shipAssets[COOP_SHIP_MODEL_COUNT - 1] = {
+        "__OTR__ast_star_wolf/aStarWolfStandardShipDL", "__OTR__ast_star_wolf/aStarWolfUpgradedShipDL",
+        "__OTR__ast_enmy_planet/aVenomFighter1DL",      "__OTR__ast_enmy_planet/aVenomFighter2DL",
+        "__OTR__ast_enmy_space/aAttacker1DL",           "__OTR__ast_allies/aBillShipDL",
+        "__OTR__ast_allies/aKattShipDL",                "__OTR__ast_versus/D_versus_300EE80",
+    };
+    const CoopShipModelInfo* info;
+    int i;
+
+    sScenario = "ship_models";
+    EXPECT(CoopShipModel_Count() == COOP_SHIP_MODEL_COUNT, "the model count is wrong");
+    EXPECT(strcmp(CoopShipModel_Name(COOP_SHIP_MODEL_ARWING), "Arwing") == 0, "id 0 is not the Arwing");
+    EXPECT(strcmp(CoopShipModel_Name(1), "Wolfen") == 0, "id 1 is not the Wolfen");
+    EXPECT(strcmp(CoopShipModel_Name(8), "Versus Arwing") == 0, "id 8 is not the Versus Arwing");
+    EXPECT(CoopShipModel_Name(COOP_SHIP_MODEL_COUNT)[0] == '\0', "a value past the table has a name");
+    EXPECT(CoopShipModel_Info(COOP_SHIP_MODEL_COUNT) == NULL, "a value past the table has an entry");
+    info = CoopShipModel_Info(COOP_SHIP_MODEL_ARWING);
+    EXPECT((info != NULL) && (info->asset == NULL) && (info->scale == 1.0f) && (info->offset[0] == 0.0f) &&
+               (info->offset[1] == 0.0f) && (info->offset[2] == 0.0f),
+           "the Arwing entry is wrong");
+    for (i = 1; i < COOP_SHIP_MODEL_COUNT; i++) {
+        info = CoopShipModel_Info((uint8_t) i);
+        EXPECT((info != NULL) && (info->name[0] != '\0') && (strcmp(info->name, CoopShipModel_Name((uint8_t) i)) == 0),
+               "a ship has no name");
+        EXPECT((info->asset != NULL) && (strcmp(info->asset, shipAssets[i - 1]) == 0),
+               "a ship has the wrong display list");
+        EXPECT((info->scale > 0.0f) && (info->scale <= 1.0f), "a ship has a scale outside 0 to 1");
+    }
+    // The placement of two ships, as SHIPS in tools/coop/ship_swap.py gives it.
+    info = CoopShipModel_Info(1);
+    EXPECT((info->scale == 0.80f) && (info->offset[0] == 0.0f) && (info->offset[1] == 6.0f) &&
+               (info->offset[2] == 12.0f),
+           "the Wolfen placement is wrong");
+    info = CoopShipModel_Info(8);
+    EXPECT((info->scale == 0.85f) && (info->offset[0] == 0.0f) && (info->offset[1] == 0.0f) &&
+               (info->offset[2] == -4.0f),
+           "the Versus Arwing placement is wrong");
+
+    // Follow-up 4: each chosen ship has its own 13 x 9 picture for the lobby and the team preview; the Arwing uses
+    // the color preview of ship_color.c and has no picture here. Every picture has a hull, no two pictures are equal.
+    {
+        uint8_t rgb[3];
+        uint32_t hashes[COOP_SHIP_MODEL_COUNT];
+        int x, y;
+        int j;
+
+        hashes[0] = 0;
+        EXPECT(!CoopShipModelPreview_Rgb(COOP_SHIP_MODEL_ARWING, 0, 0, rgb), "the Arwing has a model picture");
+        EXPECT(!CoopShipModelPreview_Rgb(1, -1, 0, rgb) && !CoopShipModelPreview_Rgb(1, COOP_SHIP_MODEL_PREVIEW_W, 0, rgb) &&
+                   !CoopShipModelPreview_Rgb(1, 0, -1, rgb) && !CoopShipModelPreview_Rgb(1, 0, COOP_SHIP_MODEL_PREVIEW_H, rgb),
+               "a model picture cell outside the grid was taken");
+        EXPECT(!CoopShipModelPreview_Rgb(COOP_SHIP_MODEL_COUNT, 0, 0, rgb) &&
+                   !CoopShipModelPreview_Rgb(255, 0, 0, rgb),
+               "a value past the models has a picture");
+        EXPECT(!CoopShipModelPreview_Rgb(1, 0, 0, NULL), "a NULL color was taken");
+        for (i = 1; i < COOP_SHIP_MODEL_COUNT; i++) {
+            uint32_t hash = 2166136261u;
+            int filled = 0;
+            int bright = 0;
+            int dark = 0;
+            int sum;
+
+            for (y = 0; y < COOP_SHIP_MODEL_PREVIEW_H; y++) {
+                for (x = 0; x < COOP_SHIP_MODEL_PREVIEW_W; x++) {
+                    if (CoopShipModelPreview_Rgb((uint8_t) i, x, y, rgb)) {
+                        filled++;
+                        sum = rgb[0] + rgb[1] + rgb[2];
+                        if (sum >= 540) {
+                            bright++;
+                        }
+                        if (sum <= 390) {
+                            dark++;
+                        }
+                        hash = (hash ^ (rgb[0] + (rgb[1] << 8) + ((uint32_t) rgb[2] << 16) + 0x1000000u)) * 16777619u;
+                    } else {
+                        hash = (hash ^ 0xFFFFFFFFu) * 16777619u;
+                    }
+                }
+            }
+            hashes[i] = hash;
+            EXPECT((filled >= 12) && (filled <= 70), "a ship model picture is empty or too full");
+            EXPECT((bright > 0) && (dark > 0), "a ship model picture has no light or no dark hull shade");
+            for (j = 1; j < i; j++) {
+                EXPECT(hash != hashes[j], "two ship models have the same picture");
+            }
+        }
+    }
+
+    // Follow-up 2: the Arwing's wing damage cues on a chosen ship model: hit red, repair blue, red over blue, broken
+    // steady dark red; no cue on a healthy ship or with the flash flag off.
+    {
+        uint8_t cue[4] = { 9, 9, 9, 9 };
+
+        EXPECT(!CoopShipModel_DamageCue(true, 0, 0, false, false, cue) && (cue[0] == 9),
+               "a healthy ship model got a damage cue");
+        EXPECT(CoopShipModel_DamageCue(true, 29, 0, false, false, cue) && (cue[0] == 255) && (cue[1] == 0) &&
+                   (cue[2] == 0) && (cue[3] == 255),
+               "an odd wing hit timer is not the red flash");
+        EXPECT(CoopShipModel_DamageCue(true, 0, 15, false, false, cue) && (cue[0] == 255) && (cue[2] == 0),
+               "an odd right wing hit timer is not the red flash");
+        EXPECT(!CoopShipModel_DamageCue(true, 30, 16, false, false, cue), "an even wing hit timer flashes");
+        EXPECT(CoopShipModel_DamageCue(true, 1049, 0, false, false, cue) && (cue[0] == 32) && (cue[1] == 32) &&
+                   (cue[2] == 255) && (cue[3] == 255),
+               "an odd repair timer is not the blue flash");
+        EXPECT(CoopShipModel_DamageCue(true, 0, 1031, false, false, cue) && (cue[0] == 32) && (cue[2] == 255),
+               "an odd right repair timer is not the blue flash");
+        EXPECT(!CoopShipModel_DamageCue(true, 1050, 1030, false, false, cue), "an even repair timer flashes");
+        EXPECT(CoopShipModel_DamageCue(true, 21, 1033, false, false, cue) && (cue[0] == 255) && (cue[2] == 0),
+               "a wing hit flash did not win over a repair flash");
+        EXPECT(!CoopShipModel_DamageCue(false, 21, 1033, false, false, cue), "the flash ran with flashes disabled");
+        EXPECT(CoopShipModel_DamageCue(true, 0, 0, true, false, cue) && (cue[0] == 176) && (cue[1] == 48) &&
+                   (cue[2] == 48) && (cue[3] == 255),
+               "a broken left wing has no steady dark red tint");
+        EXPECT(CoopShipModel_DamageCue(true, 0, 0, false, true, cue) && (cue[0] == 176) && (cue[1] == 48),
+               "a broken right wing has no steady dark red tint");
+        EXPECT(CoopShipModel_DamageCue(true, 29, 0, true, false, cue) && (cue[0] == 255) && (cue[1] == 0),
+               "a wing hit flash did not win over a broken wing");
+        EXPECT(CoopShipModel_DamageCue(true, 0, 1049, false, true, cue) && (cue[0] == 32) && (cue[2] == 255),
+               "a repair flash did not win over a broken wing");
+        EXPECT(!CoopShipModel_DamageCue(true, 0, 0, false, false, NULL), "a NULL cue color was taken");
+    }
+
+    // One choice per player slot; an unknown id becomes the Arwing and a bad slot is ignored.
+    CoopShipModel_ClearAll();
+    for (i = 0; i < COOP_SHIP_MODEL_PLAYERS; i++) {
+        EXPECT(CoopShipModel_Get(i) == COOP_SHIP_MODEL_ARWING, "a cleared slot is not the Arwing");
+    }
+    CoopShipModel_Set(0, 3);
+    CoopShipModel_Set(1, 8);
+    CoopShipModel_Set(2, 1);
+    EXPECT((CoopShipModel_Get(0) == 3) && (CoopShipModel_Get(1) == 8) && (CoopShipModel_Get(2) == 1) &&
+               (CoopShipModel_Get(3) == COOP_SHIP_MODEL_ARWING),
+           "the slot choices are wrong");
+    CoopShipModel_Set(0, COOP_SHIP_MODEL_COUNT);
+    CoopShipModel_Set(2, 255);
+    EXPECT((CoopShipModel_Get(0) == COOP_SHIP_MODEL_ARWING) && (CoopShipModel_Get(2) == COOP_SHIP_MODEL_ARWING),
+           "an unknown id did not become the Arwing");
+    CoopShipModel_Set(-1, 4);
+    CoopShipModel_Set(COOP_SHIP_MODEL_PLAYERS, 4);
+    EXPECT((CoopShipModel_Get(1) == 8) && (CoopShipModel_Get(-1) == COOP_SHIP_MODEL_ARWING) &&
+               (CoopShipModel_Get(COOP_SHIP_MODEL_PLAYERS) == COOP_SHIP_MODEL_ARWING),
+           "a slot outside the players was taken or read");
+    CoopShipModel_ClearAll();
+    EXPECT((CoopShipModel_Get(0) == COOP_SHIP_MODEL_ARWING) && (CoopShipModel_Get(1) == COOP_SHIP_MODEL_ARWING) &&
+               (CoopShipModel_Get(2) == COOP_SHIP_MODEL_ARWING),
+           "ClearAll left a choice");
+
+    // The draw trace the view trace reads: each player's model drawn this frame, -1 for none.
+    CoopShipModel_BeginFrame();
+    for (i = 0; i < COOP_SHIP_MODEL_PLAYERS; i++) {
+        EXPECT(CoopShipModel_Drawn(i) == -1, "a ship is marked drawn before any draw");
+    }
+    CoopShipModel_MarkDrawn(2, 5);
+    CoopShipModel_MarkDrawn(0, COOP_SHIP_MODEL_ARWING);
+    CoopShipModel_MarkDrawn(-1, 3);
+    CoopShipModel_MarkDrawn(COOP_SHIP_MODEL_PLAYERS, 3);
+    EXPECT((CoopShipModel_Drawn(0) == COOP_SHIP_MODEL_ARWING) && (CoopShipModel_Drawn(1) == -1) &&
+               (CoopShipModel_Drawn(2) == 5) && (CoopShipModel_Drawn(3) == -1),
+           "the drawn models are wrong");
+    EXPECT((CoopShipModel_Drawn(-1) == -1) && (CoopShipModel_Drawn(COOP_SHIP_MODEL_PLAYERS) == -1),
+           "a bad slot reads as drawn");
+    CoopShipModel_BeginFrame();
+    EXPECT((CoopShipModel_Drawn(0) == -1) && (CoopShipModel_Drawn(2) == -1),
+           "BeginFrame did not clear the drawn models");
+}
+
+// The menu's ship model state (step 3): one model per local seat, sent to the session with the seat settings, shown in
+// the view, and kept across a session.
+static void Test_ShipModelMenu(void) {
+    const CoopMenuView* v;
+
+    sScenario = "ship_model_menu";
+    Menus_Init(20);
+    EXPECT(View(HOST)->shipModel == COOP_SHIP_MODEL_ARWING && View(HOST)->shipModel2 == COOP_SHIP_MODEL_ARWING,
+           "a new menu is not on the Arwing");
+    CoopMenu_SetSeatShipModel(HOST, 0, 3);
+    CoopMenu_SetSeatShipModel(HOST, 1, 7);
+    EXPECT(View(HOST)->shipModel == 3 && View(HOST)->shipModel2 == 7, "the ship models are not in the view");
+    CoopMenu_SetSeatShipModel(HOST, 0, COOP_SHIP_MODEL_COUNT);
+    CoopMenu_SetSeatShipModel(HOST, 1, 255);
+    CoopMenu_SetSeatShipModel(HOST, 2, 4);
+    CoopMenu_SetSeatShipModel(HOST, -1, 4);
+    EXPECT(View(HOST)->shipModel == 3 && View(HOST)->shipModel2 == 7, "a bad ship model or seat was taken");
+    HOST->shipModel = COOP_SHIP_MODEL_COUNT;
+    HOST->shipModel2 = 255;
+    EXPECT(View(HOST)->shipModel == COOP_SHIP_MODEL_ARWING && View(HOST)->shipModel2 == COOP_SHIP_MODEL_ARWING,
+           "a bad stored ship model did not read as the Arwing");
+
+    // Hosting sends the primary seat's model; the second local seat has no slot on a host.
+    Menus_Init(20);
+    CoopMenu_SetSeatShipModel(HOST, 0, 2);
+    CoopMenu_SetSeatShipModel(HOST, 1, 7);
+    Start_Host();
+    Run(200);
+    EXPECT(CoopSession_Ships(HOST->session)->model[0] == 2, "hosting did not send the host's ship model");
+    EXPECT(CoopSession_Ships(HOST->session)->model[1] == COOP_SHIP_MODEL_ARWING,
+           "the host sent a ship model for a seat it does not have");
+    CoopMenu_SetSeatShipModel(HOST, 0, 5);
+    Run(200);
+    EXPECT(CoopSession_Ships(HOST->session)->model[0] == 5 && View(HOST)->shipModel == 5,
+           "a ship model change did not reach the open host session");
+    Menus_Close();
+
+    // A split-screen pair sends one model per seat, and changes reach the host while joined.
+    Menus_Init(20);
+    Start_Host();
+    CoopMenu_SetSplitJoin(A, true);
+    CoopMenu_SetSeatShipModel(A, 0, 3);
+    CoopMenu_SetSeatShipModel(A, 1, 6);
+    Join(A);
+    Run(500);
+    EXPECT(View(A)->phase == COOP_MENU_JOINED, "the pair client did not get in");
+    EXPECT(CoopSession_Ships(HOST->session)->model[1] == 3 && CoopSession_Ships(HOST->session)->model[2] == 6,
+           "the host did not get one ship model per pair seat");
+    v = View(A);
+    EXPECT(v->shipModel == 3 && v->shipModel2 == 6, "the pair client does not show both ship models");
+    CoopMenu_SetSeatShipModel(A, 0, 8);
+    CoopMenu_SetSeatShipModel(A, 1, 1);
+    Run(500);
+    EXPECT(CoopSession_Ships(HOST->session)->model[1] == 8 && CoopSession_Ships(HOST->session)->model[2] == 1,
+           "a ship model change on a pair client did not reach the host");
+    CoopMenu_SetSeatShipModel(A, 0, COOP_SHIP_MODEL_COUNT);
+    Run(500);
+    EXPECT(CoopSession_Ships(HOST->session)->model[1] == 8, "an unknown ship model was sent to the host");
+    Menus_Close();
+}
+
+// Step 5: the remembered ship choice text of gCoopShip1/2 and the profile lines. The model id is the ninth value; old
+// text with 8 values and an unknown model load as the Arwing (0).
+static void Test_ShipModelSaved(void) {
+    static const uint8_t rgb[3] = { 17, 34, 51 };
+    static const uint8_t accentRgb[3] = { 68, 85, 102 };
+    static const uint8_t defaultRgb[3] = { 255, 128, 0 };
+    static const uint8_t defaultAccentRgb[3] = { 0, 200, 255 };
+    CoopMenu m;
+    char text[64];
+    uint8_t scheme = 0;
+    uint8_t accent = 0;
+    uint8_t model = 0;
+    uint8_t custom[3] = { 0, 0, 0 };
+    uint8_t accentCustom[3] = { 0, 0, 0 };
+
+    sScenario = "ship_model_saved";
+    memset(&m, 0, sizeof(m));
+    CoopMenu_SetSeatShip(&m, 0, 2);
+    CoopMenu_SetSeatShipAccent(&m, 0, 6);
+    CoopMenu_SetSeatShipCustom(&m, 0, rgb);
+    CoopMenu_SetSeatShipAccentCustom(&m, 0, accentRgb);
+    CoopMenu_SetSeatShipModel(&m, 0, 3);
+    CoopMenu_SetSeatShip(&m, 1, 8);
+    CoopMenu_SetSeatShipAccent(&m, 1, 9);
+    CoopMenu_SetSeatShipCustom(&m, 1, accentRgb);
+    CoopMenu_SetSeatShipAccentCustom(&m, 1, rgb);
+    CoopMenu_SetSeatShipModel(&m, 1, 8);
+    EXPECT(CoopMenu_SeatShipFormat(&m, 0, text, sizeof(text)) && (strcmp(text, "2,6,17,34,51,68,85,102,3") == 0),
+           "the seat 0 ship choice text is wrong");
+    EXPECT(CoopMenu_SeatShipFormat(&m, 1, text, sizeof(text)) && (strcmp(text, "8,9,68,85,102,17,34,51,8") == 0),
+           "the seat 1 ship choice text is wrong");
+    EXPECT(!CoopMenu_SeatShipFormat(&m, 0, text, 8), "a short buffer took the ship choice text");
+    EXPECT(!CoopMenu_SeatShipFormat(&m, 2, text, sizeof(text)) && !CoopMenu_SeatShipFormat(NULL, 0, text, sizeof(text)) &&
+               !CoopMenu_SeatShipFormat(&m, 0, NULL, sizeof(text)) && !CoopMenu_SeatShipFormat(&m, 0, text, 0),
+           "a bad seat or buffer was formatted");
+
+    // New text loads all nine values.
+    EXPECT(CoopMenu_SeatShipParse("2,6,17,34,51,68,85,102,5", &scheme, &accent, custom, accentCustom, &model),
+           "new ship choice text was rejected");
+    EXPECT((scheme == 2) && (accent == 6) && (model == 5) && (custom[0] == 17) && (custom[1] == 34) &&
+               (custom[2] == 51) && (accentCustom[0] == 68) && (accentCustom[1] == 85) && (accentCustom[2] == 102),
+           "new ship choice text parsed wrong");
+    // Old text without a model (8 values) loads as the Arwing.
+    EXPECT(CoopMenu_SeatShipParse("8,9,17,34,51,68,85,102", &scheme, &accent, custom, accentCustom, &model),
+           "old 8-value ship choice text was rejected");
+    EXPECT((scheme == 8) && (accent == 9) && (model == COOP_SHIP_MODEL_ARWING) && (custom[0] == 17) &&
+               (custom[1] == 34) && (custom[2] == 51) && (accentCustom[0] == 68) && (accentCustom[1] == 85) &&
+               (accentCustom[2] == 102),
+           "old 8-value ship choice text did not load as the Arwing");
+    // An unknown or negative model becomes the Arwing; a bad scheme or accent becomes the default.
+    EXPECT(CoopMenu_SeatShipParse("3,4,1,2,3,4,5,6,42", &scheme, &accent, custom, accentCustom, &model) &&
+               (scheme == 3) && (accent == 4) && (model == COOP_SHIP_MODEL_ARWING),
+           "an unknown model did not become the Arwing");
+    EXPECT(CoopMenu_SeatShipParse("3,4,1,2,3,4,5,6,-1", &scheme, &accent, custom, accentCustom, &model) &&
+               (model == COOP_SHIP_MODEL_ARWING),
+           "a negative model did not become the Arwing");
+    EXPECT(CoopMenu_SeatShipParse("9,10,1,2,3,4,5,6,2", &scheme, &accent, custom, accentCustom, &model) &&
+               (scheme == COOP_SHIP_SCHEME_DEFAULT) && (accent == COOP_SHIP_ACCENT_MATCH) && (model == 2),
+           "a bad scheme or accent did not become the default");
+    // All-zero custom colors become the default RGB, as before.
+    EXPECT(CoopMenu_SeatShipParse("1,1,0,0,0,0,0,0,4", &scheme, &accent, custom, accentCustom, &model) &&
+               (memcmp(custom, defaultRgb, 3) == 0) && (memcmp(accentCustom, defaultAccentRgb, 3) == 0) &&
+               (model == 4),
+           "zero custom RGB did not load as the default RGB");
+    // Bad text leaves the outputs alone.
+    scheme = 1;
+    accent = 2;
+    model = 6;
+    custom[0] = 7;
+    EXPECT(!CoopMenu_SeatShipParse("2,6,17,34", &scheme, &accent, custom, accentCustom, &model) && (scheme == 1) &&
+               (accent == 2) && (model == 6) && (custom[0] == 7),
+           "bad ship choice text was taken");
+    EXPECT(!CoopMenu_SeatShipParse(NULL, &scheme, &accent, custom, accentCustom, &model) &&
+               !CoopMenu_SeatShipParse("0,0,1,2,3,4,5,6,0", NULL, &accent, custom, accentCustom, &model) &&
+               !CoopMenu_SeatShipParse("0,0,1,2,3,4,5,6,0", &scheme, &accent, custom, accentCustom, NULL),
+           "a missing text or output was taken");
+    // A full round trip: the formatted text parses back to the menu's values for the second local seat too.
+    memset(&m, 0, sizeof(m));
+    CoopMenu_SeatShipParse("8,9,68,85,102,17,34,51,8", &scheme, &accent, custom, accentCustom, &model);
+    CoopMenu_SetSeatShip(&m, 1, scheme);
+    CoopMenu_SetSeatShipAccent(&m, 1, accent);
+    CoopMenu_SetSeatShipCustom(&m, 1, custom);
+    CoopMenu_SetSeatShipAccentCustom(&m, 1, accentCustom);
+    CoopMenu_SetSeatShipModel(&m, 1, model);
+    EXPECT(CoopMenu_SeatShipFormat(&m, 1, text, sizeof(text)) && (strcmp(text, "8,9,68,85,102,17,34,51,8") == 0),
+           "the seat 1 text did not round-trip");
+}
+
+// Step 4: the Ship row and the player list in the in-game lobby (ship models, protocol 26).
+static void Test_ShipModelLobby(void) {
+    CoopLobbyView lv;
+
+    sScenario = "ship_model_lobby";
+    Menus_Init(20);
+    CoopLobby_Reset(&sLobbies[0]);
+    CoopLobby_Reset(&sLobbies[1]);
+    CoopLobby_SetRoomApi(NULL);
+    Start_Host();
+    Run(500);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    Lobby_Check(&lv);
+    EXPECT(lv.rowCount == 4 && lv.rows[1].kind == COOP_LOBBY_ROW_SHIP_MODEL &&
+               strcmp(lv.rows[1].label, "SHIP: ARWING") == 0,
+           "the host alone does not show the default Ship row");
+    EXPECT(lv.shipModel == COOP_SHIP_MODEL_ARWING, "the lobby view does not carry the ship model");
+    Expect_Has(lv.players[0], "P1 YOU HOST: FOX - ARWING - STANDARD",
+               "the default Arwing model is not named in the player line");
+
+    // The host cycles the Ship row with A; the session and the view get it.
+    CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_DOWN);
+    CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_CONFIRM);
+    Run(500);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    Lobby_Check(&lv);
+    EXPECT(lv.selected == 1 && strcmp(lv.rows[1].label, "SHIP: WOLFEN") == 0,
+           "A on the Ship row did not choose the Wolfen");
+    EXPECT(CoopSession_Ships(HOST->session)->model[0] == 1 && lv.shipModel == 1,
+           "the host's ship model did not reach the session or view");
+    Expect_Has(lv.players[0], "P1 YOU HOST: FOX - WOLFEN - STANDARD", "the host's line does not name its ship");
+
+    // The model name has no apostrophe in the small font; Left wraps from the Arwing to the last ship.
+    CoopMenu_SetSeatShipModel(HOST, 0, 6);
+    Run(500);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    Lobby_Check(&lv);
+    EXPECT(strcmp(lv.rows[1].label, "SHIP: BILLS SHIP") == 0, "Bill's ship label has an apostrophe or is wrong");
+    CoopMenu_SetSeatShipModel(HOST, 0, COOP_SHIP_MODEL_ARWING);
+    Run(500);
+    CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_LEFT);
+    Run(500);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(strcmp(lv.rows[1].label, "SHIP: VERSUS ARWING") == 0 && lv.shipModel == 8,
+           "Left on the Ship row did not wrap the Arwing to the Versus Arwing");
+    CoopLobby_Key(&sLobbies[0], HOST, COOP_LOBBY_RIGHT);
+    Run(500);
+
+    // A client cycles its own Ship row; the host sees the held model and the ship name in its player line.
+    Join(A);
+    Pick(A, FALCO);
+    Run(500);
+    Lobby_See(&sLobbies[1], A, &lv);
+    Lobby_Check(&lv);
+    EXPECT(lv.rowCount == 6 && lv.rows[3].kind == COOP_LOBBY_ROW_SHIP_MODEL &&
+               strcmp(lv.rows[3].label, "SHIP: ARWING") == 0,
+           "the client's Ship row is not before Ship color");
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
+    Lobby_See(&sLobbies[1], A, &lv);
+    EXPECT(lv.selected == 3 && lv.rows[3].kind == COOP_LOBBY_ROW_SHIP_MODEL, "Down did not reach the Ship row");
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_CONFIRM);
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_CONFIRM);
+    Run(500);
+    Lobby_See(&sLobbies[1], A, &lv);
+    Lobby_Check(&lv);
+    EXPECT(strcmp(lv.rows[3].label, "SHIP: UPGRADED WOLFEN") == 0, "A twice did not reach the Upgraded Wolfen");
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    Lobby_Check(&lv);
+    EXPECT(lv.shipsModel[1] == 2 && View(HOST)->players[1].model == 2,
+           "the host's view does not carry the client's ship model");
+    Expect_Has(lv.players[1], "P2: FALCO - UPW - STD", "the host's player line does not name the client's ship");
+
+    // With long names the shorter model code keeps the line on one row.
+    CoopMenu_SetName(HOST, "Captain");
+    CoopMenu_SetName(A, "Sam!");
+    Run(500);
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    Lobby_Check(&lv);
+    Expect_Has(lv.players[1], "UPW", "the long player line did not shorten the ship model");
+
+    Menus_Close();
+
+    // Follow-up 8: a split-screen pair's client lobby shows a P1 Ship row and a P2 Ship row before Ship color; each
+    // row cycles its own seat's model, the seat 0 row leaves seat 1 alone, and the host sees the seat 1 model.
+    Menus_Init(20);
+    CoopLobby_Reset(&sLobbies[0]);
+    CoopLobby_Reset(&sLobbies[1]);
+    CoopLobby_SetRoomApi(NULL);
+    Start_Host();
+    CoopMenu_SetSplitJoin(A, true);
+    Join(A);
+    Run(500);
+    Pick(A, FALCO);
+    Run(500);
+    Lobby_See(&sLobbies[1], A, &lv);
+    Lobby_Check(&lv);
+    EXPECT(lv.shipPair && (lv.rowCount >= 7) && (lv.rows[3].kind == COOP_LOBBY_ROW_SHIP_MODEL) &&
+               (lv.rows[4].kind == COOP_LOBBY_ROW_SHIP_MODEL2) && (lv.rows[5].kind == COOP_LOBBY_ROW_SHIP),
+           "the pair client's lobby does not show P1 Ship, P2 Ship and Ship color in order");
+    EXPECT((strcmp(lv.rows[3].label, "P1 SHIP: ARWING") == 0) && (strcmp(lv.rows[4].label, "P2 SHIP: ARWING") == 0),
+           "the pair client's Ship rows do not name both seats");
+    EXPECT((lv.shipModel == COOP_SHIP_MODEL_ARWING) && (lv.shipModel2 == COOP_SHIP_MODEL_ARWING),
+           "the pair lobby view does not carry both ship models");
+    Lobby_See(&sLobbies[0], HOST, &lv);
+    EXPECT(!lv.shipPair && (lv.rows[1].kind == COOP_LOBBY_ROW_SHIP_MODEL) &&
+               (strcmp(lv.rows[1].label, "SHIP: ARWING") == 0),
+           "the host's lobby shows a P2 Ship row or lost its Ship row");
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_DOWN);
+    Lobby_See(&sLobbies[1], A, &lv);
+    EXPECT(lv.selected == 4 && lv.rows[4].kind == COOP_LOBBY_ROW_SHIP_MODEL2, "Down did not reach the P2 Ship row");
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_CONFIRM);
+    CoopLobby_Key(&sLobbies[1], A, COOP_LOBBY_CONFIRM);
+    Run(500);
+    Lobby_See(&sLobbies[1], A, &lv);
+    Lobby_Check(&lv);
+    EXPECT(lv.shipModel == COOP_SHIP_MODEL_ARWING && lv.shipModel2 == 2,
+           "A twice on the P2 Ship row did not set only the second seat's model");
+    EXPECT(strcmp(lv.rows[3].label, "P1 SHIP: ARWING") == 0 &&
+               strcmp(lv.rows[4].label, "P2 SHIP: UPGRADED WOLFEN") == 0,
+           "the P1 and P2 Ship row labels are wrong after cycling the P2 row");
+    EXPECT(CoopSession_Ships(HOST->session)->model[1] == COOP_SHIP_MODEL_ARWING &&
+               CoopSession_Ships(HOST->session)->model[2] == 2,
+           "the host did not get the second seat's model alone");
+    CoopMenu_SetSeatShipModel(A, 0, 7);
+    Run(500);
+    Lobby_See(&sLobbies[1], A, &lv);
+    Lobby_Check(&lv);
+    EXPECT(lv.shipModel == 7 && lv.shipModel2 == 2 && strcmp(lv.rows[3].label, "P1 SHIP: KATTS SHIP") == 0 &&
+               strcmp(lv.rows[4].label, "P2 SHIP: UPGRADED WOLFEN") == 0,
+           "the pair's two ship models are not independent");
+    Menus_Close();
+}
+
 static int Run_Sim(void) {
     Test_Idle();
     Test_BadInput();
@@ -4730,6 +6339,7 @@ static int Run_Sim(void) {
     Test_Chat();
     Test_PlayerNames();
     Test_Lobby();
+    Test_LobbyExtras();
     Test_Status();
     Test_Survive();
     Test_Resume();
@@ -4745,17 +6355,25 @@ static int Run_Sim(void) {
     Test_SteamInfo();
     Test_SteamBadInput();
     Test_SteamHostJoin();
+    Test_SteamFind();
     Test_SteamPresence();
     Test_SteamRejoin();
     Test_SteamFriends();
     Test_SteamFriendsStart();
     Test_SteamLobby();
+    Test_SteamPublicGames();
+    Test_SteamListPrivacy();
     Test_FollowUps();
     Test_SplitPair();
     Test_RoomControls();
     Test_RoomFlow();
     Test_JoinCodeAndResults();
-    printf("PASS: 52 scenarios\n");
+    Test_SettingsFollowUps();
+    Test_ShipModels();
+    Test_ShipModelMenu();
+    Test_ShipModelSaved();
+    Test_ShipModelLobby();
+    printf("PASS: 60 scenarios\n");
     return 0;
 }
 

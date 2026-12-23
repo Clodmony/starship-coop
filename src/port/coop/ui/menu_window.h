@@ -29,6 +29,9 @@ extern "C" {
 // True while the Co-op window is visible or an ImGui text field is taking typing. Raw keyboard controls outside the
 // window (the private radio keys) must ignore input then.
 bool CoopUi_WindowOrTyping(void);
+// Saves the local seats' ship choice (colors and model) to the config when it changed (called every game tick, menu
+// window open or not, so choices made in the in-game lobby are remembered across restarts too).
+void CoopUi_SaveShipColors(void);
 
 #ifdef __cplusplus
 }

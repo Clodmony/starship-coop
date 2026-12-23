@@ -1,5 +1,7 @@
 #include "team.h"
 
+#include <string.h>
+
 #include "players.h"
 #include "port/coop/session/session.h"
 
@@ -114,6 +116,78 @@ int32_t CoopTeam_DisplayShields(int32_t teamId) {
         }
     }
     return gTeamShields[teamId]; // a computer wingman: its value is 0..255 of its own
+}
+
+// ---- Test only: the always-on team health bars the HUD drew this frame (view_trace.c) ---------------------------
+
+#define COOP_TEAM_HEALTH_ROWS 3
+#define COOP_TEAM_HEALTH_LABEL_MAX 16
+
+typedef struct {
+    int32_t teamId;
+    int32_t shields;
+    char label[COOP_TEAM_HEALTH_LABEL_MAX];
+} CoopTeamHealthRow;
+
+static CoopTeamHealthRow sHealthRows[COOP_TEAM_HEALTH_ROWS];
+static int32_t sHealthRowCount = 0;
+
+void CoopTeamHealth_BeginFrame(void) {
+    sHealthRowCount = 0;
+}
+
+void CoopTeamHealth_NoteRow(int32_t teamId, int32_t shields, const char* label) {
+    int32_t i;
+    CoopTeamHealthRow* row = NULL;
+
+    if ((teamId < TEAM_ID_FALCO) || (teamId > TEAM_ID_PEPPY)) {
+        return;
+    }
+    for (i = 0; i < sHealthRowCount; i++) {
+        if (sHealthRows[i].teamId == teamId) {
+            row = &sHealthRows[i];
+            break;
+        }
+    }
+    if ((row == NULL) && (sHealthRowCount < COOP_TEAM_HEALTH_ROWS)) {
+        row = &sHealthRows[sHealthRowCount++];
+        row->teamId = teamId;
+    }
+    if (row == NULL) {
+        return;
+    }
+    row->shields = shields;
+    if (label == NULL) {
+        row->label[0] = '\0';
+        return;
+    }
+    for (i = 0; (label[i] != '\0') && (i < (COOP_TEAM_HEALTH_LABEL_MAX - 1)); i++) {
+        row->label[i] = label[i];
+    }
+    row->label[i] = '\0';
+}
+
+int32_t CoopTeamHealth_RowsDrawn(void) {
+    return sHealthRowCount;
+}
+
+int32_t CoopTeamHealth_RowDrawn(int32_t index, int32_t* teamId, int32_t* shields, const char** label) {
+    const CoopTeamHealthRow* row;
+
+    if ((index < 0) || (index >= sHealthRowCount)) {
+        return 0;
+    }
+    row = &sHealthRows[index];
+    if (teamId != NULL) {
+        *teamId = row->teamId;
+    }
+    if (shields != NULL) {
+        *shields = row->shields;
+    }
+    if (label != NULL) {
+        *label = row->label;
+    }
+    return 1;
 }
 
 void CoopTeam_OnPlayerDown(int32_t index) {
@@ -463,6 +537,57 @@ s32 CoopTeam_Player(s32 teamId) {
         }
     }
     return -1;
+}
+
+// The team id of the player character behind radio portrait `radioId` (RCID_FOX to RCID_PEPPY with their second
+// frame +1, their red-alert variants +1, or RCID_FOX_EXPERT with +1), or -1 for every other speaker. Display only:
+// the radio path uses this to draw the player's picture, name and wingman gauge for red-alert lines too.
+int32_t CoopTeam_RadioTeam(int32_t radioId) {
+    switch (radioId) {
+        case RCID_FOX:
+        case RCID_FOX + 1:
+        case RCID_FOX_RED:
+        case RCID_FOX_RED + 1:
+        case RCID_FOX_EXPERT:
+        case RCID_FOX_EXPERT + 1:
+            return TEAM_ID_FOX;
+        case RCID_FALCO:
+        case RCID_FALCO + 1:
+        case RCID_FALCO_RED:
+        case RCID_FALCO_RED + 1:
+            return TEAM_ID_FALCO;
+        case RCID_SLIPPY:
+        case RCID_SLIPPY + 1:
+        case RCID_SLIPPY_RED:
+        case RCID_SLIPPY_RED + 1:
+            return TEAM_ID_SLIPPY;
+        case RCID_PEPPY:
+        case RCID_PEPPY + 1:
+        case RCID_PEPPY_RED:
+        case RCID_PEPPY_RED + 1:
+            return TEAM_ID_PEPPY;
+        default:
+            return -1;
+    }
+}
+
+// The player index that flies the radio portrait `radioId` (RCID_FOX to RCID_PEPPY with their second frame +1, their
+// red-alert variants +1, or RCID_FOX_EXPERT with +1), or -1 for any other speaker or a CPU wingman. Fox is player 0
+// also in a single-player campaign (gCamCount 1) and a session with one human: there, only player 0's own picture and
+// name are used if set; versus keeps its classic radio.
+int32_t CoopTeam_RadioPlayer(int32_t radioId) {
+    int32_t teamId = CoopTeam_RadioTeam(radioId);
+
+    if (teamId < 0) {
+        return -1;
+    }
+    if (teamId == TEAM_ID_FOX) {
+        if (CoopPlayers_IsCoop()) {
+            return (CoopPlayers_Character(0) == COOP_CHARACTER_FOX) ? 0 : -1;
+        }
+        return (gCamCount == 1) ? 0 : -1;
+    }
+    return CoopTeam_Player(teamId);
 }
 
 // `actor` is the all-range wingman in the slot of a human-flown character: gActors[1] to [3], spawned by

@@ -15,6 +15,7 @@
 #include "port/coop/game/level_start.h"
 #include "port/coop/game/names.h"
 #include "port/coop/game/ship_color.h"
+#include "port/coop/game/ship_model.h"
 #include "port/coop/net/transport.h"
 #include "identity.h"
 
@@ -71,16 +72,52 @@ typedef struct {
     uint8_t rgb[COOP_SESSION_PLAYERS][COOP_AVATAR_BYTES];
 } CoopSessionAvatars;
 
-// Every player's ship color scheme, by player index (a CoopShipScheme; 0 is Standard). Display only: nothing in the
-// game state reads them.
+// Every player's ship color scheme, accent and ship model, by player index (a CoopShipScheme; 0 is Standard, 8 is
+// Custom; accents: 0 follows the primary, 1 to 8 are the same presets, 9 is Custom). Custom RGB per player, 0 when
+// unset (the draw code uses its default). The ship model is a ship_model.h id: 0 is the Arwing, which is also what a
+// slot nobody is in has. Display only: nothing in the game state reads them.
 typedef struct {
     uint8_t scheme[COOP_SESSION_PLAYERS];
+    uint8_t accent[COOP_SESSION_PLAYERS];
+    uint8_t model[COOP_SESSION_PLAYERS];
+    uint8_t custom[COOP_SESSION_PLAYERS][3];
+    uint8_t accentCustom[COOP_SESSION_PLAYERS][3];
 } CoopSessionShips;
 
 // SESSION_AVATAR: one chunk of a player's picture. A header of 3 bytes (player, chunk, count): count 0 clears the
 // picture; otherwise count is COOP_SESSION_AVATAR_CHUNKS chunks of at most COOP_SESSION_AVATAR_CHUNK bytes each.
 #define COOP_SESSION_AVATAR_CHUNK 1024
 #define COOP_SESSION_AVATAR_CHUNKS ((COOP_AVATAR_BYTES + COOP_SESSION_AVATAR_CHUNK - 1) / COOP_SESSION_AVATAR_CHUNK)
+
+// SESSION_ROOM (protocol 25): the host's room info for the in-game lobby, fixed COOP_SESSION_ROOM_SIZE bytes:
+// [0] balance, [1] shared lives, [2] lives, [3] friendly fire, [4] max players, [5] late join, [6] ready check,
+// [7] mode, [8] start level, [9] countdown (0 none, else seconds left, 1 to 3), [10..33] mode name, [34..57] start
+// level name (NUL-padded ASCII). Display only: nothing here is in the game state or the hash, and the rules that start
+// a level still travel in the level start values.
+#define COOP_ROOM_MODE_NAME 24
+#define COOP_ROOM_LEVEL_NAME 24
+#define COOP_SESSION_ROOM_SIZE (10 + COOP_ROOM_MODE_NAME + COOP_ROOM_LEVEL_NAME)
+typedef struct {
+    bool valid;           // false before the host set it or a client received it
+    uint8_t balance;      // 0 original balance, 1 co-op balance
+    uint8_t sharedLives;  // 0 separate lives, 1 shared pool
+    uint8_t lives;        // 0 default, 1 to 9
+    uint8_t friendlyFire; // 0 off, 1 half, 2 full
+    uint8_t maxPlayers;   // 2 to 4
+    uint8_t lateJoin;     // 0 or 1
+    uint8_t readyCheck;   // 0 off, 1 on
+    uint8_t mode;         // game mode index
+    uint8_t level;        // start level index
+    uint8_t countdown;    // 0 none, else seconds left of a start countdown (1 to 3)
+    char modeName[COOP_ROOM_MODE_NAME];
+    char levelName[COOP_ROOM_LEVEL_NAME];
+} CoopRoomInfo;
+
+// SESSION_SHIP sizes: a client's own seat is seat (1), scheme (1), accent (1), ship model (1), then custom primary RGB
+// (3) and custom accent RGB (3): 10 bytes. The host's list is 4 schemes + 4 accents + 4 ship models + 4 * 6 custom RGB
+// bytes: 36 bytes.
+#define COOP_SESSION_SHIP_ONE_SIZE 10
+#define COOP_SESSION_SHIP_LIST_SIZE (COOP_SESSION_PLAYERS * 9)
 
 typedef enum {
     COOP_SESSION_EV_JOINED,  // host: client `peer` passed the handshake. Client: the host let us in.
@@ -339,6 +376,11 @@ bool CoopSession_Ready(const CoopSession* s, int player);
 // Host: whether a start waits for every player to be ready (sent to clients in the room state). False on a client.
 bool CoopSession_SetReadyCheck(CoopSession* s, bool on);
 bool CoopSession_ReadyCheck(const CoopSession* s);
+// Host: the room info shared with every client (rules, mode, start level, start countdown). Sent when it changes and
+// to each client that joins. False on a client or with no session. The info is display only for the lobby.
+bool CoopSession_SetRoomInfo(CoopSession* s, const CoopRoomInfo* info);
+// The room info last set (host) or received from the host (client). False when there is none yet.
+bool CoopSession_RoomInfo(const CoopSession* s, CoopRoomInfo* out);
 // The other seat of the same split-screen pair on a game, or -1. Host: from its joined peers and away slots. Client:
 // from the host's room state (the two seats of its own pair are known from the welcome at once).
 int CoopSession_Partner(const CoopSession* s, int player);
@@ -350,8 +392,22 @@ int CoopSession_Partner(const CoopSession* s, int player);
 // with SetSeatName; the host has only local seat 0. SetShip sets local seat 0.
 void CoopSession_SetShip(CoopSession* s, uint8_t scheme);
 void CoopSession_SetSeatShip(CoopSession* s, int local, uint8_t scheme);
-// Every player's ship color scheme as the host last shared it, the host's own as it holds it; a slot nobody is in has
-// Standard. Valid until the next Poll. The schemes change with no event: read them when they are needed.
+// Two-color vehicles: the accent choice of a local seat (COOP_SHIP_ACCENT_*); 0 follows the primary scheme.
+void CoopSession_SetShipAccent(CoopSession* s, uint8_t accent);
+void CoopSession_SetSeatShipAccent(CoopSession* s, int local, uint8_t accent);
+// Full color picker: the Custom RGB of a local seat's primary and accent colors. Display only, same sharing as above.
+void CoopSession_SetShipCustom(CoopSession* s, const uint8_t rgb[3]);
+void CoopSession_SetSeatShipCustom(CoopSession* s, int local, const uint8_t rgb[3]);
+void CoopSession_SetShipAccentCustom(CoopSession* s, const uint8_t rgb[3]);
+void CoopSession_SetSeatShipAccentCustom(CoopSession* s, int local, const uint8_t rgb[3]);
+// Our own ship model, COOP_SHIP_MODEL_ARWING (0, the Arwing) to COOP_SHIP_MODEL_COUNT - 1: one of the game's own ships
+// (ship_model.h). Display only, shared like the ship colors: a client sends it to the host once the host let it in, and
+// again whenever it is set anew. One per local seat, as with SetSeatShip; SetShipModel sets local seat 0.
+void CoopSession_SetShipModel(CoopSession* s, uint8_t model);
+void CoopSession_SetSeatShipModel(CoopSession* s, int local, uint8_t model);
+// Every player's ship color scheme, accent and ship model as the host last shared them, the host's own as it holds
+// them; a slot nobody is in has Standard, the accent following it and the Arwing. Valid until the next Poll. The
+// choices change with no event: read them when they are needed.
 const CoopSessionShips* CoopSession_Ships(const CoopSession* s);
 
 // The one rule for a name, for the menu and for the wire: lower case becomes upper case, a character outside

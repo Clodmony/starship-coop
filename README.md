@@ -47,17 +47,18 @@ by hand; what people played is the build of 2026-11-09 and 2026-11-10, see
   works: the host's UDP port 46464 (the menu's default) must be reachable, which means the same home network, a port
   forwarded on the host's router, or all players on one virtual private network (observed: the campaign run used a direct
   connection over a VPN). Allow the game through a firewall when it asks. **Steam** is also built into the Co-op window,
-  on by default with networking: on the **Steam** tab the host clicks **Host on Steam**, **Copy Steam ID** copies its Steam ID (the window
-  shows your Steam name) and **Copy invite** copies a ready message with both, and the other player types that ID in
-  **Host's Steam ID** and clicks **Join with Steam ID**; the connecting line names the host by Steam name when Steam
-  has one. Steam friends do not need the ID: **Invite friends** opens Steam's invite window, and a friend who plays
+  on by default with networking: on the **Steam** tab the host clicks **Host on Steam** (the window shows your Steam
+  name), and the other player types that Steam name in **Host's Steam name** and clicks **Join with Steam name**; a
+  17-digit Steam ID works in the same field (**Copy Steam ID** copies it, and **Copy invite** copies a ready message
+  with your Steam name and ID). The connecting line names the host by Steam name when Steam has one. Steam friends do
+  not need the name: **Invite friends** opens Steam's invite window, and a friend who plays
   sees **Join game** in the Steam friends list. While a Steam session is open, friends see the session in their Steam
   friends list with the player count and the game version (for example `Hosting on Steam, 1 of 4 players -
-  v0.2.0-a2`), and the game's Steam lobby carries the same player count and version. The game need not be running first: Steam starts it with the lobby's
+  v0.2.0-a2`), and the game's Steam lobby carries the same player count and version. The Steam tab's **Public games** list shows the open Steam Co-op lobbies and the Open Net public rooms published on Steam, with the host's Steam name, player count and version on each row and **Join** and **Block** buttons; the list refreshes itself while the tab stays open, **Refresh public games** asks again, and **Friends only** hosts a friends-only lobby that is in no list. The game need not be running first: Steam starts it with the lobby's
   ID (`+connect_lobby`), and it joins the lobby when it starts. A game that is already running asks Steam when it
   starts, so the Co-op window comes up by itself when a friend asks to play. It needs Steam running and logged in on
   both PCs, and a 64-bit Steam library next to `Starship.exe` (`steam_api64.dll` on Windows, `libsteam_api.so` on
-  Linux; copy it from a Steam game that has a current Steamworks library, or from the Steamworks SDK): the game loads
+  Linux; copy it from a Steam game that has a current Steamworks library, or from the Steamworks SDK; a library that is too old shows "the Steam library is too old: it has no SteamAPI_InitFlat" on the Steam tab, so use a newer one, for example the Steamworks SDK 1.65 redistributable): the game loads
   it at run time and needs no SDK to build. Started from Steam it runs as the game's own Steam app ID; started any
   other way it runs as Spacewar (app 480). The `gCoopSteamAppId` entry under `CVars` in `starship.cfg.json` (0, the
   default, is automatic) makes it run as that app ID on every launch, a Steam launch too.
@@ -131,7 +132,18 @@ desync check below decides ([decision 0010](docs/coop/decisions/0010-cross-platf
 2. **Your name** (optional, on the **Settings** tab): up to 8 letters, digits, spaces and `- . ! :`. The other players see it over your ship
    and in the list of players ([#258](https://github.com/Clodmony/starship-coop/issues/258), scripted). **Your picture**
    (optional, on the same tab): a PNG, JPG, BMP or GIF file; it shows above your name over your ship, and in place of
-   your character's face in the hits list. **Voice chat** (optional, on the same tab): tick **Voice chat (proximity)**,
+   your character's face in the hits list. **Webcam picture** (optional, on the same tab): tick **Use webcam as my
+   picture** and your camera replaces your picture file with a live 48 x 48 picture of you, mirrored left to right and
+   refreshed 4 times a second by default (the slider sets 1 to 10). The others see it move above your ship, in the
+   radio box, the team status and the lobby while your camera is on; the controls show a small live preview and a
+   line that says which camera is on, or why it is not. Untick the box to go back to your picture file. A camera that
+   cannot be opened, or stops, is not tried again until you tick the box off and on or pick another camera. Webcam
+   capture is built for Windows in this build; other systems show a short note in place of the controls. **Talking pictures** (on by default, on the same tab): while your radio line is on screen
+   or voice chat hears you, your picture (file or webcam) flips between itself and a slightly squashed, moved copy, as
+   Fox's radio portrait moves when he talks; this happens on your screen for every player's picture. Untick
+   **Pictures move when players talk** to keep the pictures still. Your own picture flips in your radio box while your
+   line is on screen, and the other players see your picture flip above your ship while voice chat hears you; the
+   pictures of the other players flip on your screen the same way. **Voice chat** (optional, on the same tab): tick **Voice chat (proximity)**,
    then pick your microphone under **Microphone** (**System default** or a device the system reports). Leave **Radio
    voice filter** ticked for a radio sound like the game's radio, and set **Voice volume**. Voices play when ships are
    close in a level. If the chosen microphone is gone at the next session, the game uses the default microphone and
@@ -198,16 +210,39 @@ turns the relay on; allow that port in the firewall for players on other compute
 `python tools/coop/open_net_server_test.py` tests the helper without a network; a server started by the helper has not
 yet been tried with players on other computers.
 
+**Open Net player accounts (optional):** at the top of the **Open Net** tab, the **Account** box signs in to an account
+server (or creates an account there). An account keeps your profile — lobby name, picture, ship colors (not the ship
+model) and preferred wingman — so the same profile follows you to another PC. Type the account server address into **Account server**
+(`http://...` or `https://...`; leave it empty to use `https://` with the Open Net server's name), your username and
+password, then click **Sign in** or **Create account**. The box says "Signed in as <name>." and the account's profile
+is applied (name, picture, ship colors of the first local seat, preferred wingman). After you change any of those,
+click **Sync profile to account** to save them to the account; **Sign out** ends the sign-in. The username, server and
+sign-in token stay in your config (`gCoopAccountServer`, `gCoopAccountUser`, `gCoopAccountToken`), and the next start
+checks the saved sign-in by itself and applies the account's profile. The password is never saved. To start an account
+server on your own PC, run `python tools/coop/accounts_server.py` (in a package: `py -3 accounts-server.py` or
+`python3 accounts-server.py`): it needs Python 3.8 or newer and nothing outside the standard library, listens on TCP
+port 36101 (`--local` for this computer only, `--port N`, `--db PATH`, `--no-register` to close new sign-ups,
+`--check` shows what would run), and keeps accounts in `accounts.sqlite` in its folder. Use it on localhost or a
+trusted network, or put it behind HTTPS (for example Caddy); without HTTPS the password travels in clear text. Each
+account has one sign-in at a time (a new sign-in ends the old one), a sign-in lasts 30 days, and there is no email or
+password recovery yet. An account server is not needed to play. Checked with `accounts_server_test.py` (93 checks),
+`account_test.py` (1,662 checks) and the scripted `game_account` run against the real server on 127.0.0.1. On
+2026-12-22 the game and a Linux PC (a virtual machine) signed in and synced a profile through the server behind HTTPS
+(Caddy, with a test certificate); a certificate from a public CA and a server on the internet were not tried.
+
 **In the game (co-op lobby):** while a session is open and no level has started, the title screen shows a waiting room
 drawn by the game itself (`src/port/coop/ui/lobby.c`, `lobby_game.c`, `lobby_rml.cpp`) in a Star Fox-like navy and gold
-frame. It lists every player with name, character, ship color and ping, offers the wingmen to a client, **Ship color**
-to everyone (8 presets: Standard, Crimson, Gold, Emerald, Azure, Violet, Teal, Rose), **Start the level** to the host
-when every player has a character, and **Leave the session** to everyone. Up and Down (D-pad, stick or arrow keys)
-moves, Left and Right on the **Ship color** row change the preset (A also moves to the next one), A chooses, and Start
-on the host starts the level when it can. The Co-op window still does the rest: host, join, name, picture and settings;
+frame. It lists every player with name, character, ship model, ship color and ping, offers the wingmen to a client,
+**Ship** to everyone (9 choices: Arwing, Wolfen, Upgraded Wolfen, Venom Fighter 1, Venom Fighter 2, Attacker 1, Bill's
+ship, Katt's ship and Versus Arwing), **Ship color** to everyone (9 choices: Standard, Crimson, Gold, Emerald, Azure,
+Violet, Teal, Rose and Custom), **Start the level** to the host when every player has a character, and **Leave the
+session** to everyone. Up and Down (D-pad, stick or arrow keys) moves, Left and Right on the **Ship** or **Ship color**
+row change the choice (A also moves to the next one), A chooses, and Start on the host starts the level when it can. A
+chosen ship is drawn in place of that player's Arwing in a level with its own textures; the ship color paints only the
+Arwing. The Co-op window still does the rest: host, join, name, picture and settings;
 the lobby reads the local player's pad while the Co-op window is closed or not being navigated. In a level, the blue
-parts of each Arwing take the owner's ship color on every screen (Standard is the original blue); this is display only
-and changes no game state. A host who wants to go through the game's own menus to the map does so before hosting; with
+parts of each Arwing, Landmaster and Blue Marine take the owner's ship color on every screen (Standard is the original
+blue); this is display only and changes no game state. A host who wants to go through the game's own menus to the map does so before hosting; with
 a session open, the title screen belongs to the lobby (driven with the test pad in windowed runs and looked at on
 screen; not yet played by hand; see docs/coop/QA.md).
 The lobby's bottom line shows the build (or release tag) and an update hint: **Updates: Co-op window - F1**.
@@ -229,18 +264,25 @@ docs/coop/QA.md.
 shot!** and **Thanks!** quick-message buttons. Press **Enter** with the Co-op window closed to open it and put the
 cursor in the field; type up to 48 letters, digits, spaces, signs and accented letters (lower case and capitals) and
 press Enter or click **Send**. Every player's Co-op window shows the line with its time and the speaker's name in that
-player's color. Tab, the arrow keys and Enter move through the window, and a gamepad can use the D-pad and A too.
-In a level, while the Co-op window is open, gamepad input does not reach the game (so D-pad and A on a quick message
-cannot also steer and fire); close the window to fly with a gamepad. While the window takes keys or a gamepad, or a
-text field is active, all game input is blocked. The lobby's own pad picks still work while the window is open and not
-being navigated.
-In a level with the Co-op window closed, one press on the gamepad's D-pad sends a quick message: **Left** is
+player's color. Tab, the arrow keys and Enter move through the window, and on the title screen a gamepad can use the
+D-pad and A too. In a level the gamepad always stays with the game (the ship, or both players in split screen), host or
+client, with the Co-op window closed, open or docked and with the F1 menu bar open or not. While the window takes the
+keyboard's navigation (Tab or the arrow keys) or a text field is active, all game input is blocked. The lobby's own
+pad picks still work while the window is open and not being navigated.
+In a level, one press on the gamepad's D-pad sends a quick message: **Left** is
 **Help!**, **Up** is **Nice shot!** and **Right** is **Thanks!**. The message goes to every player and shows on the
 level's screen like the other chat lines.
 While a level runs, the game also draws the last two messages on its screen for 10 seconds each, with the
 speaker's name in the player's color; nobody has to open the Co-op window to read them (`src/port/coop/chat/`,
 `ui/chat_game.c`). It is display only: it changes nothing in the game or the desync check. Scripted with two real games
 (`game_chat` in `tools/coop/menu_test.py`, `chat` in `coop_menu_test`); see docs/coop/QA.md.
+
+**Gamepad in a level:** the gamepad always drives the game, host or client, with the Co-op window closed, open or
+docked and with the F1 menu bar open or not; the window and the menu bar keep the mouse and the keyboard there. If a
+gamepad does nothing on the title screen, turn **Menubar Controller Navigation** off in the F1 menu's Controller
+menu (that setting stops gamepads from playing while the F1 menu bar is open), or click **Reset controller
+settings** in the Co-op window's Settings tab: it puts player 1 and player 2's controls back to the default keyboard,
+mouse and gamepad mappings and turns **Menubar Controller Navigation** off.
 
 5. **Characters** (from the record, [decision 0005](docs/coop/decisions/0005-players-and-characters.md)): the host
    always flies Fox; each other player picks Falco, Peppy or Slippy under **Your character**, and a wingman already
@@ -337,18 +379,173 @@ only.
   ([WP-01](https://github.com/Clodmony/starship-coop/issues/1)).
 - Local split screen (two players on one PC) starts a level from the Co-op window and goes on through the map into
   the next level with both players; **Stop split screen** or the title screen ends it
-  ([WP-13](https://github.com/Clodmony/starship-coop/issues/11), [WP-15](https://github.com/Clodmony/starship-coop/issues/13));
-  it is tested by scripts on Windows only and has not been played by hand.
+  ([WP-13](https://github.com/Clodmony/starship-coop/issues/11), [WP-15](https://github.com/Clodmony/starship-coop/issues/13)).
+  With one gamepad, the Split tab's **One gamepad drives** choice picks player 1 or player 2 for it; the other player
+  uses the keyboard and mouse. It is tested by scripts on Windows only and has not been played by hand.
 
 No dates are promised for any of this.
 
 ### Follow-up features (2026-12-19)
 
-- **Steam friends list (item 2):** the Steam tab lists Steam friends with their online state and whether they host a game or a public Open Net room, with **Refresh friends**, **Invite** and **Join**. A Steam invite from a public Open Net host carries the Open Net server, port and room ID in Steam presence and lobby data, and the friend's game joins that public room through the handoff.
+- **Steam friends list (item 2):** the Steam tab lists Steam friends with their online state and whether they host a game or a public Open Net room, with **Refresh friends**, **Invite** and **Join**. **Public games** lists the open Steam Co-op lobbies and Open Net public rooms published on Steam, with the host's name, player count and version and **Join** and **Block** buttons on each row; the list updates itself while the tab stays open, **Refresh public games** asks again, **Friends only** hosts a friends-only lobby, and the Blocked players list unblocks a host. A Steam invite from a public Open Net host carries the Open Net server, port and room ID in Steam presence and lobby data, and the friend's game joins that public room through the handoff.
 - **Saved Open Net friends and public rooms (item 6):** the Open Net tab has **Host public room** (no password; listed by the server), **Refresh public rooms** (lists the server's public rooms and marks saved friend names with `[FRIEND]`), one-click **Join** per listed room, **Join Open Net** by room ID as well as invite code, and a locally saved friend-name list (`gCoopOpenNetFriends`).
 - **Voice controls (item 8):** Settings has **Push to talk (hold V)** (`gCoopVoicePushToTalk`), **Mute P1** to **P4** (`gCoopVoiceMute` bit mask) and **P1 volume** to **P4 volume** (`gCoopVoiceVolumeP1` to `gCoopVoiceVolumeP4`). The Co-op window player line shows `[SPEAKING]` and a level draws `P<n> SPEAKING` for players whose voice is heard now. Audio was not listened to.
 - **Quick radio commands (item 11):** **Watch out!** joins the quick messages (D-pad Down). In a level, holding **Q** shows a small quick radio panel and keys **1** to **4** send Help!, Nice shot!, Thanks! and Watch out!; the messages show on the game screen like other chat lines.
 - **Host balance choice (item 10):** the host's level-start controls have a **Balance** choice: **Original** keeps the game's own enemy health and medal hit targets; **Co-op balance** scales enemy and boss health (including enemy and boss parts spawned by an init function) and medal hit targets by 1.5x for 2 players, 2x for 3 and 2.5x for 4. The choice travels in the level start to every game (protocol version 16; state hash matches). The menu state is tested in `coop_menu_test`; the real window widgets were clicked by the test driver (`game_start_level`, `game_voice_settings`, `game_steam`, `game_chat`), but nobody looked at them on a screen here.
+
+### Follow-up features (2026-12-20)
+
+- **Saved profiles and remembered ship colors:** the Settings tab has four profile slots that save each local player's name, picture, ship scheme, accent, custom RGB and preferred wingman, and load them back later; ship colors are also remembered across starts without starting a level. A profile's preferred wingman (None, Falco, Slippy or Peppy) is asked for when joining a room if that wingman is free.
+- **Custom colors and palettes:** each seat can pick the 8 preset colors or Custom with a full RGB color picker and sliders, and each accent can be Match, a preset or Custom RGB. A palette code (`STARSHIP-COLOR-1|primary|accent|RRGGBB|RRGGBB`) can be copied and imported; palette import applies the scheme, accent and both RGB values. Protocol version 24 sends 9 bytes for a client's choice (player, scheme, accent, primary RGB, accent RGB) and 32 bytes for the host's list, with schemes 0 to 8 and accents 0 to 9.
+- **Readable room presets:** presets save the name, balance, shared lives, friendly-fire strength, max players, late join, ready check, mode, start level and lives count, and have readable share codes (`STARSHIP-ROOM-1|name|balance|shared|friendly|max|late|ready|mode|level|lives`) with Copy code and Import code. The Share panel renames, deletes and copies presets. The last room settings are restored at the next start.
+- **Team preview, clash and lives/friendly fire:** the window lists every player's ship preview, name, hero and color; a color clash names the players, and **Unused color** picks a preset no one else uses. The host can set a life count from 1 to 9 and friendly-fire strength Off, Half damage or Full damage; both travel in the level start (values 174 and 175; the level start has 187 values now).
+- **Forced friendly-fire tests:** `menu_test.py --game --only game_friendly_fire` forces a real host laser shot onto the client's ship on rails, `game_friendly_fire_all_range` does the same in the all-range Training arena (Endless survival), and `game_friendly_fire_bomb` forces a real host bomb blast on Corneria. Each checks off, half and full strength with Original balance: shields drop by 0, 10 and 20 for the laser and 0, 40 and 80 for the bomb in both games with equal state hashes. All of these features are tested by scripts only; the RGB picker wheel was not dragged by hand, on-foot and 3-4 player friendly hits were not forced, and the visuals were not viewed on screen. Two PCs, Linux and hand-play remain open.
+
+### Follow-up features (2026-12-21)
+
+- **Open Net accounts (smallest version):** the **Account** box at the top of the **Open Net** tab signs in to a small
+  Python + SQLite account server (`tools/coop/accounts_server.py`, in a package `accounts-server.py`), creates an
+  account there, and syncs your profile (lobby name, picture, ship colors, preferred wingman) to it and back. Sign in,
+  Create account, Sync profile to account and Sign out; a saved sign-in is checked on the next start and applies the
+  account's profile. Rules in `src/port/coop/net/account.c`, HTTP with libcurl's multi interface in `account_http.cpp`
+  (no thread, no freeze). Checked with `accounts_server_test.py` (93 checks), `account_test.py` (1,662 checks),
+  `game_account` in `menu_test.py --game`, and on 2026-12-22 over HTTPS behind Caddy with a Linux virtual machine as
+  the second PC (an account and profile from one computer to the other); a public CA certificate and the internet
+  were not tried. See DESIGN.md §14. The dirty test zip on the Desktop is rebuilt with it: unzip it over your old `starship-coop-0186a9099dc7-dirty-windows-x64` folder (same folder name; it keeps your `sf64.o2r`). The build id is still `0186a9099dc7-dirty`, so every PC in the game needs the new zip; the old zip has no Open Net accounts.
+- **In-game lobby:** the lobby now shows the room rules, each player's picture, an animated starfield, a slowly pulsing selected row and a larger ship preview. The footer shows one notice line (event line, else radio, else the build line with F1: UPDATES) and the newest chat or emote message. The host can change the Mode and Start level in the lobby with Left/Right or A. Start (pad A on the Start row, a click on the START row, or the window's Start button) begins a 3-2-1 countdown shown on every screen; any other row click or pad move cancels it. With the ready check on and at least one other player in the room, the countdown also begins by itself when every player is ready; a player who unreadies or leaves cancels it, and it starts again only after the room is not ready and becomes ready again. Clients with the ready check on get a Ready row and READY / NOT READY on their player line; keyboard B, Z and R (and X, LB and RB on an Xbox-style gamepad) send "Hi!", "Good luck!" and "Ready?", and the Co-op window's lobby help names these controls. The host's room info travels in `SESSION_ROOM` (0x001F, protocol version 25; display only; the level start still carries the rules). A layout check in `coop_lobby_rml_test` keeps every block inside the 320 x 240 screen. Checked in `coop_menu_test sim`, `coop_lobby_rml_test` and the menu game scenarios; the lobby was viewed in windowed Release games at 1024x768, and two PCs, Linux and hand-play remain open.
+- **Webcam picture:** tick **Use webcam as my picture** on the Settings tab to use a live, left-right mirrored webcam picture as your player picture; pick the camera and the rate (1 to 10 pictures a second, default 4) and see a small live preview and a status line. It goes through the same avatar path as a picture file (display only, no protocol change) and shows in the lobby, the radio box, the team status and above the ship. A camera that fails to open or stops is not retried until the box is ticked off and on again or another device is picked. CVars: `gCoopWebcam`, `gCoopWebcamDevice`, `gCoopWebcamFps`. Windows capture uses Media Foundation; other systems answer with a short note. Checked with a fake-backend unit test (84 checks), a real-camera smoke test on one Windows PC (`webcam AC310`, 1920 x 1080, 8 to 9 pictures in 3 s) and a scripted two-game run where the client's view trace showed the host's live picture above the ship; the settings window on screen, two PCs, a second camera and Linux remain open.
+- **Talking pictures:** a player's picture flips with a slightly squashed, moved copy while a radio line of that player is on screen or voice chat hears that player, as Fox's radio portrait moves when he talks: the normal picture for 2 frames, then the copy for 2 frames (15 flips a second at 60 frames a second). The copy squeezes the whole picture into its top 42 rows (its bottom row 6 pixels higher) and repeats the last row in the bottom 6 rows. It shows wherever the picture draws: the radio box, the tag over the ship, team status and the pause and level-clear hits list. The Settings tab (before you join a session) has a new checkbox, **Pictures move when players talk** (CVar `gCoopPictureTalk`, default 1), to keep the pictures still on your PC; display only, no protocol or hash change. Checked with a unit test (38 checks) and the scripted `game_picture_talk` run (two players with pictures, forced voice chat on both PCs, the checkbox unticked through the Settings tab, and Corneria's opening Fox radio line), 17 s; the motion viewed on screen, two PCs, a real microphone and Linux remain open. The dirty test zip on the Desktop is rebuilt with it: unzip it over your old `starship-coop-0186a9099dc7-dirty-windows-x64` folder (same folder name; it keeps your `sf64.o2r`). The build id is still `0186a9099dc7-dirty`, so every PC in the game needs the new zip; the old zip has no talking pictures.
+
+### Synced ship picker: the game's own ships (2026-12-22)
+
+Each local seat can pick one of the game's own ships in place of its Arwing: Arwing (the default), Wolfen, Upgraded
+Wolfen, Venom Fighter 1, Venom Fighter 2, Attacker 1, Bill's ship, Katt's ship or Versus Arwing. Pick it in the Co-op
+window's lobby section (**Ship model**, and **2nd player ship model** for a split-screen pair) or on the title lobby's
+**Ship** row (that pad row sets the first local seat; with split screen on the title lobby it shows a **P1 Ship** row
+and a **P2 Ship** row, one per local seat). Every player's ship model shows in the lobby player line, and the event
+line names a change (for example `P1 CHANGED SHIP TO WOLFEN`). The choice travels in `SESSION_SHIP` (protocol
+version 26: a 10-byte client choice and a 36-byte host list, ship model ids 0 to 8; display only, no state hash or
+lockstep change), is saved in `gCoopShip1` and `gCoopShip2` and in player profiles as a ninth value (old 8-value
+choices and profile lines load as the Arwing), and an account profile carries no ship model.
+
+Ships on the lobby and team previews: the title lobby shows a small top-view picture of the chosen ship (a 13 x 9
+pixel picture in the ship's own colors, built from the same placed triangles that `ship_swap.py` swaps in) in the
+Ship row, and the Ship color row under it becomes one short plain line; the Arwing keeps its painted color picture
+in the tall Ship color row and a plain Ship row. The Co-op window's Team preview shows the same picture beside every
+player, and the window's player line and team preview text add the model name at the end (`Player 1 (you): Fox -
+Gold - Wolfen`, `P2 Sam - Falco - Azure - Venom Fighter 2`); an Arwing line stays as before. The window also says
+that a chosen ship uses its own textures, that a local ship mod changes only the Arwing and a chosen ship keeps the
+game's own model, and that an account keeps name, picture, ship colors and wingman but not the ship model. A chosen
+ship uses its own textures: the ship color and accent paint only the Arwing, and the hit flash, shadow, engine glow,
+contrails and lasers still draw. Damage cues on a chosen ship follow the Arwing wings: red hit flash (same flash and
+prim color setup as the wings), blue repair flash and a steady dark red tint while a wing is broken
+(`CoopShipModel_DamageCue`). The picker changes player Arwings only: wingmen, team Arwings, the Landmaster and the
+Blue Marine keep their own draws (ship colors still paint them). Custom ship models remain local mod files (next
+section).
+
+Checked with `coop_menu_test sim` (57 scenarios), `coop_lobby_rml_test` (including the preview picture rows and the
+8-row split-screen lobby layout), `coop_session_test sim`, the real-game runs `game_ship_model` (four rounds, ids 1
+to 8 drawn; the last run, after the audit fixes below, had equal hashes on 1795, 1722, 1722 and 1706 frames) and
+`game_profiles_presets`, and `game_account`
+(account note). The eight ships were viewed on screen in drawn windowed Corneria runs at 1024 x 768, one per model,
+each at the player's spot in place of the Arwing and at a similar size; the lobby ship picture, the window Team
+preview pictures, the model names and the window notes were viewed in a windowed host-and-client lobby. The damage
+tints, the split-screen P2 Ship row in a live lobby and the account note were not viewed on screen (unit, trace and
+layout tests only); two PCs, Linux and hand-play remain open. See DESIGN.md §16 and `docs/coop/QA.md`.
+
+### Ship models: swap the Arwing for another ship (mods)
+
+A mod is a small `.o2r` archive in a `mods` folder next to `Starship.exe`. The game loads every `.o2r` in that folder
+after `sf64.o2r` and `starship.o2r`, and a file in a mod replaces the game file with the same name. A mod changes
+only what you see on your PC: no protocol, state hash or save change, and every PC needs the mod itself. A local
+ship mod changes only the Arwing draw: a ship chosen with the picker above keeps the game's own model, and the Co-op
+window's ship section says so.
+
+`tools/coop/ship_swap.py` builds one such mod, `mods/ship-swap.o2r`, that draws another ship in place of the player
+Arwing (or, with `--slot`, the wingmen's ships, the Landmaster or the Blue Marine). It needs your `sf64.o2r` and
+Python 3 (no build). From the game folder:
+
+- `python tools/coop/ship_swap.py --list`: list the ships and say which ones your `sf64.o2r` has.
+- `python tools/coop/ship_swap.py --ship NAME`: write `mods/ship-swap.o2r` next to the `sf64.o2r` it finds (`--o2r`
+  and `--out` pick other files).
+- `python tools/coop/ship_swap.py --model FILE`: use your own ship model in place of the Arwing (`--model-dl NAME`,
+  `--scale` and `--offset X,Y,Z` adjust it). FILE is a model archive or folder in the mod format below, or a model
+  file: `.obj`, `.gltf` or `.glb`, with PNG textures.
+- `--slot NAME` (with `--model`): what the model takes the place of: `arwing` (default), `wingmen` (Bill's and
+  Katt's ships), `landmaster` or `bluemarine`.
+- `python tools/coop/ship_swap.py --model FILE --preview ship.png`: also write a PNG picture (left: side view, z
+  right, y up; right: top view, z right, x down) of the placed model (blue) and the Arwing body box (green). It works
+  with `--ship` too; with `--info` it draws the picture and still writes no mod.
+- `python tools/coop/ship_swap.py --remove`: delete the mod.
+
+Ships: `starwolf` (Star Wolf's standard Wolfen), `starwolf-upgraded`, `venom-fighter`, `venom-fighter2`, `attacker`
+(Andross's ship), `bill`, `katt` and `versus-arwing`. Start the game or the level again after a change.
+
+The tool copies the chosen ship's body display list under `ast_arwing/aAwBodyDL`, moves its vertex lists (scale and
+offset turn the model into the Arwing's model space: +Z nose, +Y up), clears the display lists of the limbs that drew
+the Arwing's wings and guns, and replaces the two damaged-wing lists with lists that draw nothing. The Arwing skeleton
+keeps its animation and only the chosen ship's body shows: the shadow, the cockpit view, the wingmen, the Landmaster
+and the Blue Marine stay as they are. Checked with `tools/coop/ship_swap_test.py` and in drawn Corneria runs.
+
+**Your own model (`--model FILE`):** give your model in the mod format: an `.o2r`, `.otr` or `.zip` archive, or a
+folder with one file per resource named by its game path (for example `myship/ship_dl`, `myship/ship_vtx`,
+`myship/ship_tex`). The model is one F3DEX display list, in the game's binary resource format (as Torch writes it) or
+as XML text (`<DisplayList Version="0"> ... </DisplayList>`, the game's custom asset form), built nose +Z, up +Y, x
+right, with its vertex lists (binary, or XML text: `<Vertex Version="0"> ... </Vertex>`), plus the textures and light
+sets the display list names (in the model or already in `sf64.o2r`). Use `--model-dl NAME` when the model has more than one display list, and `--scale`
+(default 1.0) and `--offset X,Y,Z` (default 0,0,0) to place it, or `--auto-fit` to let the tool size and centre the
+model where the Arwing body sits (width into 96, length into 133). `--info` prints the model's box, the placement and
+every referenced resource (and says which ones are missing), and writes nothing. `--preview FILE` writes a PNG
+picture of the placed model (blue) and the Arwing body box (green), from the side and from above at the same scale,
+so you can check the placement without starting the game: the model's triangles are filled, or its vertices are dots
+when it has no triangle commands. Example: `python tools/coop/ship_swap.py --model myship.o2r --auto-fit --preview
+ship.png`.
+
+**Model files (`.obj`, `.gltf`, `.glb`):** `--model` takes a Wavefront OBJ file (with `vt` texture coordinates,
+`usemtl` and an `mtllib` MTL for `Kd` colour and `map_Kd` PNG), a glTF 2.0 `.gltf` file (its `.bin` and PNG pictures
+next to it, or data URIs) or a `.glb` file (pictures inside the binary). The tool reads the triangles, UVs and vertex
+colours, scales the longest side of the model to 100 game units, and writes one display list and its vertex lists
+under `shipswap_model/*`. Each PNG becomes a texture the game uploads as RGBA32 pixels, bound with the F3DEX tile
+commands; a group without a texture gets a white 4x4 texture. PNG pictures may be grey, RGB, grey and alpha, palette
+or RGBA, 8 or 16 bit; their sides must be powers of two, from 1 to 1024. Example: `python tools/coop/ship_swap.py
+--model ship.obj --auto-fit`.
+
+**Other slots (`--slot`):** `--slot wingmen` puts the model on Bill's and Katt's ships, `--slot landmaster` on the
+Landmaster (its cannon is removed), `--slot bluemarine` on the Blue Marine (its fins are removed). The enemy ship
+slots are `venom-fighter`, `venom-fighter2`, `venom-fighter3`, `attacker`, `attacker2`, `attacker3`, `starwolf` and
+`starwolf-upgraded`. The boss slots are `boss-crusher` (the Meteo Crusher, Meteo), `boss-katina-base` (the Katina
+Frontline Base, Katina), `boss-fortuna-base` (the Fortuna Base, Fortuna) and `boss-bolse-base` (the Bolse Base,
+Bolse). The default is `--slot arwing`. `--ship` is only for the Arwing slot; with another slot, the model's
+coordinates are used as they are (no Arwing pose) and `--auto-fit` fits that slot's body box.
+
+On an enemy ship or boss slot the model's display list takes the place of the slot's body list; the slot's other
+lists are emptied to a marker and an end (`aKaFLBaseDestroyedDL` for the Katina base, `aFoBaseDL1` the core for the
+Fortuna base, the six `D_BO_600BF30` pieces for the Bolse base). The box of an enemy ship is the ship's own vertex
+box; the box of a boss is its size in the level. The Katina base body list `aKaFLBaseDL` is also the scenery list
+`OBJ_SCENERY_KA_FLBASE` of Katina, so the model takes that place too. Bosses drawn by a skeleton (Granga, the Attack
+Carrier, Shogun, Bacoon, Sarumarine, Mechbeth, Goras, Spyborg, Gorgon, Vulcain, Saucerer, Golemech and Andross) have
+no slot. The Arwing, Landmaster, Blue Marine, enemy ship and boss slots were seen in drawn game runs; the wingmen
+slot was checked on archives and in the unit test only.
+
+Display lists the model calls are copied into the mod under `ast_arwing/shipswap_*` names, with the calls renamed.
+Modelview matrix commands (push, load, multiply) and pops are applied to the vertices that follow and replaced by
+no-ops, so the model's parts can be built in sub-lists with their own matrices. A matrix entry must be 16 floats (128
+bytes with its header). An XML display list names its resources by file path (`LoadVertices`, `SetTextureImage`,
+`CallDisplayList`, `Matrix Path="..."`): the tool looks each path up in the model archive first, then in `sf64.o2r`.
+Such a list stays XML in the mod (its paths renamed, its `Matrix` elements removed, an `EndDisplayList` added when
+missing), and its XML vertex lists are written as binary vertex lists. `LoadTextureBlock Path=` names a texture like
+`SetTextureImage`; `LightColor` (light number 1 to 8, a number in `Col`) and the other elements the game's XML
+reader knows stay as they are; an element it does not know is kept and the run prints a note; a model entry nothing
+uses is named in a note. A binary display list must name resources by hash (not by file path). A branch display list
+call, a projection matrix, a loop, a pop without a push, a segmented address (`>0x...`), a binary list naming a
+resource by file path, a call to a list of `sf64.o2r` under a matrix and `CullDisplayList` are refused with one line.
+
+The tool copies the model's display list under `ast_arwing/aAwBodyDL`, moves its vertex lists into the Arwing's model
+space (with the display lists' matrices, then the inverse of the Arwing body pose, with your scale and offset), copies
+the textures and light sets that are in the model under the model's own names, and hides the Arwing's own wings and
+guns as for a built-in ship. With `--slot`, the list goes to that slot's draw entry instead (both wingmen entries get
+a copy, each with its own marker), the Landmaster's cannon or the Blue Marine's fins are emptied, and the model's
+vertices are used in the slot's own space.
 
 ## Current state
 
@@ -397,7 +594,8 @@ Everything here is tested by scripts, on Linux; determinism also on Windows (Rel
 | View | Camera, HUD and sound follow your own player, and the other player is an Arwing with a shield bar |
 | Network | UDP transport with its own reliability, session handshake that refuses a different build, ROM or game setting and warns about a different platform, character choice |
 | Menu | Co-op menu with host, join, characters, status and ping, and starting a level for everyone together |
-| Steam relay | In the Co-op window: Host on Steam, Join with Steam ID, your Steam name shown (Steam ID when Steam has none) and Copy Steam ID, Invite friends (Steam's invite window), Join game from the Steam friends list, Steam friend names in the Steam section and join lines, a friends-only Steam lobby while hosting with lobby data (player count, game version) and rich presence so Steam friends see the player count and game version, the game's own Steam app ID or the `gCoopSteamAppId` setting (`CVars` in `starship.cfg.json`), and clear lines when Steam is not running or its library is missing. On by default with networking (`USE_STEAM_RELAY`). Tested with a fake Steam backend in the menu tests, in the real window without the library, and in the real window with a real library on one PC (Steam name shown, Host on Steam, copy buttons, Invite friends clicked, own ID refused); the real backend opens, overlaps, creates a lobby, calls the invite window and sets the rich presence and lobby data on real Steam; the two-PC run over Steam is open |
+| Customization | Colors on tags, HUD bars, team health, status names, radio names and player lines; two-color Arwing, Landmaster and Blue Marine with 8 presets, Custom RGB, a full color picker and shareable palette codes; one of the game's 9 own ships per player in place of the Arwing (protocol version 26, display only); four saved player profiles (names, pictures, ship colors, ship model, preferred wingman) and remembered ship colors; four saved room presets with readable share codes, copy, rename, delete and last room restore; full team preview, color-clash warning and Unused color helper; shared or separate lives with a life count 1 to 9 and friendly-fire strength (off, half, full); name tag and team health display scaling (50 to 150 percent); stacked or side-by-side split-screen layout with view swap. Tested by scripts and viewed in windowed screenshots of the lobby and eight solo Corneria runs, not played by hand; the damage tints and split pair lobby were not viewed on screen |
+| Steam relay | In the Co-op window: Host on Steam, Join with Steam name (or a 17-digit Steam ID in the same field), your Steam name shown (Steam ID when Steam has none) and Copy Steam ID, Invite friends (Steam's invite window), Join game from the Steam friends list, Steam friend names in the Steam section and join lines, a public Steam lobby while hosting with lobby data (player count, game version, the host's Steam name) and rich presence so Steam friends see the player count and game version, the game's own Steam app ID or the `gCoopSteamAppId` setting (`CVars` in `starship.cfg.json`), clear lines when Steam is not running or its library is missing, and the Public games list in the Steam tab (open Steam Co-op lobbies and Open Net public rooms published on Steam, with the host's name, player count and version, each with Join and Block, Refresh public games, a friends-only host choice, live updates of the list and a blocked players list). On by default with networking (`USE_STEAM_RELAY`). Tested with a fake Steam backend in the menu tests, in the real window without the library, and in the real window with a real library on one PC (Steam name shown, Host on Steam, copy buttons, Invite friends clicked, own ID refused); the real backend opens, overlaps, creates a lobby, calls the invite window, sets the rich presence and lobby data, finds the host's public lobby by Steam name and joins it on real Steam, and lists the public games (a Steam Co-op lobby and an Open Net room, a live update through the watch, a full lobby left out by the watch, a friends-only lobby left out) on real Steam; the two-PC run over Steam is open |
 | Determinism | Two runs of one build match on every frame through all of Corneria, and Release, Debug and frame rates from 30 to 360 match too. Two clients that draw different cameras, booted at different times and render different audio sample counts match on 15 Arwing levels (the first 80 seconds of each) |
 | Lockstep | [Decision 0002](docs/coop/decisions/0002-sync-model.md) is built: inputs go over the network, every frame waits for every player, any player can pause, and a lost player or a desync starts the level again for the others ([decision 0014](docs/coop/decisions/0014-the-session-survives.md)); the session ends only when nobody is left or the games part twice in a row |
 | Desync check | Every client hashes its state on every frame and the clients compare. A desync names its frame, level, players and regions in the game, each game writes a report into its own folder, and the level starts again from the host's state (a second desync right after ends the session). A tool compares two reports and names the first value that differs |
@@ -419,7 +617,7 @@ Nothing waits in a pull request (the work of 2026-11-12 above is in `coop` with 
 | Game rules: lives, respawn, routes, score | Decisions [0006](docs/coop/decisions/0006-human-flown-wingman.md), [0007](docs/coop/decisions/0007-lives-and-respawn.md) [0008](docs/coop/decisions/0008-routes-and-score.md) and [0012](docs/coop/decisions/0012-taken-wingman-scenes.md) are Accepted, [0009](docs/coop/decisions/0009-vehicles-cutscenes-save.md) is Proposed (item 6, vehicles, is Accepted), then [WP-16](https://github.com/Clodmony/starship-coop/issues/14) and [WP-17](https://github.com/Clodmony/starship-coop/issues/15) |
 | Other levels, bosses and cutscenes | [WP-19](https://github.com/Clodmony/starship-coop/issues/17), [#136](https://github.com/Clodmony/starship-coop/issues/136) |
 | macOS build | [WP-01](https://github.com/Clodmony/starship-coop/issues/1) |
-| Local split screen | Built ([WP-13](https://github.com/Clodmony/starship-coop/issues/11), [WP-15](https://github.com/Clodmony/starship-coop/issues/13)): two players on one PC, two stacked views with a HUD each, a campaign route from the Co-op window through the map into the next level. Tested by scripts on Windows only, not played by hand; what ran is in [QA.md](docs/coop/QA.md) |
+| Local split screen | Built ([WP-13](https://github.com/Clodmony/starship-coop/issues/11), [WP-15](https://github.com/Clodmony/starship-coop/issues/13)): two players on one PC, two stacked views with a HUD each, a campaign route from the Co-op window through the map into the next level; with one gamepad, the Split tab picks player 1 or player 2 for it and the other player uses the keyboard and mouse. Tested by scripts on Windows only, not played by hand; what ran is in [QA.md](docs/coop/QA.md) |
 | A published downloadable build, the full campaign run with scripts, and the rest of the player docs | [WP-31](https://github.com/Clodmony/starship-coop/issues/27) (the "How to play" section above is written; the release and update path is built but no release is published yet), [WP-32](https://github.com/Clodmony/starship-coop/issues/28) |
 
 ## Goal

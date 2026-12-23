@@ -5317,8 +5317,26 @@ static void Expect_ShipList(const char* test, const Script* t, uint32_t from, in
             continue;
         }
         EXPECT(m->lane == COOP_NET_RELIABLE, test, "ship color on the unreliable lane");
-        EXPECT(m->size == COOP_SESSION_PLAYERS && memcmp(m->data, want, COOP_SESSION_PLAYERS) == 0, test,
-               "ship color list wrong");
+        {
+            uint32_t k;
+            bool ok = m->size == COOP_SESSION_SHIP_LIST_SIZE && memcmp(m->data, want, COOP_SESSION_PLAYERS * 3) == 0;
+
+            for (k = COOP_SESSION_PLAYERS * 3; ok && (k < COOP_SESSION_SHIP_LIST_SIZE); k++) {
+                ok = m->data[k] == 0;
+            }
+            if (!ok) {
+                fprintf(stderr, "%s: ship list peer %d size %u got", test, peer, (unsigned) m->size);
+                for (k = 0; (k < m->size) && (k < COOP_SESSION_SHIP_LIST_SIZE); k++) {
+                    fprintf(stderr, " %u", (unsigned) m->data[k]);
+                }
+                fprintf(stderr, ", want");
+                for (k = 0; k < COOP_SESSION_PLAYERS * 3; k++) {
+                    fprintf(stderr, " %u", (unsigned) want[k]);
+                }
+                fprintf(stderr, "\n");
+            }
+            EXPECT(ok, test, "ship color list wrong");
+        }
         n++;
     }
     EXPECT(n == 1, test, "wrong ship color message count");
@@ -5330,14 +5348,16 @@ static void Script_Ships(void) {
     Script t;
     Side sides[COOP_NET_MAX_PEERS];
     CoopSession* s;
-    const uint8_t list1[4] = { 2, 0, 0, 0 };
-    const uint8_t list2[4] = { 2, 3, 0, 0 };
-    const uint8_t list3[4] = { 4, 3, 0, 0 };
-    const uint8_t list4[4] = { 4, 3, 5, 0 };
-    const uint8_t list5[4] = { 4, 0, 5, 0 };
-    const uint8_t list6[4] = { 4, 0, 0, 0 };
-    uint8_t one[2];
-    uint8_t list[4];
+    const uint8_t list1[12] = { 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    const uint8_t list2[12] = { 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    const uint8_t list3[12] = { 4, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    const uint8_t list4[12] = { 4, 3, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    const uint8_t list5[12] = { 4, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    const uint8_t list7[12] = { 4, 0, 5, 0, 5, 0, 0, 0, 0, 0, 0, 0 };
+    const uint8_t list8[12] = { 4, 0, 5, 0, 5, 0, 6, 0, 0, 0, 0, 0 };
+    const uint8_t list9[12] = { 4, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0 };
+    uint8_t one[COOP_SESSION_SHIP_ONE_SIZE] = { 0 };
+    uint8_t list[COOP_SESSION_SHIP_LIST_SIZE] = { 0 };
     uint32_t sent, i;
 
     Id_Default(&id);
@@ -5356,7 +5376,8 @@ static void Script_Ships(void) {
     sent = t.sentCount;
     one[0] = 1;
     one[1] = 3;
-    Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, 2);
+    one[2] = 0;
+    Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, COOP_SESSION_SHIP_ONE_SIZE);
     Drain(s, SCRIPT_T0, sides);
     Drain(s, SCRIPT_T0, sides);
     EXPECT(CoopSession_Ships(s)->scheme[1] == 3, name, "client ship color not held");
@@ -5383,7 +5404,8 @@ static void Script_Ships(void) {
     sent = t.sentCount;
     one[0] = 2;
     one[1] = 5;
-    Script_Message(&t, 1, COOP_MSG_SESSION_SHIP, one, 2);
+    one[2] = 0;
+    Script_Message(&t, 1, COOP_MSG_SESSION_SHIP, one, COOP_SESSION_SHIP_ONE_SIZE);
     Drain(s, SCRIPT_T0, sides);
     Drain(s, SCRIPT_T0, sides);
     Expect_ShipList(name, &t, sent, 0, list4);
@@ -5391,27 +5413,49 @@ static void Script_Ships(void) {
     sent = t.sentCount;
     one[0] = 1;
     one[1] = COOP_SHIP_SCHEME_DEFAULT;
-    Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, 2);
+    one[2] = 0;
+    Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, COOP_SESSION_SHIP_ONE_SIZE);
     Drain(s, SCRIPT_T0, sides);
     Drain(s, SCRIPT_T0, sides);
     EXPECT(CoopSession_Ships(s)->scheme[1] == COOP_SHIP_SCHEME_DEFAULT, name, "client did not go back to Standard");
     Expect_ShipList(name, &t, sent, 0, list5);
     Expect_ShipList(name, &t, sent, 1, list5);
 
-    // A client that leaves takes its scheme along, and the others get the cleared list.
+    // Two-color vehicles: the accent camera travels in the second half of the host list and in byte 3 of a client's
+    // message. The host's own accent goes to every joined client.
+    sent = t.sentCount;
+    CoopSession_SetShipAccent(s, 5);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_Ships(s)->accent[0] == 5, name, "host accent not held");
+    Expect_ShipList(name, &t, sent, 0, list7);
+    Expect_ShipList(name, &t, sent, 1, list7);
+    sent = t.sentCount;
+    one[0] = 2;
+    one[1] = 5;
+    one[2] = 6;
+    Script_Message(&t, 1, COOP_MSG_SESSION_SHIP, one, COOP_SESSION_SHIP_ONE_SIZE);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_Ships(s)->accent[2] == 6, name, "client accent not held");
+    Expect_ShipList(name, &t, sent, 0, list8);
+    Expect_ShipList(name, &t, sent, 1, list8);
+
+    // A client that leaves takes its colors along, and the others get the cleared list.
     sent = t.sentCount;
     Script_Gone(&t, 1, COOP_NET_END_CLOSED);
     Drain(s, SCRIPT_T0, sides);
     Drain(s, SCRIPT_T0, sides);
     EXPECT(CoopSession_Ships(s)->scheme[3] == COOP_SHIP_SCHEME_DEFAULT, name, "left client's ship color stayed");
-    Expect_ShipList(name, &t, sent, 0, list6);
+    EXPECT(CoopSession_Ships(s)->accent[3] == COOP_SHIP_ACCENT_MATCH, name, "left client's accent stayed");
+    Expect_ShipList(name, &t, sent, 0, list9);
 
     // A bad scheme or a wrong slot from a client ends it with BAD_MESSAGE.
     {
         uint32_t disc = t.disconnects[0];
 
         one[1] = (uint8_t) COOP_SHIP_SCHEME_COUNT;
-        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, 2);
+        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, COOP_SESSION_SHIP_ONE_SIZE);
         Drain(s, SCRIPT_T0, sides);
         EXPECT(sides[0].left == 1 && sides[0].end == COOP_SESSION_END_BAD_MESSAGE &&
                    t.disconnects[0] == disc + 1,
@@ -5432,7 +5476,8 @@ static void Script_Ships(void) {
         disc = t.disconnects[0];
         one[0] = 2;
         one[1] = 3;
-        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, 2);
+        one[2] = 0;
+        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, COOP_SESSION_SHIP_ONE_SIZE);
         Drain(s, SCRIPT_T0, sides);
         EXPECT(sides[0].left == 1 && sides[0].end == COOP_SESSION_END_BAD_MESSAGE &&
                    t.disconnects[0] == disc + 1,
@@ -5452,6 +5497,22 @@ static void Script_Ships(void) {
                    t.disconnects[0] == disc + 1,
                name, "a short ship color did not end the client");
         CoopSession_Close(s);
+        s = Script_Host(&t, sides, &id);
+        Script_Connected(&t, 0);
+        Script_Hello(&t, 0, &id);
+        for (i = 0; i < 5; i++) {
+            Drain(s, SCRIPT_T0, sides);
+        }
+        disc = t.disconnects[0];
+        one[0] = 1;
+        one[1] = 2;
+        one[2] = (uint8_t) COOP_SHIP_ACCENT_COUNT;
+        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, COOP_SESSION_SHIP_ONE_SIZE);
+        Drain(s, SCRIPT_T0, sides);
+        EXPECT(sides[0].left == 1 && sides[0].end == COOP_SESSION_END_BAD_MESSAGE &&
+                   t.disconnects[0] == disc + 1,
+               name, "a bad ship accent did not end the client");
+        CoopSession_Close(s);
     }
 
     // Client side: own scheme goes to the host, the host's list is held, a bad list ends the session.
@@ -5466,34 +5527,63 @@ static void Script_Ships(void) {
         }
         one[0] = 2;
         one[1] = 4;
+        one[2] = 0;
         for (i = from; i < t.sentCount; i++) {
             if (t.sent[i].peer == 0 && t.sent[i].msgId == COOP_MSG_SESSION_SHIP) {
-                EXPECT(t.sent[i].lane == COOP_NET_RELIABLE && t.sent[i].size == 2 &&
-                           memcmp(t.sent[i].data, one, 2) == 0,
+                EXPECT(t.sent[i].lane == COOP_NET_RELIABLE && t.sent[i].size == COOP_SESSION_SHIP_ONE_SIZE &&
+                           memcmp(t.sent[i].data, one, COOP_SESSION_SHIP_ONE_SIZE) == 0,
                        name, "client ship color message wrong");
                 break;
             }
         }
         EXPECT(i < t.sentCount, name, "client sent no ship color");
         EXPECT(CoopSession_Ships(c)->scheme[2] == 4, name, "client own ship color not shown at once");
+        from = t.sentCount;
+        CoopSession_SetShipAccent(c, 7);
+        for (i = 0; i < 3; i++) {
+            Drain(c, SCRIPT_T0 + 4 + i, &side);
+        }
+        one[1] = 4;
+        one[2] = 7;
+        for (i = from; i < t.sentCount; i++) {
+            if (t.sent[i].peer == 0 && t.sent[i].msgId == COOP_MSG_SESSION_SHIP) {
+                EXPECT(t.sent[i].size == COOP_SESSION_SHIP_ONE_SIZE &&
+                           memcmp(t.sent[i].data, one, COOP_SESSION_SHIP_ONE_SIZE) == 0,
+                       name,
+                       "client ship accent message wrong");
+                break;
+            }
+        }
+        EXPECT(i < t.sentCount, name, "client sent no ship accent");
+        EXPECT(CoopSession_Ships(c)->accent[2] == 7, name, "client own ship accent not shown at once");
         list[0] = 1;
         list[1] = 4;
         list[2] = 4;
         list[3] = 0;
-        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, list, 4);
+        list[4] = 0;
+        list[5] = 2;
+        list[6] = 3;
+        list[7] = 0;
+        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, list, COOP_SESSION_SHIP_LIST_SIZE);
         Drain(c, SCRIPT_T0 + 10, &side);
         EXPECT(CoopSession_Ships(c)->scheme[0] == 1 && CoopSession_Ships(c)->scheme[1] == 4 &&
                    CoopSession_Ships(c)->scheme[2] == 4,
                name, "client did not take the host ship colors");
+        EXPECT(CoopSession_Ships(c)->accent[1] == 2 && CoopSession_Ships(c)->accent[2] == 7 &&
+                   CoopSession_Ships(c)->accent[3] == 0,
+               name, "client did not take the host ship accents or keep its own");
         from = t.sentCount;
         CoopSession_SetShip(c, COOP_SHIP_SCHEME_DEFAULT);
         for (i = 0; i < 3; i++) {
-            Drain(c, SCRIPT_T0 + 4 + i, &side);
+            Drain(c, SCRIPT_T0 + 7 + i, &side);
         }
         one[1] = COOP_SHIP_SCHEME_DEFAULT;
+        one[2] = 7;
         for (i = from; i < t.sentCount; i++) {
             if (t.sent[i].peer == 0 && t.sent[i].msgId == COOP_MSG_SESSION_SHIP) {
-                EXPECT(t.sent[i].size == 2 && memcmp(t.sent[i].data, one, 2) == 0, name,
+                EXPECT(t.sent[i].size == COOP_SESSION_SHIP_ONE_SIZE &&
+                           memcmp(t.sent[i].data, one, COOP_SESSION_SHIP_ONE_SIZE) == 0,
+                       name,
                        "client Standard reset message wrong");
                 break;
             }
@@ -5503,11 +5593,253 @@ static void Script_Ships(void) {
         {
             uint32_t disc = t.disconnects[0];
 
-            Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, list, 4);
+            Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, list, COOP_SESSION_SHIP_LIST_SIZE);
             Drain(c, SCRIPT_T0 + 11, &side);
             EXPECT(side.ended == 1 && side.end == COOP_SESSION_END_BAD_MESSAGE &&
                        t.disconnects[0] == disc + 1,
                    name, "a bad host ship color list did not end the session");
+        }
+        CoopSession_Close(c);
+    }
+}
+
+// Ship models (protocol 26): the ship model id travels in SESSION_SHIP next to the ship colors. The host holds one per
+// slot, sends the 36-byte list on a change and to a new joiner when a slot is not the Arwing; a client sends its 10-byte
+// choice after the welcome and on a change; a slot that leaves goes back to the Arwing; bad sizes and ids end the
+// session.
+static void Script_ShipModels(void) {
+    const char* name = "ship_models";
+    CoopIdentity id;
+    Script t;
+    Side sides[COOP_NET_MAX_PEERS];
+    CoopSession* s;
+    // The first 12 bytes of the host's list: 4 schemes, 4 accents, 4 ship models.
+    const uint8_t listZero[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    const uint8_t list1[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0 };
+    const uint8_t list2[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 4, 3, 0, 0 };
+    const uint8_t list3[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 4, 3, 5, 0 };
+    const uint8_t list4[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 5, 0 };
+    const uint8_t list5[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0 };
+    uint8_t one[COOP_SESSION_SHIP_ONE_SIZE] = { 0 };
+    uint8_t list[COOP_SESSION_SHIP_LIST_SIZE] = { 0 };
+    uint32_t sent, from, i;
+    int saw;
+
+    Id_Default(&id);
+    s = Script_Host(&t, sides, &id);
+    Script_Connected(&t, 0);
+    Script_Hello(&t, 0, &id);
+    for (i = 0; i < 5; i++) {
+        Drain(s, SCRIPT_T0, sides);
+    }
+    EXPECT(Ship_SentTo(&t, 0, 0) == 0, name, "a new joiner got a ship list with every slot on the Arwing");
+
+    // The host holds its own model; its change goes to every joined client. A value that is no model becomes the
+    // Arwing. The host has only local seat 0.
+    sent = t.sentCount;
+    CoopSession_SetShipModel(s, 4);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_Ships(s)->model[0] == 4, name, "host ship model not held");
+    Expect_ShipList(name, &t, sent, 0, list1);
+    CoopSession_SetSeatShipModel(s, 1, 5);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_Ships(s)->model[0] == 4 && CoopSession_Ships(s)->model[1] == 0, name,
+           "the host took a ship model for a local seat it does not have");
+    sent = t.sentCount;
+    CoopSession_SetShipModel(s, (uint8_t) COOP_SHIP_MODEL_COUNT);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_Ships(s)->model[0] == COOP_SHIP_MODEL_ARWING, name,
+           "an unknown ship model did not become the Arwing");
+    Expect_ShipList(name, &t, sent, 0, listZero);
+    CoopSession_SetShipModel(s, 4);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+
+    // A client's model is held for its slot, sent to both clients and repeated only on a change.
+    sent = t.sentCount;
+    one[0] = 1;
+    one[3] = 3;
+    Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, COOP_SESSION_SHIP_ONE_SIZE);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_Ships(s)->model[1] == 3, name, "client ship model not held");
+    Expect_ShipList(name, &t, sent, 0, list2);
+    sent = t.sentCount;
+    Script_Connected(&t, 1);
+    Script_Hello(&t, 1, &id);
+    for (i = 0; i < 5; i++) {
+        Drain(s, SCRIPT_T0, sides);
+    }
+    Expect_ShipList(name, &t, sent, 1, list2);
+    EXPECT(Ship_SentTo(&t, sent, 0) == 0, name, "a joined client got the ship models again");
+    sent = t.sentCount;
+    one[0] = 2;
+    one[3] = 5;
+    Script_Message(&t, 1, COOP_MSG_SESSION_SHIP, one, COOP_SESSION_SHIP_ONE_SIZE);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_Ships(s)->model[2] == 5, name, "the second client's ship model not held");
+    Expect_ShipList(name, &t, sent, 0, list3);
+    Expect_ShipList(name, &t, sent, 1, list3);
+    sent = t.sentCount;
+    Script_Message(&t, 1, COOP_MSG_SESSION_SHIP, one, COOP_SESSION_SHIP_ONE_SIZE);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(Ship_SentTo(&t, sent, 0) == 0 && Ship_SentTo(&t, sent, 1) == 0, name,
+           "the same ship model sent the list again");
+    sent = t.sentCount;
+    one[0] = 1;
+    one[3] = COOP_SHIP_MODEL_ARWING;
+    Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, COOP_SESSION_SHIP_ONE_SIZE);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_Ships(s)->model[1] == COOP_SHIP_MODEL_ARWING, name, "client did not go back to the Arwing");
+    Expect_ShipList(name, &t, sent, 0, list4);
+    Expect_ShipList(name, &t, sent, 1, list4);
+    sent = t.sentCount;
+    CoopSession_SetShipModel(s, 4);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(Ship_SentTo(&t, sent, 0) == 0 && Ship_SentTo(&t, sent, 1) == 0, name,
+           "setting the same ship model again sent the list");
+
+    // A client that leaves takes its model along, and the others get the cleared list.
+    sent = t.sentCount;
+    Script_Gone(&t, 1, COOP_NET_END_CLOSED);
+    Drain(s, SCRIPT_T0, sides);
+    Drain(s, SCRIPT_T0, sides);
+    EXPECT(CoopSession_Ships(s)->model[2] == COOP_SHIP_MODEL_ARWING, name, "the left client's ship model stayed");
+    Expect_ShipList(name, &t, sent, 0, list5);
+
+    // A bad model id or an old 9-byte message from a client ends it with BAD_MESSAGE.
+    {
+        uint32_t disc = t.disconnects[0];
+
+        one[0] = 1;
+        one[1] = 0;
+        one[2] = 0;
+        one[3] = (uint8_t) COOP_SHIP_MODEL_COUNT;
+        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, COOP_SESSION_SHIP_ONE_SIZE);
+        Drain(s, SCRIPT_T0, sides);
+        EXPECT(sides[0].left == 1 && sides[0].end == COOP_SESSION_END_BAD_MESSAGE && t.disconnects[0] == disc + 1,
+               name, "a bad ship model did not end the client");
+    }
+    CoopSession_Close(s);
+    {
+        uint32_t disc;
+
+        s = Script_Host(&t, sides, &id);
+        Script_Connected(&t, 0);
+        Script_Hello(&t, 0, &id);
+        for (i = 0; i < 5; i++) {
+            Drain(s, SCRIPT_T0, sides);
+        }
+        disc = t.disconnects[0];
+        one[0] = 1;
+        one[1] = 0;
+        one[2] = 0;
+        one[3] = 0;
+        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, one, COOP_SESSION_SHIP_ONE_SIZE - 1);
+        Drain(s, SCRIPT_T0, sides);
+        EXPECT(sides[0].left == 1 && sides[0].end == COOP_SESSION_END_BAD_MESSAGE && t.disconnects[0] == disc + 1,
+               name, "a 9-byte ship message did not end the client");
+        CoopSession_Close(s);
+    }
+
+    // Client side: own model goes to the host, the host's list is held for other seats, bad lists end the session.
+    {
+        Side side;
+        CoopSession* c = Script_Joined(&t, &side, &id, 2);
+
+        from = t.sentCount;
+        CoopSession_SetShipModel(c, 5);
+        for (i = 0; i < 3; i++) {
+            Drain(c, SCRIPT_T0 + 2 + i, &side);
+        }
+        one[0] = 2;
+        one[1] = 0;
+        one[2] = 0;
+        one[3] = 5;
+        saw = 0;
+        for (i = from; i < t.sentCount; i++) {
+            if (t.sent[i].peer == 0 && t.sent[i].msgId == COOP_MSG_SESSION_SHIP) {
+                EXPECT(t.sent[i].lane == COOP_NET_RELIABLE && t.sent[i].size == COOP_SESSION_SHIP_ONE_SIZE &&
+                           memcmp(t.sent[i].data, one, COOP_SESSION_SHIP_ONE_SIZE) == 0,
+                       name, "client ship model message wrong");
+                saw++;
+            }
+        }
+        EXPECT(saw == 1, name, "client did not send its ship model once");
+        EXPECT(CoopSession_Ships(c)->model[2] == 5, name, "client own ship model not shown at once");
+        from = t.sentCount;
+        CoopSession_SetShipModel(c, 5);
+        for (i = 0; i < 3; i++) {
+            Drain(c, SCRIPT_T0 + 5 + i, &side);
+        }
+        EXPECT(Ship_SentTo(&t, from, 0) == 0, name, "the client sent the same ship model again");
+        from = t.sentCount;
+        CoopSession_SetShipModel(c, COOP_SHIP_MODEL_ARWING);
+        for (i = 0; i < 3; i++) {
+            Drain(c, SCRIPT_T0 + 8 + i, &side);
+        }
+        one[3] = COOP_SHIP_MODEL_ARWING;
+        saw = 0;
+        for (i = from; i < t.sentCount; i++) {
+            if (t.sent[i].peer == 0 && t.sent[i].msgId == COOP_MSG_SESSION_SHIP) {
+                EXPECT(t.sent[i].size == COOP_SESSION_SHIP_ONE_SIZE &&
+                           memcmp(t.sent[i].data, one, COOP_SESSION_SHIP_ONE_SIZE) == 0,
+                       name, "client Arwing reset message wrong");
+                saw++;
+            }
+        }
+        EXPECT(saw == 1, name, "client did not send the Arwing reset once");
+
+        // The host's list carries a model per slot: other seats take it, our own seat keeps our pick.
+        list[0] = 1;
+        list[1] = 4;
+        list[2] = 4;
+        list[3] = 0;
+        list[4] = 0;
+        list[5] = 2;
+        list[6] = 3;
+        list[7] = 0;
+        list[8] = 2;
+        list[9] = 3;
+        list[10] = 5;
+        list[11] = 1;
+        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, list, COOP_SESSION_SHIP_LIST_SIZE);
+        Drain(c, SCRIPT_T0 + 12, &side);
+        EXPECT(CoopSession_Ships(c)->model[0] == 2 && CoopSession_Ships(c)->model[1] == 3 &&
+                   CoopSession_Ships(c)->model[2] == COOP_SHIP_MODEL_ARWING &&
+                   CoopSession_Ships(c)->model[3] == 1,
+               name, "client did not take the host ship models or keep its own");
+        CoopSession_SetShipModel(c, 6);
+        Drain(c, SCRIPT_T0 + 13, &side);
+        Drain(c, SCRIPT_T0 + 14, &side);
+        EXPECT(CoopSession_Ships(c)->model[2] == 6, name, "client own ship model not shown after the host list");
+        list[8] = (uint8_t) COOP_SHIP_MODEL_COUNT;
+        {
+            uint32_t disc = t.disconnects[0];
+
+            Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, list, COOP_SESSION_SHIP_LIST_SIZE);
+            Drain(c, SCRIPT_T0 + 15, &side);
+            EXPECT(side.ended == 1 && side.end == COOP_SESSION_END_BAD_MESSAGE && t.disconnects[0] == disc + 1,
+                   name, "a bad host ship model list did not end the session");
+        }
+        CoopSession_Close(c);
+        c = Script_Joined(&t, &side, &id, 2);
+        {
+            uint32_t disc;
+
+            memset(list, 0, sizeof(list));
+            list[9] = (uint8_t) COOP_SHIP_MODEL_COUNT;
+            disc = t.disconnects[0];
+            Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, list, COOP_SESSION_SHIP_LIST_SIZE - 4);
+            Drain(c, SCRIPT_T0 + 2, &side);
+            EXPECT(side.ended == 1 && side.end == COOP_SESSION_END_BAD_MESSAGE && t.disconnects[0] == disc + 1,
+                   name, "a 32-byte host ship list did not end the session");
         }
         CoopSession_Close(c);
     }
@@ -5679,8 +6011,8 @@ static void Script_SeatShips(void) {
     Script t;
     Side sides[COOP_NET_MAX_PEERS];
     CoopSession* s;
-    uint8_t msg[2];
-    const uint8_t list[4] = { 0, 2, 3, 0 };
+    uint8_t msg[COOP_SESSION_SHIP_ONE_SIZE] = { 0 };
+    uint8_t list[COOP_SESSION_SHIP_LIST_SIZE] = { 0, 2, 3, 0, 0, 0, 0, 0, 1, 2, 3, 4 };
     uint32_t from, i;
     int saw1 = 0, saw2 = 0;
 
@@ -5691,20 +6023,28 @@ static void Script_SeatShips(void) {
     Drain(s, SCRIPT_T0, sides);
     msg[0] = 1;
     msg[1] = 2;
-    Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, msg, 2);
+    msg[2] = 0;
+    msg[3] = 5;
+    Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, msg, COOP_SESSION_SHIP_ONE_SIZE);
     for (i = 0; i < 2; i++) {
         Drain(s, SCRIPT_T0, sides);
     }
     EXPECT(CoopSession_Ships(s)->scheme[1] == 2 && CoopSession_Ships(s)->scheme[2] == 0, name,
            "the first pair seat's scheme was not held alone");
+    EXPECT(CoopSession_Ships(s)->model[1] == 5 && CoopSession_Ships(s)->model[2] == 0, name,
+           "the first pair seat's ship model was not held alone");
     msg[0] = 2;
     msg[1] = 3;
-    Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, msg, 2);
+    msg[2] = 0;
+    msg[3] = 6;
+    Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, msg, COOP_SESSION_SHIP_ONE_SIZE);
     for (i = 0; i < 2; i++) {
         Drain(s, SCRIPT_T0, sides);
     }
     EXPECT(CoopSession_Ships(s)->scheme[1] == 2 && CoopSession_Ships(s)->scheme[2] == 3, name,
            "the second pair seat's scheme overwrote or missed its own");
+    EXPECT(CoopSession_Ships(s)->model[1] == 5 && CoopSession_Ships(s)->model[2] == 6, name,
+           "the second pair seat's ship model overwrote or missed its own");
     CoopSession_Close(s);
 
     {
@@ -5719,23 +6059,32 @@ static void Script_SeatShips(void) {
         Drain(c, SCRIPT_T0 + 1, &side);
         CoopSession_SetSeatShip(c, 1, 3);
         Drain(c, SCRIPT_T0 + 2, &side);
+        CoopSession_SetSeatShipModel(c, 0, 5);
+        Drain(c, SCRIPT_T0 + 3, &side);
+        CoopSession_SetSeatShipModel(c, 1, 6);
+        Drain(c, SCRIPT_T0 + 4, &side);
         for (i = from; i < t.sentCount; i++) {
-            if (t.sent[i].peer == 0 && t.sent[i].msgId == COOP_MSG_SESSION_SHIP && t.sent[i].size == 2) {
-                if (t.sent[i].data[0] == 1 && t.sent[i].data[1] == 2) {
+            if (t.sent[i].peer == 0 && t.sent[i].msgId == COOP_MSG_SESSION_SHIP && t.sent[i].size == COOP_SESSION_SHIP_ONE_SIZE) {
+                if (t.sent[i].data[0] == 1 && t.sent[i].data[1] == 2 && t.sent[i].data[2] == 0 && t.sent[i].data[3] == 5) {
                     saw1++;
                 }
-                if (t.sent[i].data[0] == 2 && t.sent[i].data[1] == 3) {
+                if (t.sent[i].data[0] == 2 && t.sent[i].data[1] == 3 && t.sent[i].data[2] == 0 && t.sent[i].data[3] == 6) {
                     saw2++;
                 }
             }
         }
-        EXPECT(saw1 == 1 && saw2 == 1, name, "the pair client did not send one scheme per seat");
+        EXPECT(saw1 == 1 && saw2 == 1, name, "the pair client did not send one scheme and model per seat");
         EXPECT(CoopSession_Ships(c)->scheme[1] == 2 && CoopSession_Ships(c)->scheme[2] == 3, name,
                "the pair client did not show both of its schemes");
-        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, list, 4);
-        Drain(c, SCRIPT_T0 + 3, &side);
+        EXPECT(CoopSession_Ships(c)->model[1] == 5 && CoopSession_Ships(c)->model[2] == 6, name,
+               "the pair client did not show both of its ship models");
+        Script_Message(&t, 0, COOP_MSG_SESSION_SHIP, list, COOP_SESSION_SHIP_LIST_SIZE);
+        Drain(c, SCRIPT_T0 + 5, &side);
         EXPECT(CoopSession_Ships(c)->scheme[1] == 2 && CoopSession_Ships(c)->scheme[2] == 3, name,
                "the host's list changed the pair client's own schemes");
+        EXPECT(CoopSession_Ships(c)->model[0] == 1 && CoopSession_Ships(c)->model[1] == 5 &&
+                   CoopSession_Ships(c)->model[2] == 6 && CoopSession_Ships(c)->model[3] == 4,
+               name, "the host's list changed the pair client's own ship models or missed the other seats");
         CoopSession_Close(c);
     }
 }
@@ -6651,6 +7000,7 @@ static int Sim_Main(void) {
     Script_ClientBadNames();
     Script_Avatars();
     Script_Ships();
+    Script_ShipModels();
     Script_JoinCode();
     Script_Spectator();
     Script_SeatShips();
@@ -6673,7 +7023,7 @@ static int Sim_Main(void) {
     dropped += Sim_CharactersLossy(20);
     dropped += Sim_LevelStartLossy(20);
     printf("sim: PASS identity, 12 mismatch cases, two clients, broken, silent and raw peers, scripted transport, "
-           "characters, level start, names, pictures, ship colors, room state, seats, 120 lossy runs (dropped %u "
+           "characters, level start, names, pictures, ship colors and models, room state, seats, 120 lossy runs (dropped %u "
            "datagrams)\n",
            (unsigned) dropped);
     return 0;

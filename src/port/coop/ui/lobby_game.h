@@ -21,6 +21,10 @@ void CoopLobbyGame_Tick(void);
 bool CoopLobbyGame_View(CoopLobbyView* out);
 // A row clicked in the RmlUi lobby: selects it, then confirms it when the row is enabled.
 void CoopLobbyGame_ChooseRow(int32_t row);
+// Host, with the lobby on screen and its Start row enabled: begins the 3 second start countdown and returns true.
+// Returns false when the lobby cannot start a countdown, so the caller starts the level at once (the Co-op window's
+// Start button calls this first, so the pad, a row click and that button all start the same way).
+bool CoopLobbyGame_BeginStart(void);
 
 #ifdef __cplusplus
 }

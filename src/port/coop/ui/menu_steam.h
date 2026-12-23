@@ -26,6 +26,10 @@ extern "C" {
 // the app ID to run as, written to steam_appid.txt even when Steam starts the game. Call before the first Steam call.
 void CoopMenuSteam_SetAppId(uint32_t appId);
 
+// CoopMenuBackend.steamFindHost: finds a public Steam lobby by its host's Steam name (CoopMenu_JoinSteam with a name).
+// Uses the Steam connection kept open while idle (opens it if needed) and asks the flat backend each tick: 0 the
+// lobby search or the lobby join is on its way, 1 hostId (and hostName when the lobby has one) holds the host, 2 it
+// failed and why says why, as a line for the player.
 // CoopMenuBackend.steamInfo: opens Steam (or replaces the Steam connection the window keeps open while idle) to read
 // this player's Steam ID and Steam name, and stays open while Steam is OK so Steam callbacks (a friend's join
 // request) can arrive. out->id and out->name hold the ID and the name when Steam is ready (name "" when Steam has
@@ -34,13 +38,20 @@ void CoopMenuSteam_Info(CoopMenuSteamInfo* out);
 // CoopMenuBackend.steamHost / steamConnect: open Steam and a transport that owns the backend until the session closes.
 // NULL on failure, with out filled in as steamInfo does; on a connect that fails for another reason while Steam itself
 // opened, out->id still holds this player's Steam ID, so the menu can name an own-ID refusal. A Steam host also asks
-// Steam for a friends-only lobby so friends see "Join game" in their Steam friends list; a library without lobby
-// support still hosts, and the Steam ID can be typed as before.
-CoopTransport* CoopMenuSteam_Host(CoopMenuSteamInfo* out, const CoopNetConfig* config);
+// Steam for a lobby with its Steam name: public, so friends see "Join game" in their Steam friends list and other
+// players can join by the host's Steam name or find it in the Public games list; friendsOnly makes a friends-only
+// lobby, which is in no list and found by no name (friends join from their friends list or an invite). A library
+// without lobby support still hosts, and the Steam ID can be typed as before.
+CoopTransport* CoopMenuSteam_Host(CoopMenuSteamInfo* out, bool friendsOnly, const CoopNetConfig* config);
 // steamConnect also fills out->hostName with the host's Steam name when Steam has one for that ID.
 CoopTransport* CoopMenuSteam_Connect(const char* hostId, CoopMenuSteamInfo* out, const CoopNetConfig* config);
 // CoopMenuBackend.steamInvite: opens Steam's invite window for the lobby of the game this player hosts over Steam.
 bool CoopMenuSteam_Invite(char* why, size_t whySize);
+// CoopMenuBackend.steamFindHost: finds a public Steam lobby that hosts under a Steam name; 0 the search or the lobby
+// join is on its way, 1 hostId (and hostName when the lobby has one) holds the host's Steam ID and name, 2 it failed
+// and why is the line for the player (the Steam line when Steam cannot be used, else what the backend saw).
+int CoopMenuSteam_FindHost(const char* name, char* hostId, size_t hostIdSize, char* hostName, size_t hostNameSize,
+                           char* why, size_t whySize);
 // CoopMenuBackend.steamJoinRequest: pumps Steam callbacks while no session is open; 0 no request, 1 hostId holds the
 // host's Steam ID of a friend who asked to play (the friends list's "Join game" or an accepted invite), 2 it failed
 // and why says why. The menu asks Steam at its first idle tick (steamInfo) and pumps this on every idle tick after
@@ -64,9 +75,21 @@ bool CoopMenuSteam_InviteFriend(uint64_t friendId, char* why, size_t whySize);
 // CoopMenuBackend.steamHandoff: hands over an Open Net room carried in the Steam lobby that was just joined.
 bool CoopMenuSteam_Handoff(char* server, size_t serverSize, uint16_t* port, char* room, size_t roomSize);
 // CoopMenuBackend.steamOpenNetPresence: while a public Open Net room is hosted, publishes its server and room in
-// Steam rich presence and a friends-only Steam lobby, so Steam friends see the room and an invite joins Open Net.
-// Call with room "" or NULL when no public Open Net room is hosted: clears the rich presence and closes the lobby.
-void CoopMenuSteam_OpenNetPresence(const char* server, uint16_t port, const char* room);
+// Steam rich presence and a public Steam lobby, so Steam friends see the room and an invite joins Open Net. The lobby
+// is marked starship=opennet and carries hostname (this player's Steam name), players ("2/4", players = players in
+// the room now, host included) and version, so the Steam tab's Public games list shows the room. Call with room "" or
+// NULL when no public Open Net room is hosted: clears the rich presence and closes the lobby.
+void CoopMenuSteam_OpenNetPresence(const char* server, uint16_t port, const char* room, int players);
+// CoopMenuBackend.steamLobbies: lists the public games for the Steam tab's Public games list, the open Steam Co-op
+// lobbies and the Open Net public rooms published on Steam (two filtered Steam lobby searches, starship=coop then
+// starship=opennet). Uses the idle Steam connection (opens it if needed) and asks the flat backend each tick: 0 the
+// lobby list is on its way, 1 done (count games in out, at most max), 2 it failed and why says why, as a line for the
+// player. The list stays watched afterwards.
+int CoopMenuSteam_Lobbies(CoopMenuPublicGame* out, int max, int* count, char* why, size_t whySize);
+// CoopMenuBackend.steamLobbiesWatch: live updates of the list the last CoopMenuSteam_Lobbies call handed out: 1 when
+// out and count hold the list after a change (a lobby filled up, closed or left, a player count or version changed, a
+// host name was checked against Steam), 0 when nothing changed, 2 on an error (why says why).
+int CoopMenuSteam_LobbiesWatch(CoopMenuPublicGame* out, int max, int* count, char* why, size_t whySize);
 
 #ifdef __cplusplus
 }

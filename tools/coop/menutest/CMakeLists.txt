@@ -25,7 +25,9 @@ foreach(COOP_TARGET ${COOP_MENU_TEST_TARGETS})
         ${CMAKE_SOURCE_DIR}/src/port/coop/chat/chat.c
         ${CMAKE_SOURCE_DIR}/src/port/coop/chat/chat_font.c
         ${CMAKE_SOURCE_DIR}/src/port/coop/game/balance.c
+        ${CMAKE_SOURCE_DIR}/src/port/coop/game/rules.c
         ${CMAKE_SOURCE_DIR}/src/port/coop/game/ship_color.c
+        ${CMAKE_SOURCE_DIR}/src/port/coop/game/ship_model.c
         ${CMAKE_SOURCE_DIR}/src/port/coop/ui/lobby.c
         ${CMAKE_SOURCE_DIR}/src/port/coop/ui/menu.c
         ${CMAKE_SOURCE_DIR}/src/port/coop/ui/status.c
@@ -52,6 +54,7 @@ endif()
 # COOP: headless test of the RmlUi lobby document and mouse clicks (lobby_rml.cpp with a dummy renderer).
 add_executable(coop_lobby_rml_test EXCLUDE_FROM_ALL
     coop_lobby_rml_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/port/coop/game/ship_model.c
     ${CMAKE_SOURCE_DIR}/src/port/coop/ui/lobby_rml.cpp
     ${CMAKE_SOURCE_DIR}/src/port/coop/game/ship_color.c
 )
@@ -62,3 +65,19 @@ set_target_properties(coop_lobby_rml_test PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/coop-menu-test
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
 )
+
+# COOP: real-camera smoke test of the webcam picture (webcam.c and webcam_capture_win.cpp), built on demand; needs a
+# connected webcam. tools/coop/webcam_test.py tests the module without a camera.
+if(WIN32)
+    add_executable(coop_webcam_camera_test EXCLUDE_FROM_ALL
+        ${CMAKE_SOURCE_DIR}/tools/coop/webcamtest/camera_check.cpp
+        ${CMAKE_SOURCE_DIR}/src/port/coop/game/webcam.c
+        ${CMAKE_SOURCE_DIR}/src/port/coop/game/webcam_capture_win.cpp
+    )
+    target_include_directories(coop_webcam_camera_test PRIVATE ${CMAKE_SOURCE_DIR}/vfakes ${CMAKE_SOURCE_DIR}/src)
+    target_link_libraries(coop_webcam_camera_test PRIVATE mf mfplat mfreadwrite mfuuid ole32)
+    set_target_properties(coop_webcam_camera_test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/coop-menu-test
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+    )
+endif()

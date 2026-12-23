@@ -11,7 +11,8 @@
 #include "port/coop/game/players.h" // COOP: player count apart from camera count (WP-10)
 #include "port/coop/game/view.h"    // COOP: what a client shows of the other players (#30)
 #include "port/coop/game/ship_color.h" // COOP: display-only ship color schemes
-#include "port/coop/game/ship_paint.h" // COOP: display-only Arwing texture recolor
+#include "port/coop/game/ship_paint.h" // COOP: display-only vehicle texture recolor
+#include "port/coop/game/ship_model.h" // COOP: display-only chosen ship models
 #include "port/coop/chat/chat.h"       // COOP: shared target callout
 
 // f32 path1 = 0.0f;
@@ -331,12 +332,22 @@ void Display_Landmaster(Player* player) {
     Vec3f sp58;
     Vec3f sp4C = { 0.0f, 0.0f, 90.0f };
     Vec3f sp40 = { 0.0f, 40.0f, -70.0f };
+    bool coopPainted = false; // COOP: display-only ship color scheme of this player
 
     FrameInterpolation_RecordOpenChild("Landmaster", player->num);
 
     Matrix_Push(&gGfxMatrix);
 
     if (!gVersusMode) {
+        if (gGameState == GSTATE_PLAY) { // COOP: recolor this player's Landmaster, also for a host alone
+            uint8_t scheme = CoopShipColor_Get(player->num);
+            uint8_t accent = CoopShipColor_GetAccent(player->num);
+
+            coopPainted = CoopShipPaint_Begin(&gMasterDisp, player->num, scheme, accent, COOP_SHIP_PAINT_LANDMASTER);
+            if (coopPainted) {
+                CoopShipColor_MarkDrawnTwo(player->num, scheme, accent); // COOP: test trace
+            }
+        }
         gSPDisplayList(gMasterDisp++, aLandmasterModelDL);
     } else {
         gSPDisplayList(gMasterDisp++, aVsLandmasterModelDL);
@@ -369,6 +380,9 @@ void Display_Landmaster(Player* player) {
         gSPDisplayList(gMasterDisp++, aLandmasterCanonDL);
     } else {
         gSPDisplayList(gMasterDisp++, aVsLandmasterCanonDL);
+    }
+    if (coopPainted) { // COOP: put the vehicle's own textures back for everything drawn after it
+        CoopShipPaint_End(&gMasterDisp, COOP_SHIP_PAINT_LANDMASTER);
     }
 
     Matrix_MultVec3f(gGfxMatrix, &sp4C, &D_display_80161548[player->num]);
@@ -516,11 +530,13 @@ void Display_SetCullingMode(void) {
     }
 }
 
-// COOP: the player whose Arwing is being drawn. 0 for every Arwing but a co-op player's (#30)
+// COOP: the player whose Arwing is being drawn, for the limb draw: 0 for every Arwing but a co-op player's (#30).
+// Display_ArwingWingsFor sets it for its draw from the player it was given (-1 for a team Arwing).
 static s32 sCoopArwing = 0;
 
 bool Display_ArwingWingsOverrideLimbDraw(s32 limbIndex, Gfx** gfxPtr, Vec3f* pos, Vec3f* rot, void* wingData) {
     ArwingInfo* arwing = (ArwingInfo*) wingData;
+    uint8_t cue[4]; // COOP: the wing hit or repair flash prim color (CoopShipModel_DamageCue)
 
     if (D_display_800CA22C && (gPlayer[sCoopArwing].dmgEffect == 0)) { // COOP: was player 0
         RCP_SetupDL(&gMasterDisp, SETUPDL_29);
@@ -535,14 +551,11 @@ bool Display_ArwingWingsOverrideLimbDraw(s32 limbIndex, Gfx** gfxPtr, Vec3f* pos
             if (arwing->rightWingState == WINGSTATE_BROKEN) {
                 *gfxPtr = aAwLeftWingBrokenDL;
             }
-            if (D_display_800CA22C && ((gRightWingFlashTimer[sCoopArwing] % 2) != 0)) { // COOP: was player 0
+            if (CoopShipModel_DamageCue(D_display_800CA22C != 0, 0, gRightWingFlashTimer[sCoopArwing], false, false,
+                                        cue)) { // COOP: the wing flash rule shared with a chosen ship model
                 RCP_SetupDL(&gMasterDisp, SETUPDL_34);
                 Display_SetCullingMode();
-                if (gRightWingFlashTimer[sCoopArwing] > 1000) { // COOP
-                    gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 32, 32, 255, 255);
-                } else {
-                    gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 0, 0, 255);
-                }
+                gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, cue[0], cue[1], cue[2], cue[3]);
             }
             break;
 
@@ -551,14 +564,11 @@ bool Display_ArwingWingsOverrideLimbDraw(s32 limbIndex, Gfx** gfxPtr, Vec3f* pos
             if (arwing->rightWingState != 2) {
                 *gfxPtr = NULL;
             }
-            if (D_display_800CA22C && ((gRightWingFlashTimer[sCoopArwing] % 2) != 0)) { // COOP: was player 0
+            if (CoopShipModel_DamageCue(D_display_800CA22C != 0, 0, gRightWingFlashTimer[sCoopArwing], false, false,
+                                        cue)) { // COOP: the wing flash rule shared with a chosen ship model
                 RCP_SetupDL(&gMasterDisp, SETUPDL_34);
                 Display_SetCullingMode();
-                if (gRightWingFlashTimer[sCoopArwing] > 1000) { // COOP
-                    gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 32, 32, 255, 255);
-                } else {
-                    gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 0, 0, 255);
-                }
+                gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, cue[0], cue[1], cue[2], cue[3]);
             }
             break;
 
@@ -569,14 +579,11 @@ bool Display_ArwingWingsOverrideLimbDraw(s32 limbIndex, Gfx** gfxPtr, Vec3f* pos
             if (arwing->leftWingState == WINGSTATE_BROKEN) {
                 *gfxPtr = aAwRightWingBrokenDL;
             }
-            if (D_display_800CA22C && ((gLeftWingFlashTimer[sCoopArwing] % 2) != 0)) { // COOP: was player 0
+            if (CoopShipModel_DamageCue(D_display_800CA22C != 0, gLeftWingFlashTimer[sCoopArwing], 0, false, false,
+                                        cue)) { // COOP: the wing flash rule shared with a chosen ship model
                 RCP_SetupDL(&gMasterDisp, SETUPDL_34);
                 Display_SetCullingMode();
-                if (gLeftWingFlashTimer[sCoopArwing] > 1000) { // COOP
-                    gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 32, 32, 255, 255);
-                } else {
-                    gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 0, 0, 255);
-                }
+                gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, cue[0], cue[1], cue[2], cue[3]);
             }
             break;
 
@@ -585,14 +592,11 @@ bool Display_ArwingWingsOverrideLimbDraw(s32 limbIndex, Gfx** gfxPtr, Vec3f* pos
             if (arwing->leftWingState != 2) {
                 *gfxPtr = NULL;
             }
-            if (D_display_800CA22C && ((gLeftWingFlashTimer[sCoopArwing] % 2) != 0)) { // COOP: was player 0
+            if (CoopShipModel_DamageCue(D_display_800CA22C != 0, gLeftWingFlashTimer[sCoopArwing], 0, false, false,
+                                        cue)) { // COOP: the wing flash rule shared with a chosen ship model
                 RCP_SetupDL(&gMasterDisp, SETUPDL_34);
                 Display_SetCullingMode();
-                if (gLeftWingFlashTimer[sCoopArwing] > 1000) { // COOP
-                    gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 32, 32, 255, 255);
-                } else {
-                    gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 0, 0, 255);
-                }
+                gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, cue[0], cue[1], cue[2], cue[3]);
             }
             break;
     }
@@ -628,9 +632,15 @@ bool Display_ArwingWingsOverrideLimbDraw(s32 limbIndex, Gfx** gfxPtr, Vec3f* pos
     return false;
 }
 
-void Display_ArwingWings(ArwingInfo* arwing) {
+// COOP: player is the co-op player whose Arwing this is, for that player's ship model and ship color, or -1 for a
+// team Arwing and every other call (the title, map and ending Arwings). Display_ArwingWings below draws the upstream
+// Arwing for those.
+static void Display_ArwingWingsFor(s32 player, ArwingInfo* arwing) {
     Vec3f frameTable[30];
     s32 drawFace;
+    bool coopModel = false; // COOP: the player's chosen ship model was drawn in place of the Arwing body
+
+    sCoopArwing = (player >= 0) ? player : 0; // COOP: player 0's wings for a team Arwing, as upstream
 
     Matrix_Push(&gGfxMatrix);
 
@@ -641,17 +651,58 @@ void Display_ArwingWings(ArwingInfo* arwing) {
 
     if (gGameState == GSTATE_PLAY) {
         bool coopPainted = false; // COOP: display-only ship color scheme of this player
-        if (CoopPlayers_IsCoop()) { // COOP: recolor only in co-op, outside co-op the draw stays upstream's
-            uint8_t scheme = CoopShipColor_Get(sCoopArwing); // COOP: this player's preset scheme
+        uint8_t model = COOP_SHIP_MODEL_ARWING; // COOP: the ship model this draw uses
+        const CoopShipModelInfo* modelInfo;
 
-            CoopShipColor_MarkDrawn(sCoopArwing, scheme); // COOP: test trace
-            coopPainted = CoopShipPaint_Begin(&gMasterDisp, scheme); // COOP: recolor the ship's blue textures
+        if (player >= 0) { // COOP: a player's Arwing takes that player's ship model or color; others stay plain
+            model = CoopShipModel_Get(player);
+            CoopShipModel_MarkDrawn(player, model); // COOP: test trace
         }
-        // COOP: was player 0
-        Animation_DrawSkeleton(1, D_arwing_3016610, gPlayer[sCoopArwing].jointTable,
-                               Display_ArwingWingsOverrideLimbDraw, NULL, arwing, &gIdentityMatrix);
-        if (coopPainted) { // COOP: put the ship's own textures back for everything drawn after it
-            CoopShipPaint_End(&gMasterDisp); // COOP
+        modelInfo = CoopShipModel_Info(model); // COOP
+        if ((modelInfo != NULL) && (modelInfo->asset != NULL)) {
+            // COOP: the game's own ship in place of the Arwing body: its display list at the table's scale and offset
+            // in the player's ship space. The outer draw (Display_Player_Update) set the setup for the hit flash
+            // (dmgEffect), so the same flash covers the model. No Arwing wings, guns, face, canopy or ship color.
+            // The Arwing's wing damage cues come with it (CoopShipModel_DamageCue): the wings' flash setup and prim
+            // color for a wing hit (red) or repair (blue), else a steady dark red tint while a wing is broken.
+            uint8_t cue[4];
+            s32 leftTimer = gLeftWingFlashTimer[sCoopArwing]; // COOP: was player 0
+            s32 rightTimer = gRightWingFlashTimer[sCoopArwing]; // COOP: was player 0
+
+            Matrix_Push(&gGfxMatrix);
+            Matrix_Translate(gGfxMatrix, modelInfo->offset[0], modelInfo->offset[1], modelInfo->offset[2], MTXF_APPLY);
+            Matrix_Scale(gGfxMatrix, modelInfo->scale, modelInfo->scale, modelInfo->scale, MTXF_APPLY);
+            Matrix_SetGfxMtx(&gMasterDisp);
+            Display_SetCullingMode();
+            if (CoopShipModel_DamageCue(D_display_800CA22C != 0, leftTimer, rightTimer,
+                                        arwing->leftWingState == WINGSTATE_BROKEN,
+                                        arwing->rightWingState == WINGSTATE_BROKEN, cue)) { // COOP
+                RCP_SetupDL(&gMasterDisp, SETUPDL_34); // COOP: the wings' flash setup, as the limb draw
+                Display_SetCullingMode();
+                gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, cue[0], cue[1], cue[2], cue[3]);
+            }
+            gSPDisplayList(gMasterDisp++, (Gfx*) (uintptr_t) modelInfo->asset);
+            Matrix_Pop(&gGfxMatrix);
+            coopModel = true;
+        } else {
+            if (player >= 0) {
+                uint8_t scheme = CoopShipColor_Get(player); // COOP: this player's preset scheme
+                uint8_t accent = CoopShipColor_GetAccent(player); // COOP: second color for the accent textures
+
+                // COOP: a chosen color applies also to a host alone in a session (CoopPlayers_IsCoop is false with one
+                // human). Standard and play with no session keep the upstream draw; the trace marks a scheme only when
+                // paint registered.
+                coopPainted = CoopShipPaint_Begin(&gMasterDisp, player, scheme, accent, COOP_SHIP_PAINT_ARWING); // COOP: recolor the blue textures
+                if (coopPainted) {
+                    CoopShipColor_MarkDrawnTwo(player, scheme, accent); // COOP: test trace
+                }
+            }
+            // COOP: was player 0
+            Animation_DrawSkeleton(1, D_arwing_3016610, gPlayer[sCoopArwing].jointTable,
+                                   Display_ArwingWingsOverrideLimbDraw, NULL, arwing, &gIdentityMatrix);
+            if (coopPainted) { // COOP: put the ship's own textures back for everything drawn after it
+                CoopShipPaint_End(&gMasterDisp, COOP_SHIP_PAINT_ARWING); // COOP
+            }
         }
     } else {
         if (gGameState == GSTATE_MENU) {
@@ -664,6 +715,12 @@ void Display_ArwingWings(ArwingInfo* arwing) {
     }
 
     D_display_800CA22C = false;
+
+    if (coopModel) { // COOP: a chosen ship model has no Arwing face or canopy glass over it
+        sCoopArwing = 0; // COOP
+        Matrix_Pop(&gGfxMatrix);
+        return;
+    }
 
     drawFace = arwing->drawFace;
     if (D_display_800CA220 != 0) {
@@ -727,6 +784,12 @@ void Display_ArwingWings(ArwingInfo* arwing) {
     FrameInterpolation_RecordCloseChild();
 
     Matrix_Pop(&gGfxMatrix);
+    sCoopArwing = 0; // COOP
+}
+
+// COOP: every Arwing that is not a co-op player's (team Arwings, title, map, ending) keeps the upstream draw.
+void Display_ArwingWings(ArwingInfo* arwing) {
+    Display_ArwingWingsFor(-1, arwing);
 }
 
 void Display_Unused(f32 arg0, f32 arg1, UNK_TYPE arg2, UNK_TYPE arg3) {
@@ -805,9 +868,7 @@ void Display_Arwing(Player* player, s32 reflectY) {
             }
             D_display_800CA22C = true;
             gReflectY = reflectY;
-            sCoopArwing = CoopPlayers_IsCoop() ? player->num : 0; // COOP (#30)
-            Display_ArwingWings(&player->arwing);
-            sCoopArwing = 0; // COOP
+            Display_ArwingWingsFor(CoopPlayers_IsCoop() ? player->num : 0, &player->arwing); // COOP (#30)
         }
     }
 }

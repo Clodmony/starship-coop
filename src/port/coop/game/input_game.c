@@ -16,8 +16,14 @@ extern void Controller_AddDeadZone(s32 contrNum);
 static void CoopInput_OnGamePreUpdate(IEvent* event) {
     (void) event;
     CoopSplit_Tick(); // COOP: local split screen: start from the test switch, end when the game leaves the level
-    if (CoopMouseAim_Update(&gControllerHold[0])) { // COOP: mouse aim feeds local port 0 before route/lockstep
-        Controller_AddDeadZone(0);
+    {
+        // COOP: mouse aim feeds the chosen local seat's port before route/lockstep (port k is local seat k: split
+        // screen's pad pair, or the one routed local seat on a single-player PC).
+        s32 seat = CoopMouseAim_Seat();
+
+        if (CoopMouseAim_Update(&gControllerHold[seat])) {
+            Controller_AddDeadZone(seat);
+        }
     }
     if (CoopSplit_Active() && !CoopSplit_Online()) {
         CoopInput_Rest(); // COOP: offline split screen: port i already drives player i, no routing

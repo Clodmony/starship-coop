@@ -1303,6 +1303,48 @@ bad:
             if (s->hasOwnAvatar[i]) {
 """, SIM),
 
+    # Ship models (protocol 26): the model id in SESSION_SHIP.
+    ("host_model_not_held", """    if (s->isHost) {
+        if (s->ships.model[0] != model) {
+            s->ships.model[0] = model;
+            Host_ShipsChanged(s);
+        }
+        return;
+    }
+""", """    if (s->isHost) {
+        if (s->ships.model[0] != model) {
+            Host_ShipsChanged(s);
+        }
+        return;
+    }
+""", SIM),
+    ("ship_list_model_missing", """            memcpy(at, s->ships.model, COOP_SESSION_PLAYERS);
+            at += COOP_SESSION_PLAYERS;
+""", """""", SIM),
+    ("bad_ship_model_taken", """        net->data[1] >= COOP_SHIP_SCHEME_COUNT || net->data[2] >= COOP_SHIP_ACCENT_COUNT ||
+        net->data[3] >= COOP_SHIP_MODEL_COUNT) {
+""", """        net->data[1] >= COOP_SHIP_SCHEME_COUNT || net->data[2] >= COOP_SHIP_ACCENT_COUNT) {
+""", SIM),
+    ("client_bad_ship_model_list_taken", """        if ((net->data[i] >= COOP_SHIP_SCHEME_COUNT) || (net->data[COOP_SESSION_PLAYERS + i] >= COOP_SHIP_ACCENT_COUNT) ||
+            (net->data[COOP_SESSION_PLAYERS * 2 + i] >= COOP_SHIP_MODEL_COUNT)) {
+""", """        if ((net->data[i] >= COOP_SHIP_SCHEME_COUNT) || (net->data[COOP_SESSION_PLAYERS + i] >= COOP_SHIP_ACCENT_COUNT)) {
+""", SIM),
+    ("left_keeps_ship_model", """    if ((s->ships.scheme[player] != COOP_SHIP_SCHEME_DEFAULT) ||
+        (s->ships.accent[player] != COOP_SHIP_ACCENT_MATCH) || (s->ships.model[player] != COOP_SHIP_MODEL_ARWING) ||
+        AnyRgb(s->ships.custom[player]) || AnyRgb(s->ships.accentCustom[player])) {
+""", """    if ((s->ships.scheme[player] != COOP_SHIP_SCHEME_DEFAULT) ||
+        (s->ships.accent[player] != COOP_SHIP_ACCENT_MATCH) ||
+        AnyRgb(s->ships.custom[player]) || AnyRgb(s->ships.accentCustom[player])) {
+""", SIM),
+    ("ship_any_ignores_model", """        if ((ships->scheme[i] != COOP_SHIP_SCHEME_DEFAULT) || (ships->accent[i] != COOP_SHIP_ACCENT_MATCH) ||
+            (ships->model[i] != COOP_SHIP_MODEL_ARWING) || AnyRgb(ships->custom[i]) || AnyRgb(ships->accentCustom[i])) {
+""", """        if ((ships->scheme[i] != COOP_SHIP_SCHEME_DEFAULT) || (ships->accent[i] != COOP_SHIP_ACCENT_MATCH) ||
+            AnyRgb(ships->custom[i]) || AnyRgb(ships->accentCustom[i])) {
+""", SIM),
+    ("client_ship_model_not_sent", """        data[3] = s->ownModel[local];
+""", """        data[3] = COOP_SHIP_MODEL_ARWING;
+""", SIM),
+
     # Follow-up item 9: host random pick.
     ("host_pick_taken_not_checked", """    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
         if (s->roster.character[i] == character) {

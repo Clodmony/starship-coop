@@ -51,7 +51,7 @@ PORT_FILES = (
     "shaders/opengl/default.shader.vs",
 )
 ALLOWED_NAMES = {"Starship", "Starship.exe", "config.yml", "gamecontrollerdb.txt", "README.txt", "relay-server.py",
-                 "open-net-server.py", "update.py", "version.txt", "RELEASE-NOTES.txt"}
+                 "open-net-server.py", "accounts-server.py", "update.py", "version.txt", "RELEASE-NOTES.txt"}
 ALLOWED_IN_ASSETS = re.compile(r"\.ya?ml$", re.IGNORECASE)
 RELEASE_TAG = re.compile(r"^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}-coop(?:-(?:alpha|beta|rc)[0-9]{1,6})?$")
 
@@ -90,20 +90,28 @@ repository's port/ folder; keep it next to the game, which does not start withou
   the last direct host address and port for the next game. Steam also needs no port forwarding: it needs Steam running
   and logged in on both PCs, and a 64-bit Steam library next to Starship.exe (steam_api64.dll on Windows,
   libsteam_api.so on Linux; copy it from a Steam game that has a current Steamworks library, or from the Steamworks
-  SDK). On the Co-op window's Steam tab the host clicks Host on Steam and either clicks Invite friends (Steam's invite window; a
-  friend who plays sees Join game in the Steam friends list) or gives the other player the Steam ID the window shows;
-  the other accepts the invite or types that ID in Host's Steam ID and clicks Join with Steam ID. A friend's join or
+  SDK; a library that is too old shows "the Steam library is too old: it has no SteamAPI_InitFlat" on the Steam tab, so use a newer one, for example the Steamworks SDK 1.65 redistributable). On the Co-op window's Steam tab the host clicks Host on Steam and either clicks Invite friends (Steam's invite window; a
+  friend who plays sees Join game in the Steam friends list) or tells the other player the Steam name the window
+  shows; the other accepts the invite, or types that name in Host's Steam name and clicks Join with Steam name (a
+  17-digit Steam ID works in the same field too). A friend's join or
   invite opens that player's Co-op window by itself; the game need not be running first (Steam starts it with the
   lobby's ID and it joins on startup). Started from Steam
   the game runs as its own Steam app; started directly it runs as Spacewar (app 480); the gCoopSteamAppId entry under
   CVars in starship.cfg.json makes it run as that app ID on every launch. The Steam tab of the window says so when
-  the library is missing or Steam is not running. See the README of the project, "Host and join".
+  the library is missing or Steam is not running. The Public games list under the Steam controls shows the open Steam Co-op lobbies and the Open Net public rooms published on Steam, with the host's Steam name, player count and version on each row and Join and Block buttons; the list keeps itself up to date while the tab stays open, Refresh public games asks again, and Friends only hosts a friends-only lobby. See the README of the project, "Host and join".
 - Open Net (optional): this folder also holds `open-net-server.py`, which starts an Open Net server for the Co-op
   window's Open Net tab. Run `py -3 open-net-server.py` on Windows or `python3 open-net-server.py` on Linux. It uses an
   `open-net.exe` / `open-net` beside it or on PATH, or with none it needs Go 1.22 or newer and internet access once to
   build the pinned server (kept in your user cache; `--check` shows what would run). It listens on TCP and UDP port 36100
   (allow that port in the firewall for players on other PCs) and turns the relay on. Add `--local` for games on this
   computer only, or `--server PATH` for a server binary you already have.
+- Open Net accounts (optional): this folder also holds `accounts-server.py`, which starts an account server for the
+  Account box at the top of the Co-op window's Open Net tab (sign in or create an account, and sync your profile:
+  name, picture, ship colors and preferred wingman). Run `py -3 accounts-server.py` on Windows or
+  `python3 accounts-server.py` on Linux. It listens on TCP port 36101 and keeps its accounts in `accounts.sqlite` in
+  this folder (`--local` for games on this computer only, `--port N`, `--db PATH`, `--no-register` to close new
+  sign-ups, `--check` shows what would run). Use it on localhost or a trusted network, or put it behind HTTPS: without
+  HTTPS the password travels in clear text. It needs Python 3.8 or newer and nothing outside the standard library.
 
 Updates and release notes:
 - Release notes and packages for Windows and Linux: https://github.com/Clodmony/starship-coop/releases
@@ -264,6 +272,8 @@ def main():
     shutil.copy2(ROOT / "tools" / "coop" / "relay_server.py", folder / "relay-server.py")
     # Lets a player start an Open Net server for the Open Net tab without finding the helper in the repository.
     shutil.copy2(ROOT / "tools" / "coop" / "open_net_server.py", folder / "open-net-server.py")
+    # Lets a player start an account server for the Account box on the Open Net tab.
+    shutil.copy2(ROOT / "tools" / "coop" / "accounts_server.py", folder / "accounts-server.py")
     # Lets a player check for and install a newer release, and tells the updater what this folder is.
     shutil.copy2(ROOT / "tools" / "coop" / "update.py", folder / "update.py")
     (folder / "version.txt").write_text(f"build_id={build_id}\nrelease_tag={built_tag}\nplatform={system}-x64\n",

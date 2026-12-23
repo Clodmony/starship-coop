@@ -4,6 +4,7 @@
 
 #include "global.h"
 #include "port/coop/game/balance.h"
+#include "port/coop/game/rules.h"
 #include "players.h"
 #include "port/coop/log/coop_log.h"
 #include "port/hooks/Events.h"
@@ -108,6 +109,18 @@ void CoopModes_FillStart(CoopLevelStart* out, int32_t mode, uint8_t campaignLeve
     index = CoopLevelStart_ValueIndex(&gCoopBalance);
     if (index >= 0) {
         out->values[index] = CoopBalance_On() ? COOP_BALANCE_COOP : COOP_BALANCE_ORIGINAL;
+    }
+    index = CoopLevelStart_ValueIndex(&gCoopSharedLives);
+    if (index >= 0) {
+        out->values[index] = CoopRules_SharedLives() ? COOP_RULES_SHARED_LIVES : COOP_RULES_SEPARATE_LIVES;
+    }
+    index = CoopLevelStart_ValueIndex(&gCoopLives);
+    if (index >= 0) {
+        out->values[index] = CoopRules_Lives();
+    }
+    index = CoopLevelStart_ValueIndex(&gCoopFriendlyFire);
+    if (index >= 0) {
+        out->values[index] = CoopRules_FriendlyFireLevel();
     }
     if (checkpoint != 0) {
         CoopLevelStart_SetAllRangeCheckpoint(out, checkpoint);

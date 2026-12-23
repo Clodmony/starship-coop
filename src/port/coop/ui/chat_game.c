@@ -13,8 +13,10 @@
 
 #include "global.h"
 #include "gfx.h"
+#include "public/bridge/consolevariablebridge.h"
 #include "port/coop/chat/chat.h"
 #include "port/coop/chat/chat_font.h"
+#include "port/coop/game/mouse_aim.h"
 #include "port/coop/game/players.h"
 #include "port/coop/ui/menu.h"
 #include "port/coop/voice/voice.h"
@@ -116,6 +118,8 @@ static void ChatGame_Draw(const CoopChatScreenLine* lines, int32_t count) {
 #define SPEAK_BOX_Y 122
 #define PRIVATE_SPEAK_Y 136
 #define PRIVATE_BOX_Y 150
+#define MOUSE_AIM_Y 166
+#define SELF_MUTE_Y 180
 
 static void ChatGame_DrawBox(int32_t top, int32_t height) {
     Graphics_FillRectangle(&gMasterDisp, OTRGetRectDimensionFromLeftEdge((f32) (RADIO_BOX_X - 4)), top - CHAT_BOX_PAD,
@@ -226,6 +230,45 @@ static void ChatGame_DrawPrivateRadio(void) {
     CoopExtraFont_SetEnabled(true);
     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 190, 110, 255);
     Graphics_DisplaySmallText(RADIO_BOX_X, PRIVATE_BOX_Y, 1.0f, 1.0f, text);
+    CoopExtraFont_SetEnabled(false);
+}
+
+// Mouse aim active indicator: shows which local seat the mouse is aiming for and the toggle key, so a player can see
+// at a glance that mouse aim is on and how to turn it off.
+static void ChatGame_DrawMouseAim(void) {
+    char line[96];
+
+    if (!CoopMouseAim_StatusLine(line, sizeof(line))) {
+        return;
+    }
+    ChatGame_DrawBox(MOUSE_AIM_Y, RADIO_LINE_PITCH);
+    RCP_SetupDL(&gMasterDisp, SETUPDL_83_OPTIONAL);
+    gDPSetTextureFilter(gMasterDisp++, G_TF_POINT);
+    CoopExtraFont_SetEnabled(true);
+    gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 120, 210, 255, 255);
+    Graphics_DisplaySmallText(RADIO_BOX_X, MOUSE_AIM_Y, 1.0f, 1.0f, line);
+    CoopExtraFont_SetEnabled(false);
+}
+
+// Quick mute indicator: shows that the local microphone is muted for voice chat and the monitor, with its hotkey.
+static void ChatGame_DrawSelfMute(void) {
+    char line[96];
+    const char* key;
+
+    if (!CoopVoice_SelfMuted()) {
+        return;
+    }
+    key = CVarGetString("gCoopVoiceMuteKey", "M");
+    if ((key == NULL) || (key[0] == '\0')) {
+        key = "M";
+    }
+    snprintf(line, sizeof(line), "MIC MUTED  [%s]", key);
+    ChatGame_DrawBox(SELF_MUTE_Y, RADIO_LINE_PITCH);
+    RCP_SetupDL(&gMasterDisp, SETUPDL_83_OPTIONAL);
+    gDPSetTextureFilter(gMasterDisp++, G_TF_POINT);
+    CoopExtraFont_SetEnabled(true);
+    gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 120, 90, 255);
+    Graphics_DisplaySmallText(RADIO_BOX_X, SELF_MUTE_Y, 1.0f, 1.0f, line);
     CoopExtraFont_SetEnabled(false);
 }
 
@@ -341,6 +384,8 @@ static void ChatGame_OnGamePostUpdate(IEvent* event) {
     ChatGame_DrawSpeaking();
     ChatGame_DrawPrivateSpeaking();
     ChatGame_DrawPrivateRadio();
+    ChatGame_DrawMouseAim();
+    ChatGame_DrawSelfMute();
     {
         const Uint8* keys = SDL_GetKeyboardState(NULL);
 

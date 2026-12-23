@@ -8,9 +8,13 @@
 #include "avatar.h"
 #include "names.h"
 #include "players.h"
+#include "radio_box.h"
 #include "ship_color.h"
+#include "ship_model.h"
+#include "team.h"
 #include "sfx.h"
 #include "port/Engine.h"
+#include "public/bridge/consolevariablebridge.h"
 #include "port/interpolation/FrameInterpolation.h"
 #ifdef USE_NETWORKING
 #include "port/coop/voice/voice.h"
@@ -212,8 +216,34 @@ void CoopView_BeginDraw(void) {
     Vec3f eye;
     Vec3f at;
     s32 i;
+    uint32_t voiceMask = 0;
+    int32_t radioPlayer = -1;
 
     CoopShipColor_BeginFrame();
+    CoopShipModel_BeginFrame();
+    CoopRadio_BeginFrame();
+    CoopTeamHealth_BeginFrame();
+    // COOP: talking pictures (avatar.h, picture_talk.h): a player's picture flips with a squashed, moved copy while a
+    // radio line of that player is on screen or voice chat hears that player. Display only.
+#ifdef USE_NETWORKING
+    voiceMask = CoopVoice_SpeakingMask() | CoopVoice_PrivateSpeakingMask();
+#endif
+    if ((gPlayState != PLAY_PAUSE) && !gHideRadio) {
+        // Radio_Draw states with a line on screen and the speaker's own portrait (src/engine/fox_radio.c): 3 the box
+        // opens, 4 the text and the voice, 31 and 32 between the pages of a long line. States 6 and 7 close the box
+        // with the static portrait.
+        switch (gRadioState) {
+            case 3:
+            case 4:
+            case 31:
+            case 32:
+                radioPlayer = CoopTeam_RadioPlayer((int32_t) gRadioMsgRadioId);
+                break;
+            default:
+                break;
+        }
+    }
+    CoopAvatar_UpdateTalk((uint32_t) gGameFrameCount, voiceMask, radioPlayer);
     if (!CoopPlayers_IsCoop()) {
         CoopView_ResetMarks();
         return;
@@ -558,16 +588,37 @@ static void CoopView_TagCorner(f32 x, f32 y, f32* screenX, f32* screenY) {
     CoopView_Project(&eye, screenX, screenY);
 }
 
-// The scale of player i's bar: as Display_ActorMarks, about the same size on screen at any distance.
-static f32 CoopView_BarScale(s32 i) {
+// Display scaling: the co-op overlay scale in percent, clamped to 50..150 (CVar gCoopTagScale, default 100). It
+// scales the on-screen size of the name tags and on-ship shield bars; 100 keeps the original size.
+static f32 CoopView_OverlayScale(void) {
+    s32 pct = CVarGetInteger("gCoopTagScale", 100);
+
+    if (pct < 50) {
+        pct = 50;
+    }
+    if (pct > 150) {
+        pct = 150;
+    }
+    return (f32) pct / 100.0f;
+}
+
+// The scale of player i's bar before the display scale: as Display_ActorMarks, about the same size on screen at
+// any distance.
+static f32 CoopView_BaseBarScale(s32 i) {
     f32 scale = VEC3F_MAG(&sBarView[i]) * 0.0015f;
 
     return (scale > 100.0f) ? 100.0f : (scale < 1.0f) ? 1.0f : scale;
 }
 
-// The scale of player i's name in the bar's units: the size the name has far away (#257, #258).
+// The scale of player i's bar: the base size times the display scale.
+static f32 CoopView_BarScale(s32 i) {
+    return CoopView_BaseBarScale(i) * CoopView_OverlayScale();
+}
+
+// The scale of player i's name in the bar's units: the size the name has far away (#257, #258), independent of the
+// display scale (CoopView_BarScale carries that, so the drawn name grows with the bar too).
 static f32 CoopView_NameScale(s32 i) {
-    return MIN(VEC3F_MAG(&sBarView[i]) * 0.0015f, 100.0f) / CoopView_BarScale(i);
+    return MIN(VEC3F_MAG(&sBarView[i]) * 0.0015f, 100.0f) / CoopView_BaseBarScale(i);
 }
 
 // True when player i's tag gets the team speaking mark this frame.
@@ -583,14 +634,16 @@ static bool CoopView_TagSpeaksPrivate(s32 i) {
 // The names and bars of up to three other ships can meet on the screen (#332, #7). The tag of the nearest ship stays
 // on its ship; a tag further away that would cover a nearer one goes up, TAG_GAP pixels above it, bar and name
 // together. Every tag on the screen is also kept inside a safe area: TAG_MARGIN from the screen's sides, below the
-// top HUD band (TAG_TOP) and above the radio box (TAG_BOTTOM), and out of the radar's corner. In pixels of the 320x240
-// screen, set by CoopView_PlaceTags each frame.
+// top HUD band (TAG_TOP) and above the radio box (TAG_BOTTOM), and out of the radar's corner and the team health bars.
+// In pixels of the 320x240 screen, set by CoopView_PlaceTags each frame.
 #define TAG_GAP 1.0f
 #define TAG_MARGIN 2.0f
 #define TAG_TOP 56.0f    // top HUD: score, shield gauge, incoming message, lives, boost, bombs
 #define TAG_BOTTOM 170.0f // the radio portrait and text box start at y 174
 static const f32 sTagHudRects[][4] = {
     { 244.0f, 150.0f, 320.0f, 216.0f }, // the radar window at the bottom right (x 254..302, y 162..206)
+    { COOP_TEAM_HEALTH_LEFT - 2.0f, COOP_TEAM_HEALTH_TOP - 2.0f, COOP_TEAM_HEALTH_RIGHT + 2.0f,
+      COOP_TEAM_HEALTH_BOTTOM + 2.0f }, // the always-on team health bars (HUD_TeamHealth_Draw)
 };
 static f32 sTagShiftX[COOP_PLAYERS_MAX];
 static f32 sTagShiftY[COOP_PLAYERS_MAX];
@@ -860,11 +913,19 @@ static void CoopView_DrawTag(s32 i) {
     gDPSetTextureFilter(gMasterDisp++, G_TF_POINT);
     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 0, 0, 0, 200);
     CoopView_SmallText(name, x + NAME_TEXEL, -NAME_TEXEL);
-    gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 255, 255, 255);
+    {
+        const uint8_t* rgb = CoopShipColor_PlayerRgb(i);
+
+        if (rgb != NULL) {
+            gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, rgb[0], rgb[1], rgb[2], 255);
+        } else {
+            gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 255, 255, 255);
+        }
+    }
     CoopView_SmallText(name, x, 0.0f);
     if (CoopAvatar_Has(i)) {
         gDPSetTextureFilter(gMasterDisp++, G_TF_BILERP);
-        CoopView_Avatar((u16*) CoopAvatar_Tex(i));
+        CoopView_Avatar((u16*) CoopAvatar_TexNow(i)); // COOP: the talking copy on the flip's frames (avatar.h)
         sTagPicShown[i] = true;
     }
     gDPSetTextureFilter(gMasterDisp++, G_TF_BILERP);
@@ -917,7 +978,13 @@ void CoopView_DrawShieldBars(void) {
         if (shields < 0.25f) {
             gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 40, 0, 255);
         } else {
-            gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 80, 220, 80, 255);
+            const uint8_t* rgb = CoopShipColor_PlayerRgb(i);
+
+            if (rgb != NULL) {
+                gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, rgb[0], rgb[1], rgb[2], 255);
+            } else {
+                gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 80, 220, 80, 255);
+            }
         }
         CoopView_DrawBar(shields);
         Matrix_Pop(&gGfxMatrix);

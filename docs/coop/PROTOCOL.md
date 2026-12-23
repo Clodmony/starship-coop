@@ -3,8 +3,8 @@
 Status: the transport (WP-20), the session handshake (WP-21), the characters (WP-34), the level start (WP-24), the
 session's save (decision 0009 item 8), the players' names (#258), lockstep (WP-22), the desync check (WP-23), the co-op
 log (#172), the handover (#189), the recovery (a session that survives a lost player or a desync) and the dump of a
-desync frame (#189), the repair of a desync in place (decision 0016), the players' pictures, the ship colors, the proximity voice chat and
-the text chat, the game modes, the follow-up late join, room controls and target callout, the split-screen pair as one client, and per-seat identity and room readiness exist; `COOP_PROTOCOL_VERSION` is 22 (the level start carries the host's balance choice, follow-up item 10; version 17 adds `SESSION_REMOVE` and `CALLOUT`, and the closed-room and full-room refusal bits; version 18 gives peers explicit seat pairs: `SESSION_HELLO` has a pair flag, `SESSION_WELCOME` names two seats, `SESSION_PICK` names a slot, and `SESSION_REJOIN` carries a second character; version 19 adds `SESSION_READY` 0x001E for a client's ready state and the host's room state, and each owned seat carries its own name and picture; version 20 adds the join code and per-seat ship colors; version 21 adds `VOICE_PRIVATE` 0x0084 for private player-to-player radio, leaving `VOICE` unchanged; version 22 switches both voice messages to IMA ADPCM compression (167 and 168 bytes) and updates the private radio controls; ship color stays one scheme per client).
+desync frame (#189), the repair of a desync in place (decision 0016), the players' pictures, the ship colors and ship models, the proximity voice chat and
+the text chat, the game modes, the follow-up late join, room controls and target callout, the split-screen pair as one client, and per-seat identity and room readiness exist, as do the co-op customization choices (shared or separate lives with a life count, friendly-fire strength, two-color vehicles with custom RGB and shareable palette codes, saved player profiles and readable room preset codes); `COOP_PROTOCOL_VERSION` is 26 (version 26 adds a ship model byte per seat to `SESSION_SHIP`, 0x001C, for the game's own ships the lobby picker offers: 10 bytes for a client's choice and 36 for the host's list, ship models 0 to 8; version 25 adds `SESSION_ROOM` 0x001F, the host's room info for the in-game lobby; the level start carries the host's balance choice, follow-up item 10; version 17 adds `SESSION_REMOVE` and `CALLOUT`, and the closed-room and full-room refusal bits; version 18 gives peers explicit seat pairs: `SESSION_HELLO` has a pair flag, `SESSION_WELCOME` names two seats, `SESSION_PICK` names a slot, and `SESSION_REJOIN` carries a second character; version 19 adds `SESSION_READY` 0x001E for a client's ready state and the host's room state, and each owned seat carries its own name and picture; version 20 adds the join code and per-seat ship colors; version 21 adds `VOICE_PRIVATE` 0x0084 for private player-to-player radio, leaving `VOICE` unchanged; version 22 switches both voice messages to IMA ADPCM compression (167 and 168 bytes) and updates the private radio controls; version 23 adds a second accent choice per seat to `SESSION_SHIP` and puts shared lives and friendly fire in the level start values; version 24 adds custom RGB to `SESSION_SHIP` (9 bytes for a client's choice and 32 for the host's list, schemes 0 to 8 and accents 0 to 9) and a life count to the level start values: value 174, with friendly fire at 175, the checkpoint flag at 176, the checkpoint at 177 to 186 and 187 values in all).
 Other sync and game messages come
 with their work packages. This page sets the rules so parallel work does not collide.
 
@@ -133,13 +133,22 @@ Decided in [0004](decisions/0004-transport.md): the same interface on Steam's ow
 code is `src/port/coop/net/transport_steam.c`, in the game with `-DUSE_STEAM_RELAY=ON` (on by default with networking;
 no SDK needed: the game loads the player's own Steam library at run time, `src/port/coop/ui/menu_steam.c`). The Co-op
 window hosts and joins over it: the host shows its Steam name (the name in the Steam friends list; the Steam ID when
-Steam has no name for it) and **Copy Steam ID** copies its 17-digit Steam ID, the other player types that ID, and the
-menu hands the transport the SteamID (menu.c, `CoopMenu_HostSteam` and `CoopMenu_JoinSteam`). The join line names the
+Steam has no name for it), and the other player types that Steam name in **Host's Steam name** and clicks **Join with
+Steam name**; a 17-digit Steam ID in the same field joins as before (**Copy Steam ID** copies it), and the menu hands
+the transport the host's SteamID (menu.c, `CoopMenu_HostSteam` and `CoopMenu_JoinSteam`). The join line names the
 host by Steam name when Steam has one (`Connecting to <name> over Steam...`) and by Steam ID otherwise. Steam friends
-can so join without typing an ID: a Steam host creates a friends-only Steam lobby (4 members); **Invite friends** opens
+can so join without typing a name: a Steam host creates a public Steam lobby (4 members); **Invite friends** opens
 Steam's invite window for it, friends see **Join game** in their Steam friends list, and a join request
 (`GameLobbyJoinRequested_t`) joins the friend's lobby, reads its owner (the host's SteamID) and leaves the lobby again
-before the transport connects to that SteamID. While a Steam session is open, the menu tells Steam about it on every
+before the transport connects to that SteamID. The same lobby lets a player join by name: the host lobby carries the
+data keys `starship=coop` and `hostname=<the host's Steam name>`, and a join by name (`CoopSteamFlat_FindByName`,
+`CoopMenuSteam_FindHost` in menu_steam.c) requests the public lobby list filtered by `starship=coop` (worldwide, 50
+results at most), picks the lobby whose `hostname` matches the typed name (ASCII letters in any case; a lobby whose
+`players` data is not full first), joins it, reads its owner through the same path as `+connect_lobby` and connects
+to that SteamID. While no lobby in the list matches it asks again every 500 ms for 5 s (Steam can list a new lobby a
+moment after it is made); no answer at all fails after 8 s. A public Open Net room's lobby carries `starship=opennet`
+instead, so a join by name does not find it (friends reach it through the Steam invite or Join game handoff). While a
+Steam session is open, the menu tells Steam about it on every
 tick (`CoopMenuSteam_Presence`, `CoopSteamFlat_SetPresence`, `CoopSteamFlat_LobbySetData`): the rich presence key
 `status` reads `Hosting on Steam, 2 of 4 players - <version>` on the host and `In a Co-op game on Steam, 2 of 4 players
 - <version>` on a client, so Steam friends see the player count and game version in their friends list (0 players
@@ -148,7 +157,29 @@ lobby data keys `players` (`2/4`) and `version` once Steam has created its lobby
 version label: the release tag such as `v0.2.0-a2` for a clean release, else the 8-character build id with `-dirty`
 when dirty (version_text.c, `CoopUi_VersionLabelText`).
 
-Follow-up items 2 and 6 add a Steam friends list in the Steam tab (each friend's online state and hosting state, a Refresh button, per-friend Invite and Join) and a public Open Net handoff: while a public Open Net room is hosted the menu sets the rich presence keys `opennet_server`, `opennet_port` and `opennet_room` (plus `status` naming the room and server), creates a friends-only Steam lobby with the same lobby data keys and publishes its `lobby` rich presence key; an invited friend who joins that Steam lobby gets the Open Net server, port and room ID from the lobby data and joins the public Open Net room directly. `CoopMenuSteam_InviteFriend` invites one friend to the lobby by Steam ID.
+The Steam tab's **Public games** list (`CoopSteamFlat_ListLobbies`, `CoopMenuSteam_Lobbies`) reads Steam's public
+lobbies in two filtered searches, one after the other: `starship=coop` (Steam Co-op lobbies) and then, while fewer
+than 16 are found, `starship=opennet` (Open Net public rooms published on Steam), each worldwide, 50 results at most;
+full lobbies (`players` `n/m` with `n >= m`) and `starship=opennet` lobbies without `opennet_server` or
+`opennet_room` are left out. Each public Steam lobby's host also publishes `hostid` = its own Steam ID (Steam's
+`GetLobbyOwner` answers only for lobbies the player is a member of): a list entry's owner is `GetLobbyOwner` when it
+is not 0, else `hostid`. Each row shows the host's Steam name (`hostname`), players (`players`, 1/4 when
+missing), version (`version`, "" when missing) and, when `hostname` differs from the owner's known Steam name, the
+owner's real name and the mismatch mark; an Open Net room row joins that room on the server, port and room in
+`opennet_server`, `opennet_port` and `opennet_room`. A public Open Net room's Steam lobby also carries `hostname`,
+`players` (`n/4`) and `version` (`CoopMenuSteam_OpenNetPresence`). The list is handed out watched:
+`CoopSteamFlat_ListWatch` asks Steam for fresh lobby data (`RequestLobbyData`, every 2.5 s) and applies
+`LobbyDataUpdate_t` (the `RequestLobbyData` and `RequestUserInformation` exports are optional): a lobby that fills up, closes or is gone leaves the list, a changed
+player count, version or host name updates the row, and `PersonaStateChange_t` re-checks the owner's name. The
+window refreshes the list in the background every 6 s while the Steam tab stays open (`CoopMenu_PublicGamesShown`).
+`hostname` is the host's claim, checked against the owner's Steam persona name when Steam knows it;
+`CoopMenu_JoinSteam` skips a lobby whose owner's known name differs from the typed name. The **Friends only**
+choice (`gCoopSteamFriendsOnly`) creates the lobby with `k_ELobbyTypeFriendsOnly` and no `starship` marker, so it
+appears in no list and no name search, only in the friends list and invites. The Steam tab's block list
+(`gCoopSteamBlocked`, player-side) hides blocked hosts' rows and refuses joins to them. Only one lobby search runs
+at a time: while a join by Steam name waits for Steam's answer, the list waits too.
+
+Follow-up items 2 and 6 add a Steam friends list in the Steam tab (each friend's online state and hosting state, a Refresh button, per-friend Invite and Join) and a public Open Net handoff: while a public Open Net room is hosted the menu sets the rich presence keys `opennet_server`, `opennet_port` and `opennet_room` (plus `status` naming the room and server), creates a public Steam lobby with the same lobby data keys and publishes its `lobby` rich presence key; an invited friend who joins that Steam lobby gets the Open Net server, port and room ID from the lobby data and joins the public Open Net room directly. `CoopMenuSteam_InviteFriend` invites one friend to the lobby by Steam ID.
  With no session open, the menu's first tick asks Steam by
 itself, so a request reaches a game whose
 Co-op window was never opened, and the window then comes up by itself to show the join or why it failed
@@ -204,7 +235,7 @@ The lanes promise what they promise on UDP. What differs, and why:
 - **Goodbye:** sent once, on the reliable lane, and the session stays open: closing it would throw the goodbye away.
   Steam ends unused sessions by itself.
 - **A connection the host no longer holds** gets no answer here, unlike on UDP: a dropped client ends by its time-out.
-- **Lobbies and invites:** the transport itself does not provide them. The Co-op window's Steam lobbies (`menu_steam.c`, above) only hand the transport the host's SteamID, which the transport still needs; invites, the lobby data (`players`, `version`) and the rich presence (`status`) use `ISteamFriends` and `ISteamMatchmaking`.
+- **Lobbies and invites:** the transport itself does not provide them. The Co-op window's Steam lobbies (`menu_steam.c`, above) only hand the transport the host's SteamID, which the transport still needs; invites, the lobby data (`players`, `version`, `starship`, `hostname`) and the rich presence (`status`) use `ISteamFriends` and `ISteamMatchmaking`.
 
 ## Session handshake
 
@@ -321,7 +352,7 @@ in `src/port/coop/session/session.c`; what the values are is in `src/port/coop/g
 | 1 | Phase: `gLevelPhase` |
 | 1 | Run: which level start of the session this is. 1 for the first, one more each time the session starts a level again (Recovery); after 255 comes 1, never 0 |
 | 4 | Roster, as in Characters |
-| 4 v | The values, each a little-endian 32-bit integer, in the order of the table in `level_start.c`: `COOP_LEVEL_START_VALUES`, 184 now. Values 88 to 171 are what a campaign builds from level to level (the level's hit count, the total, the mission number, the planets flown with their hits, medals and team, the map's paths, the mission status, the clear flags): a level start in the middle of a campaign brings them along. Value 172 is the game mode (`src/port/coop/game/modes.h`: 0 Campaign, 1 Endless survival, 2 Boss Rush, 3 Arcade). Value 173 is the host's balance choice (`src/port/coop/game/balance.h`: 0 original balance, 1 co-op balance, which scales enemy and boss health and medal hit targets by 1.5x for 2 players, 2x for 3 and 2.5x for 4). Value 174 is 1 when the level starts at a checkpoint, and values 175 to 184 are that checkpoint (the saved object index, hits, ground surface, all-range checkpoint, searchlight status, path progress as a float's 32 bits, and each player's own hits); all 0 otherwise (Recovery) |
+| 4 v | The values, each a little-endian 32-bit integer, in the order of the table in `level_start.c`: `COOP_LEVEL_START_VALUES`, 187 now. Values 87 to 170 are what a campaign builds from level to level (the level's hit count, the total, the mission number, the planets flown with their hits, medals and team, the map's paths, the mission status, the clear flags): a level start in the middle of a campaign brings them along. Value 171 is the game mode (`src/port/coop/game/modes.h`: 0 Campaign, 1 Endless survival, 2 Boss Rush, 3 Arcade). Value 172 is the host's balance choice (`src/port/coop/game/balance.h`: 0 original balance, 1 co-op balance, which scales enemy and boss health and medal hit targets by 1.5x for 2 players, 2x for 3 and 2.5x for 4). Value 173 is shared lives (`src/port/coop/game/rules.h`: 1 shared pool, the default; 0 separate pools). Value 174 is the life count (0, the default, keeps the game's own pool size: 2 plus one per extra human when shared, 2 each when separate; 1 to 9 sets the shared pool or each human's own lives). Value 175 is friendly fire (0 off, the default; 1 half damage, rounded up; 2 full damage; human laser shots in all-range and on rails and bomb blasts hurt the other players). Value 176 is 1 when the level starts at a checkpoint, and values 177 to 186 are that checkpoint (the saved object index, hits, ground surface, all-range checkpoint, searchlight status, path progress as a float's 32 bits, and each player's own hits); all 0 otherwise (Recovery) |
 
 Each game goes to the level by itself, as soon as it hears, and what holds them together from there on is the first
 frame of lockstep, below.
@@ -535,35 +566,52 @@ What does not fit:
   counted (`CoopSession_Ignored`).
 - A client ends with `BAD_MESSAGE` on a malformed `SESSION_AVATAR` or a chunk out of place.
 
-## Ship colors
+## Ship colors and ship models
 
-Each player picks a preset ship color scheme in the co-op lobby: Standard, Crimson, Gold, Emerald, Azure, Violet, Teal
-or Rose (0 to 7). Every game draws each player's Arwing in that player's scheme (`Display_ArwingWings` in
-`src/engine/fox_display.c`, the presets in `src/port/coop/game/ship_color.c`). Display only: nothing in the game state,
-the state hash or lockstep reads it. `SESSION_SHIP` goes on the reliable lane, after the welcome, both ways, with
-one layout:
+Each player picks a ship color scheme in the co-op lobby: Standard, Crimson, Gold, Emerald, Azure, Violet, Teal,
+Rose (0 to 7) or Custom (8, the player's own RGB from the full color picker), and a second accent color for two-color
+vehicles (0 Match primary, 1 to 8 the same presets in order, 9 Custom accent RGB). Each player also picks a ship
+model: one of the game's own ships, Arwing (0, the default), Wolfen (1), Upgraded Wolfen (2), Venom Fighter 1 (3),
+Venom Fighter 2 (4), Attacker 1 (5), Bill's ship (6), Katt's ship (7) or Versus Arwing (8)
+(`COOP_SHIP_MODEL_COUNT` and the table in `src/port/coop/game/ship_model.h/.c`; the same ships, in the same order,
+as `SHIPS` in `tools/coop/ship_swap.py`). Every game draws each player's Arwing, Landmaster and Blue Marine in that
+player's scheme with that accent (`Display_ArwingWingsFor` in `src/engine/fox_display.c` for the Arwing, the vehicle
+paint in `src/port/coop/game/ship_paint.cpp`, the presets and colors in `src/port/coop/game/ship_color.c`), and a
+chosen ship model in place of that player's Arwing in a level; the ship
+color paints only the Arwing, as the chosen ship uses its own textures. Custom ship models stay local mod files
+(`tools/coop/ship_swap.py`) and do not go on the wire. Display only: nothing in the game state, the state hash or
+lockstep reads it. `SESSION_SHIP` goes on the reliable lane, after the welcome, both ways, with one layout:
 
 | Size | Field |
 |---|---|
-| 2 | A client's own scheme: u8 player (1 to 3), u8 scheme (0 to 7) |
-| 4 | The host's list: u8 scheme for each of the 4 player slots, in slot order |
+| 10 | A client's own choice: u8 player (1 to 3), u8 scheme (0 to 8), u8 accent (0 to 9), u8 ship model (0 to 8), then the primary RGB 3 bytes, then the accent RGB 3 bytes |
+| 36 | The host's list: u8 scheme for each of the 4 player slots in slot order, u8 accent for each slot in slot order, u8 ship model for each slot in slot order, then for each slot in slot order 3 bytes primary RGB and 3 bytes accent RGB (24 bytes) |
 
-1. A client sends its own scheme for its own slot once the host has let it in, and again only when it changes. A
-   client that has not changed from Standard sends nothing, as the host holds Standard for it; a client that changes
-   back to Standard sends scheme 0 so its slot goes back to Standard. The host holds every scheme and
-   sends the whole list to every joined client whenever a scheme changes: the host's own was set, a client's came, or
-   a client with a non-Standard scheme left its slot for good. A client that joins gets the list after its welcome if
-   any slot is not Standard. A list held back by a full window goes on the next poll.
-2. A scheme changes nothing about the roster, the level start or lockstep, and still arrives after the level start, as
-   it is only shown. A slot that leaves goes back to Standard for the others. A player that comes back keeps the
-   scheme the host holds for its slot.
+1. A client sends its own choice for its own slot once the host has let it in, and again only when it changes. A
+   client that has not changed from Standard with Match primary and the Arwing sends nothing, as the host holds that
+   for it; a client that changes back sends scheme 0 with accent 0 and ship model 0 so its slot goes back. The host
+   holds every choice, including both RGB values and the ship model, and sends the whole list to every joined client
+   whenever a choice changes: the host's own was set, a client's came, or a client with a non-default choice left its
+   slot for good. A client that joins gets the list after its welcome if any slot is not Standard with Match primary
+   and the Arwing. A list held back by a full window goes on the next poll.
+2. A choice changes nothing about the roster, the level start or lockstep, and still arrives after the level start, as
+   it is only shown. A slot that leaves goes back to Standard with Match primary and the Arwing for the others. A
+   player that comes back keeps the choices the host holds for its slot.
+3. The custom RGB bytes are used where the scheme is Custom (8) or the accent is Custom (9); the host holds and shares
+   them with the choice either way. Palette codes (`STARSHIP-COLOR-1|primary|accent|RRGGBB|RRGGBB`), saved profiles
+   and room preset codes are local menu strings and do not go on the wire.
+
+`COOP_SESSION_SHIP_ONE_SIZE` is 10 and `COOP_SESSION_SHIP_LIST_SIZE` is 36 (`COOP_SESSION_PLAYERS * 9`, in
+`src/port/coop/session/session.h`). The host holds every slot's choices in `CoopSessionShips` (`CoopSession_Ships`),
+including `model[4]`.
 
 What does not fit:
 
-- The host ends a client, as for a name it cannot have sent, on a `SESSION_SHIP` of another size, for any slot but its
-  own, or with a scheme above 7. A ship color from a client that has not joined is dropped and counted
-  (`CoopSession_Ignored`).
-- A client ends with `BAD_MESSAGE` on a `SESSION_SHIP` of a size other than 4 or a scheme above 7.
+- The host ends a client, as for a name it cannot have sent, on a `SESSION_SHIP` of another size than 10, for any slot
+  but its own, with a scheme above 8, with an accent above 9 or with a ship model above 8. A ship color or ship
+  model from a client that has not joined is dropped and counted (`CoopSession_Ignored`).
+- A client ends with `BAD_MESSAGE` on a `SESSION_SHIP` of a size other than 36, with a scheme above 8, with an
+  accent above 9 or with a ship model above 8.
 
 ## Voice chat
 
@@ -605,9 +653,11 @@ A `VOICE_PRIVATE` packet has the same 164-byte ADPCM body after its 4-byte heade
    unchanged to every other joined client. A client accepts packets only from the host, and only with another
    player's slot as sender.
 3. Each game plays a sender's frames in sequence through a jitter buffer of 8 frames, skipping one that never came.
-   With `gCoopVoiceRadio` on, each decoded frame goes through the radio filter before the volume (`CoopVoice_RadioFrame`,
-   `voice_filter.c`): a second-order high-pass at 350 Hz and low-pass at 3000 Hz, then a soft saturation (`tanh`, drive
-   2.0, scaled to 0.9 of full scale). The filter runs on the machine that hears the voice, on each sender's stream
+   With `gCoopVoiceRadio` on, each decoded frame goes through the in-game comms filter before the volume
+   (`CoopVoice_RadioFrame`, `voice_filter.c`): a band-pass from about 450 Hz to 2.8 kHz, a presence boost around
+   1.4 kHz, soft overdrive (`tanh`, drive 2.4, scaled to 0.86 of full scale), level-gated static, 8 kHz
+   sample-and-hold and quantisation to 1/24 steps for the thin, compressed Star Fox 64 radio-call sound. The filter
+   runs on the machine that hears the voice, on each sender's stream
    separately; its state is cleared at a sender's first frame and after a 600 ms gap. The packets hold unfiltered
    ADPCM of the 16 kHz voice. The volume follows the distance in the level between the sender's ship and the local
    player's ship:
@@ -986,9 +1036,10 @@ Nothing is passed on: with three players a client gets the host's report, the ho
 | 0x0019 | `SESSION_REJOIN` | client to host | u64 session id, u8 first character, u8 second character (0 for one player), identity: a player of the session comes back, see Recovery | Recovery, item 8 |
 | 0x001A | `SESSION_RECOVER` | host to client | u8 reason (1 to 5; 5 is a late join), u8 player or 0xFF: the level is going to start again, see Recovery | Recovery |
 | 0x001B | `SESSION_AVATAR` | both | u8 player, u8 chunk, u8 count (0 clears, else 7 chunks), then up to 1024 bytes of the 48x48 RGB picture (6912 bytes), see Players' pictures | avatars |
-| 0x001C | `SESSION_SHIP` | both | a client's u8 player (1 to 3), u8 scheme (0 to 7); the host's list of four u8 schemes, see Ship colors | ship colors |
+| 0x001C | `SESSION_SHIP` | both | client to host: u8 player (1 to 3), u8 scheme (0 to 8), u8 accent (0 to 9), u8 ship model (0 to 8), 3-byte primary RGB, 3-byte accent RGB (10 bytes); host to client: 4 schemes, 4 accents, 4 ship models, then for each slot 3-byte primary RGB and 3-byte accent RGB (36 bytes), see Ship colors and ship models | ship colors and ship models |
 | 0x001D | `SESSION_REMOVE` | host to client | u8 reason (0: the host removed this player), see Room controls | follow-up item 4 |
 | 0x001E | `SESSION_READY` | both | host to client: 4 ready bytes (0 or 1), 4 partner bytes (slot or 0xFF), 1 flags byte (bit 0: ready check is on); client to host: 4 ready bytes, its own seats 0 or 1 and the other seats 0; see Ready check | follow-up item 9 |
+| 0x001F | `SESSION_ROOM` | host to client | 58 bytes: u8 balance, u8 shared lives, u8 lives, u8 friendly fire, u8 max players, u8 late join, u8 ready check, u8 mode, u8 start level, u8 countdown (0 none, else seconds left 1 to 3), 24-byte mode name, 24-byte start level name (NUL-padded ASCII), see Lobby room info | lobby |
 | 0x0040 | `SYNC_INPUT` | both | u8 run, then frames of each player, see Lockstep | WP-22 |
 | 0x0041 | `SYNC_HASH` | both | u8 run, then the total state hash of the last 10 frames, see Desync check | WP-23 |
 | 0x0042 | `SYNC_DESYNC` | both | u8 run, then the sender's hash of the first differing frame, region by region, see Desync check | WP-23 |
@@ -1023,7 +1074,8 @@ Nothing is passed on: with three players a client gets the host's report, the ho
 - **Split-screen pair as one client (item 8).** A local pair joins as one client: `SESSION_HELLO` has flag bit 0 set,
   the host assigns two free seats (or two free wingmen on a late join) and names both in `SESSION_WELCOME`; `FULL` is
   returned when fewer than two seats or wingmen are free. Each seat later gets its own name and picture (see
-  Per-seat identity); a client has one ship color, which covers both seats of its pair. `SESSION_PICK` carries the
+  Per-seat identity); a client has one ship color, which covers both seats of its pair (changed later: each owned
+  seat has its own ship colors and ship model; see Ship colors and ship models). `SESSION_PICK` carries the
   owned slot as its first byte, `SESSION_REJOIN` carries both characters, and both seats are kept or removed together;
   removing one seat removes the whole peer. Lockstep frames carry each seat of the pair at its explicit player number,
   and local input controllers 0 and 1 drive the two local seats. Protocol version 18 added the pair; version 19 adds
@@ -1031,7 +1083,8 @@ Nothing is passed on: with three players a client gets the host's report, the ho
 - **Per-seat identity (item 6).** `SESSION_NAME` and `SESSION_AVATAR` now take any slot the peer owns, so the two
   seats of a split-screen pair have separate names and pictures. A client sends each local seat's name and picture
   in turn after the welcome; the host validates each against its owned seats and shares the four-slot list as
-  before. `SESSION_SHIP` stays one scheme per client and covers both seats of its pair. The old single-seat calls
+  before. `SESSION_SHIP` stays one scheme per client and covers both seats of its pair (changed later: each owned
+  seat has its own ship colors and ship model; see Ship colors and ship models). The old single-seat calls
   wrap local seat 0.
 - **Ready check and room state (item 9).** `SESSION_READY` (0x001E) carries the client's ready flag (both seats of a
   pair together) to the host, with every byte it does not own set to 0. The host sends the room state to each joined
@@ -1041,6 +1094,14 @@ Nothing is passed on: with three players a client gets the host's report, the ho
   host is not ready, or one whose partner map is not a matching pair ends the session. The host only sends the room
   state when a ready check, a ready flag or a pair partner needs sharing (and once to clear it), so a plain
   single-client room keeps its old message sequence.
+- **Lobby room info (protocol version 25).** `SESSION_ROOM` (0x001F) is the host's room info for the in-game lobby,
+  58 bytes: [0] balance (0 original, 1 co-op), [1] shared lives (0 separate, 1 shared), [2] lives (0 default, 1 to 9),
+  [3] friendly fire (0 off, 1 half, 2 full), [4] max players (2 to 4), [5] late join (0 or 1), [6] ready check (0 or 1),
+  [7] mode index, [8] start level index, [9] countdown (0 none, else seconds left, 1 to 3), [10..33] mode name and
+  [34..57] start level name (NUL-padded printable ASCII with a closing NUL). The host sends it to each joined client
+  when it changes and to each peer that joins. On a client, a wrong size, an out-of-range value, or an open or
+  non-printable name ends the peer's session. Display only: the rules that start a level still travel in the
+  level-start values, and nothing here enters the game state or the state hash.
 - **Join code (item 5, protocol version 20).** `SESSION_HELLO` is now one flags byte, 8 join-code bytes (upper-case
   letters or digits, zero padded, all zero for an open room), then the identity. Dashes and spaces are ignored and
   lower case becomes upper case. A host with a join code refuses a hello whose code differs with `SESSION_REFUSE` bit

@@ -6,6 +6,15 @@
 
 #include <stb_image.h>
 
+#include "picture_talk.h"
+#include "public/bridge/consolevariablebridge.h"
+
+// An empty or cut stb_image.h (the libultraship download can leave one) has no declarations; fail at compile time
+// instead of calling stbi_load_from_memory through an implicit int return.
+#if !defined(STBI_VERSION)
+#error "stb_image.h is empty or incomplete; the picture loader needs the full header (see CMakeLists.txt)"
+#endif
+
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -19,6 +28,33 @@
 static bool sHas[COOP_AVATAR_PLAYERS];
 static uint8_t sRgb[COOP_AVATAR_PLAYERS][COOP_AVATAR_BYTES];
 _Alignas(16) static uint16_t sTex[COOP_AVATAR_PLAYERS][COOP_AVATAR_SIZE * COOP_AVATAR_SIZE];
+// The squashed talking copy of each picture (picture_talk.h), same texel layout as sTex.
+_Alignas(16) static uint16_t sTalkTex[COOP_AVATAR_PLAYERS][COOP_AVATAR_SIZE * COOP_AVATAR_SIZE];
+// Talking pictures this frame (CoopAvatar_UpdateTalk): the players that show the talking copy, and those whose
+// talking copy was drawn since (test only, CoopAvatar_TalkDrawn).
+static uint32_t sShownMask;
+static uint32_t sTalkDrawnMask;
+
+// A picture as the game's RGBA16 texture: COOP_AVATAR_SIZE x COOP_AVATAR_SIZE texels, each in big-endian byte order.
+static void Avatar_MakeTex(const uint8_t* rgb, uint16_t* texOut) {
+    uint8_t* tex = (uint8_t*) texOut;
+    int i;
+
+    for (i = 0; i < COOP_AVATAR_SIZE * COOP_AVATAR_SIZE; i++) {
+        unsigned int r = rgb[i * 3 + 0];
+        unsigned int g = rgb[i * 3 + 1];
+        unsigned int b = rgb[i * 3 + 2];
+        unsigned int r5 = (r * 31u + 127u) / 255u;
+        unsigned int g5 = (g * 31u + 127u) / 255u;
+        unsigned int b5 = (b * 31u + 127u) / 255u;
+        uint16_t texel = (uint16_t) ((r5 << 11) | (g5 << 6) | (b5 << 1) | 1u);
+
+        // N64 RGBA16: R bits 15..11, G bits 10..6, B bits 5..1, A bit 0 (always opaque here). The renderer reads
+        // texture bytes as big-endian texels, as in the game's own RGBA16 assets, so store the high byte first.
+        tex[i * 2] = (uint8_t) (texel >> 8);
+        tex[i * 2 + 1] = (uint8_t) (texel & 0xFFu);
+    }
+}
 
 static void Avatar_Error(char* err, size_t cap, const char* text) {
     if ((err != NULL) && (cap > 0)) {
@@ -158,8 +194,6 @@ bool CoopAvatar_LoadFile(const char* path, uint8_t* rgbOut, char* err, size_t er
 }
 
 void CoopAvatar_Set(int32_t index, const uint8_t* rgb, bool present) {
-    int i;
-
     if ((index < 0) || (index >= COOP_AVATAR_PLAYERS)) {
         return;
     }
@@ -168,6 +202,7 @@ void CoopAvatar_Set(int32_t index, const uint8_t* rgb, bool present) {
             sHas[index] = false;
             memset(sRgb[index], 0, sizeof(sRgb[index]));
             memset(sTex[index], 0, sizeof(sTex[index]));
+            memset(sTalkTex[index], 0, sizeof(sTalkTex[index]));
         }
         return;
     }
@@ -176,16 +211,12 @@ void CoopAvatar_Set(int32_t index, const uint8_t* rgb, bool present) {
     }
     memcpy(sRgb[index], rgb, COOP_AVATAR_BYTES);
     sHas[index] = true;
-    for (i = 0; i < COOP_AVATAR_SIZE * COOP_AVATAR_SIZE; i++) {
-        unsigned int r = sRgb[index][i * 3 + 0];
-        unsigned int g = sRgb[index][i * 3 + 1];
-        unsigned int b = sRgb[index][i * 3 + 2];
-        unsigned int r5 = (r * 31u + 127u) / 255u;
-        unsigned int g5 = (g * 31u + 127u) / 255u;
-        unsigned int b5 = (b * 31u + 127u) / 255u;
+    Avatar_MakeTex(sRgb[index], sTex[index]);
+    {
+        uint8_t talkRgb[COOP_AVATAR_BYTES];
 
-        // N64 RGBA16: R bits 15..11, G bits 10..6, B bits 5..1, A bit 0 (always opaque here).
-        sTex[index][i] = (uint16_t) ((r5 << 11) | (g5 << 6) | (b5 << 1) | 1u);
+        CoopPictureTalk_Variant(sRgb[index], talkRgb);
+        Avatar_MakeTex(talkRgb, sTalkTex[index]);
     }
 }
 
@@ -207,4 +238,33 @@ const uint8_t* CoopAvatar_Rgb(int32_t index) {
 
 const uint16_t* CoopAvatar_Tex(int32_t index) {
     return CoopAvatar_Has(index) ? sTex[index] : NULL;
+}
+
+// True when player `index` has a picture and shows its talking copy this frame.
+static bool Avatar_ShowsTalk(int32_t index) {
+    return (index >= 0) && (index < COOP_AVATAR_PLAYERS) && sHas[index] && ((sShownMask & (1u << index)) != 0);
+}
+
+void CoopAvatar_UpdateTalk(uint32_t frame, uint32_t voiceMask, int32_t radioPlayer) {
+    const bool enabled = CVarGetInteger("gCoopPictureTalk", 1) != 0;
+    const uint32_t talkingMask = enabled ? CoopPictureTalk_Mask(voiceMask, radioPlayer) : 0;
+
+    sShownMask = CoopPictureTalk_Shown(talkingMask, frame);
+    sTalkDrawnMask = 0;
+}
+
+const uint16_t* CoopAvatar_TexNow(int32_t index) {
+    if (Avatar_ShowsTalk(index)) {
+        sTalkDrawnMask |= 1u << index;
+        return sTalkTex[index];
+    }
+    return CoopAvatar_Tex(index);
+}
+
+bool CoopAvatar_TalkShown(int32_t index) {
+    return Avatar_ShowsTalk(index);
+}
+
+uint32_t CoopAvatar_TalkDrawn(void) {
+    return sTalkDrawnMask;
 }

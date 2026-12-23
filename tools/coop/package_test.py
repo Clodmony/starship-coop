@@ -93,14 +93,16 @@ def clean():
         return f"step outputs wrong: {outputs.read_text(encoding='utf-8')}"
     if any(Path(n).name in {Path(d).name for d in DECOYS} - {ARCHIVE} for n in names):
         return f"a decoy went in: {names}"
-    missing = {"config.yml", "README.txt", "gamecontrollerdb.txt", "relay-server.py", "open-net-server.py", "update.py",
-               "version.txt", ARCHIVE} - set(names)
+    missing = {"config.yml", "README.txt", "gamecontrollerdb.txt", "relay-server.py", "open-net-server.py",
+               "accounts-server.py", "update.py", "version.txt", ARCHIVE} - set(names)
     if missing or not any(n.startswith("assets/") for n in names):
         return f"missing from the package: {sorted(missing)}, {len(names)} files"
     if (folder / ARCHIVE).read_bytes() == b"decoy":
         return "the build folder's starship.o2r went in"
     if (folder / "open-net-server.py").read_bytes() != (ROOT / "tools" / "coop" / "open_net_server.py").read_bytes():
         return "open-net-server.py is not the helper from tools/coop"
+    if (folder / "accounts-server.py").read_bytes() != (ROOT / "tools" / "coop" / "accounts_server.py").read_bytes():
+        return "accounts-server.py is not the helper from tools/coop"
     if "RELEASE-NOTES.txt" in names:
         return "a test build must not get RELEASE-NOTES.txt"
     if (folder / "version.txt").read_text(encoding="utf-8") != f"build_id={BUILD_ID}\nrelease_tag=\nplatform={SYSTEM}-x64\n":
@@ -108,9 +110,10 @@ def clean():
     readme = (folder / "README.txt").read_text(encoding="utf-8")
     if ("update.py" not in readme or "https://github.com/Clodmony/starship-coop/releases" not in readme
             or "Close the game" not in readme or "--force" not in readme or "Check for updates" not in readme
-            or "Co-op window" not in readme or "open-net-server.py" not in readme or "36100" not in readme):
+            or "Co-op window" not in readme or "open-net-server.py" not in readme or "36100" not in readme
+            or "accounts-server.py" not in readme or "36101" not in readme):
         return ("the README has no update instructions, in-game update instructions, close-game note, --force note, "
-                "releases link or Open Net server helper note")
+                "releases link, Open Net server helper note or account server helper note")
     return None
 
 

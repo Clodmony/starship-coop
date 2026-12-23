@@ -9,6 +9,7 @@
 #include "sf64audio_provisional.h"
 #include "port/coop/game/balance.h" // COOP: the co-op balance choice travels in the level start values
 #include "port/coop/game/modes.h" // COOP: the game mode travels in the level start values
+#include "port/coop/game/rules.h"  // COOP: shared lives, life count and friendly fire travel in the level start values
 #include "port/coop/game/score.h"
 #include "port/coop/log/coop_log.h"
 #include "port/coop/test/audio_trace.h"
@@ -95,7 +96,10 @@ extern f32 D_MA_801BE250[40];
     X(gMissionStatus, u8)               \
     X(gLeveLClearStatus, u8)            \
     X(gCoopGameMode, s32)               \
-    X(gCoopBalance, s32)
+    X(gCoopBalance, s32)                \
+    X(gCoopSharedLives, s32)            \
+    X(gCoopLives, s32)                  \
+    X(gCoopFriendlyFire, s32)
 
 // Behind those values: one that says whether the level starts at a checkpoint, and the checkpoint. The game saves
 // these when a checkpoint is reached and reads them at the level's setup after a death (Player_Setup,
@@ -191,6 +195,9 @@ static void LevelStart_Fill(CoopLevelStart* out, uint8_t level, uint8_t phase, b
                 out->values[n++] = 1;
             } else if (newLevel && (sRows[r].data == (void*) &gHitCount)) {
                 out->values[n++] = 0;
+            } else if (newLevel && (sRows[r].data == (void*) gLifeCount) && (i > 0) && !CoopRules_SharedLives()) {
+                // Separate lives: each human starts with the configured count, or the base game's 2 by default.
+                out->values[n++] = (CoopRules_Lives() > 0) ? CoopRules_Lives() : 2;
             } else if (newLevel && (sRows[r].data == (void*) gLaserStrength) && (i > 0)) {
                 out->values[n++] = LASERS_SINGLE;
             } else if (newLevel && (sRows[r].data == (void*) gBombCount) && (i > 0)) {

@@ -10,6 +10,7 @@
 #include <string>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include "port/coop/test/test_pad.h"
 
@@ -21,6 +22,10 @@ struct Item {
     ImVec2 center;
     int frame;
     bool focused;
+    bool visible;
+    ImVec2 clipMin;
+    ImVec2 clipMax;
+    bool popup;
 };
 
 struct Text {
@@ -30,7 +35,7 @@ struct Text {
 
 // One step per frame: ImGui takes a press only on something the mouse already hovers, and typed characters need a
 // frame or two to reach the focused field before the next command clicks something.
-enum class Step { None, Press, Release, Type, Wait, KeyDown, KeyUp, GamepadUp };
+enum class Step { None, Press, Release, Type, Wait, KeyDown, KeyUp, GamepadUp, Scroll, Verify };
 
 bool sActive;
 std::string sCommandFile;
@@ -54,6 +59,11 @@ ImGuiKey sKey;
 bool sKeyIsPad;
 bool sHasPad;
 std::string sGameButton;
+std::string sScrollTarget;
+std::string sClickTarget;
+ImVec2 sLastCenter;
+int sScrollFrames;
+int sVerifyFrames;
 
 void Append(const std::string& file, const std::string& line) {
     if (FILE* f = fopen(file.c_str(), "a")) {
@@ -94,6 +104,27 @@ bool On_Screen(int drawn) {
     return drawn >= ImGui::GetFrameCount() - 1;
 }
 
+// A widget is reachable when it is visible, inside its window's clip rect and inside the main viewport, with a small
+// margin so a control cut by the clip edge is scrolled fully into view before the click.
+bool Item_In_View(const Item& target) {
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float maxX = vp->Pos.x + vp->Size.x;
+    const float maxY = vp->Pos.y + vp->Size.y;
+    const float margin = 6.0f;
+
+    // A popup that reaches past the main viewport is moved to a platform window by multi-viewport, where the test
+    // mouse does not reach it and the click closes it without choosing. Keep the whole popup inside the viewport.
+    if (target.popup && ((target.clipMin.x < vp->Pos.x + margin) || (target.clipMax.x > maxX - margin) ||
+                         (target.clipMin.y < vp->Pos.y + margin) || (target.clipMax.y > maxY - margin))) {
+        return false;
+    }
+    return target.visible && target.center.x >= target.clipMin.x + margin &&
+           target.center.x <= target.clipMax.x - margin && target.center.y >= target.clipMin.y + margin &&
+           target.center.y <= target.clipMax.y - margin && target.center.x >= vp->Pos.x + margin &&
+           target.center.x <= maxX - margin && target.center.y >= vp->Pos.y + margin &&
+           target.center.y <= maxY - margin;
+}
+
 void Start_Click(const std::string& id) {
     auto item = sItems.find(id);
 
@@ -102,9 +133,20 @@ void Start_Click(const std::string& id) {
         sTyping.clear();
         return;
     }
-    sCursor = item->second.center;
+    const Item& target = item->second;
+
+    sClickTarget = id;
+    sLastCenter = target.center;
+    sCursor = target.center;
     sHasCursor = true;
-    sStep = Step::Press;
+    sScrollFrames = 0;
+    sVerifyFrames = 0;
+    if (!Item_In_View(target)) {
+        sScrollTarget = id;
+        sStep = Step::Scroll;
+        return;
+    }
+    sStep = Step::Verify;
 }
 
 bool Key_From_Name(const std::string& name, ImGuiKey* out) {
@@ -287,6 +329,68 @@ void CoopMenuDriver_Frame(void) {
                 sStep = Step::None;
             }
             break;
+        case Step::Scroll: {
+            auto item = sItems.find(sScrollTarget);
+            bool ready = false;
+
+            if (item != sItems.end() && On_Screen(item->second.frame)) {
+                ready = Item_In_View(item->second);
+            }
+            if (ready) {
+                // Wait for the view to stop moving: a clamped scroll or a closing panel can move widgets a frame later.
+                sScrollTarget.clear();
+                sVerifyFrames = 0;
+                sStep = Step::Verify;
+            } else if (++sScrollFrames > 120) {
+                char detail[256] = "";
+                const ImGuiViewport* vp = ImGui::GetMainViewport();
+
+                if (item != sItems.end()) {
+                    const Item& t = item->second;
+                    snprintf(detail, sizeof(detail),
+                             " (visible %d, center %.1f/%.1f, clip %.1f/%.1f..%.1f/%.1f, viewport %.1f/%.1f..%.1f/%.1f, on screen %d)",
+                             t.visible ? 1 : 0, t.center.x, t.center.y, t.clipMin.x, t.clipMin.y, t.clipMax.x,
+                             t.clipMax.y, vp->Pos.x, vp->Pos.y, vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y,
+                             On_Screen(t.frame) ? 1 : 0);
+                }
+                Write_Line("error could not scroll to widget " + sScrollTarget + detail + "\n");
+                sScrollTarget.clear();
+                sClickTarget.clear();
+                sStep = Step::None;
+            }
+            break;
+        }
+        case Step::Verify: {
+            auto item = sItems.find(sClickTarget);
+            const float dx = (item != sItems.end()) ? item->second.center.x - sLastCenter.x : 0.0f;
+            const float dy = (item != sItems.end()) ? item->second.center.y - sLastCenter.y : 0.0f;
+
+            if (++sScrollFrames > 240) {
+                Write_Line("error could not settle widget " + sClickTarget + "\n");
+                sClickTarget.clear();
+                sStep = Step::None;
+            } else if (item == sItems.end() || !On_Screen(item->second.frame)) {
+                sClickTarget.clear();
+                sStep = Step::None;
+            } else if (!Item_In_View(item->second)) {
+                sScrollTarget = sClickTarget;
+                sStep = Step::Scroll;
+            } else if ((dx > 0.01f) || (dx < -0.01f) || (dy > 0.01f) || (dy < -0.01f)) {
+                sLastCenter = item->second.center;
+                sCursor = item->second.center;
+                sHasCursor = true;
+                sVerifyFrames = 0;
+            } else if (++sVerifyFrames >= 2) {
+                sCursor = item->second.center;
+                sHasCursor = true;
+                sClickTarget.clear();
+                sStep = Step::Press;
+            } else {
+                sCursor = item->second.center;
+                sHasCursor = true;
+            }
+            break;
+        }
     }
     Write_State();
 }
@@ -316,8 +420,34 @@ void CoopMenuDriver_Item(const char* id, const char* label, bool enabled) {
     }
     min = ImGui::GetItemRectMin();
     max = ImGui::GetItemRectMax();
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    const ImRect clip = window->ClipRect;
+
     sItems[id] = { label, enabled, ImVec2((min.x + max.x) / 2, (min.y + max.y) / 2), ImGui::GetFrameCount(),
-                   ImGui::IsItemFocused() || ImGui::IsItemActive() };
+                   ImGui::IsItemFocused() || ImGui::IsItemActive(), ImGui::IsItemVisible(), clip.Min, clip.Max,
+                   (window->Flags & ImGuiWindowFlags_Popup) != 0 };
+    if (!sScrollTarget.empty() && (sScrollTarget == id)) {
+        if ((window->Flags & ImGuiWindowFlags_Popup) && (window->ParentWindow != nullptr)) {
+            // A combo popup cannot scroll and keeps its place below the combo: move the window that holds the combo
+            // so the popup stays inside the main viewport. With multi-viewport on, ImGui lets popups use the whole
+            // monitor, so one near the window's bottom edge opens below it.
+            const ImGuiViewport* vp = ImGui::GetMainViewport();
+            const float margin = 6.0f;
+            const float minY = vp->Pos.y + margin;
+            const float maxY = vp->Pos.y + vp->Size.y - margin;
+            float delta = 0.0f;
+
+            if (clip.Max.y > maxY) {
+                delta = clip.Max.y - maxY;
+            } else if (clip.Min.y < minY) {
+                delta = clip.Min.y - minY;
+            }
+            if (delta != 0.0f) {
+                ImGui::SetScrollY(window->ParentWindow, window->ParentWindow->Scroll.y + delta);
+            }
+        }
+        ImGui::SetScrollHereY(0.5f);
+    }
 }
 
 void CoopMenuDriver_Text(const char* id, const char* text) {

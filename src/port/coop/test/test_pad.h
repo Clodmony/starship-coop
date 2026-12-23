@@ -13,6 +13,10 @@
 // (src/port/Engine.cpp), libultraship's port 0, sNextController, Controller_UpdateInput. It reaches gControllerHold[0]
 // two frames later (docs/coop/NOTES.md, 2026-11-06, #68). No real device can reach ports 1 to 3 on a fresh config, so a
 // step on one of those is written to sNextController and shows up one frame later.
+//
+// With SF64_COOP_TEST_VPAD=1 and no SF64_COOP_TEST_PAD, a virtual gamepad at rest is attached on the first frame and no
+// port is written: the game sees one connected SDL gamepad, for the split-screen pad hand-out (split_pads.cpp). A
+// menu_driver "gamepad" command still presses its buttons.
 
 #include <stdbool.h>
 

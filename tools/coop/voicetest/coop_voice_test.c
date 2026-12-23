@@ -1,7 +1,8 @@
 // Tests the pure part of proximity voice chat without SDL or a game: the VOICE and VOICE_PRIVATE packet layouts,
 // IMA ADPCM compression, the silence gate, beep, the private radio target, relay, routing with a fake session and
 // transport, packet sequence continuity, key-state rules, the distance gain, the jitter buffer (voice_protocol.c,
-// voice_route.c) and the radio voice filter (voice_filter.c). tools/coop/voice_test.py compiles and runs this file.
+// voice_route.c) and the in-game comms voice filter (voice_filter.c). tools/coop/voice_test.py compiles and runs this
+// file.
 
 #include <math.h>
 #include <stdio.h>
@@ -864,6 +865,9 @@ static void TestRadio(void) {
     CoopVoice_RadioInit(&a);
     Check(a.highPassZ1 == 0.0f && a.highPassZ2 == 0.0f && a.lowPassZ1 == 0.0f && a.lowPassZ2 == 0.0f,
           "radio init clears state");
+    Check(a.presenceZ1 == 0.0f && a.presenceZ2 == 0.0f && a.envelope == 0.0f && a.held == 0.0f && a.holdCount == 0u,
+          "comms filter init clears presence, envelope and hold state");
+    Check(a.noiseState != 0u, "comms filter init seeds deterministic static");
     CoopVoice_RadioFrame(NULL, buf, COOP_VOICE_FRAME_SAMPLES);
     CoopVoice_RadioInit(&a);
     CoopVoice_RadioFrame(&a, NULL, COOP_VOICE_FRAME_SAMPLES);
@@ -901,7 +905,48 @@ static void TestRadio(void) {
     rms7k = FilteredRms(&a, 7000.0f, ampOther, 50);
     Check(rms7k < 0.3f * rms1k, "radio cuts 7 kHz");
 
-    // Soft saturation: loud input is compressed near 0.9 of full scale and never wraps, quiet input is not clipped.
+    // In-game comms character: 8 kHz sample-and-hold gives identical pairs, and 5-bit-style quantisation limits the
+    // number of output levels. A 1 kHz voice-band tone still has plenty of levels, so speech stays clear.
+    {
+        CoopVoiceRadio q;
+        int levels[512];
+        int levelCount = 0;
+        int pairOk = 1;
+
+        CoopVoice_RadioInit(&q);
+        for (frames = 0; frames < 20; frames++) {
+            for (i = 0; i < COOP_VOICE_FRAME_SAMPLES; i++) {
+                int index = frames * COOP_VOICE_FRAME_SAMPLES + i;
+                float v = 9000.0f * sinf(2.0f * 3.14159265358979323846f * 1000.0f * (float) index /
+                                         (float) COOP_VOICE_RATE);
+
+                buf[i] = (int16_t) lrintf(v);
+            }
+            CoopVoice_RadioFrame(&q, buf, COOP_VOICE_FRAME_SAMPLES);
+        }
+        for (i = 0; i < COOP_VOICE_FRAME_SAMPLES; i += 2) {
+            int j;
+            int seen = 0;
+
+            if (buf[i] != buf[i + 1]) {
+                pairOk = 0;
+            }
+            for (j = 0; j < levelCount; j++) {
+                if (levels[j] == buf[i]) {
+                    seen = 1;
+                    break;
+                }
+            }
+            if (!seen && (levelCount < (int) (sizeof(levels) / sizeof(levels[0])))) {
+                levels[levelCount++] = buf[i];
+            }
+        }
+        Check(pairOk, "comms filter sample-and-hold makes identical sample pairs");
+        Check((levelCount >= 8) && (levelCount <= 48), "comms filter bit-crush limits output levels");
+        Check(buf[10] != 0 || buf[20] != 0 || buf[40] != 0, "comms filter keeps a voice-band tone");
+    }
+
+    // Soft saturation: loud input is compressed near 0.86 of full scale and never wraps, quiet input is not clipped.
     CoopVoice_RadioInit(&a);
     for (frames = 0; frames < 50; frames++) {
         for (i = 0; i < COOP_VOICE_FRAME_SAMPLES; i++) {

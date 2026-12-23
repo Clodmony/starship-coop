@@ -1,6 +1,6 @@
 // Co-op session: handshake (WP-21), characters (WP-34), level start (WP-24) and the session's save (decision 0009 item
 // 8), the players' names (#258), the players' pictures and the recovery of a session. Messages and their layout:
-// docs/coop/PROTOCOL.md, ids 0x0010-0x001C (0x001B: players' pictures, 0x001C: ship colors).
+// docs/coop/PROTOCOL.md, ids 0x0010-0x001C (0x001B: players' pictures, 0x001C: ship colors and ship models).
 //
 // Host, per peer: WAIT_HELLO from the transport's CONNECTED, then JOINED or REFUSED. A refused peer stays until the
 // refusal is acknowledged, the client goes, or COOP_SESSION_REFUSE_LINGER_MS pass; the transport's disconnect drops
@@ -29,6 +29,66 @@
 #include "port/coop/log/coop_log.h"
 #include "port/coop/net/protocol.h"
 
+// SESSION_ROOM: the fixed wire layout of CoopRoomInfo (session.h, COOP_SESSION_ROOM_SIZE). Names are written NUL-padded
+// and must hold a NUL inside their field.
+static uint16_t RoomInfo_Write(const CoopRoomInfo* info, uint8_t* out) {
+    memset(out, 0, COOP_SESSION_ROOM_SIZE);
+    out[0] = info->balance ? 1u : 0u;
+    out[1] = info->sharedLives ? 1u : 0u;
+    out[2] = info->lives;
+    out[3] = info->friendlyFire;
+    out[4] = info->maxPlayers;
+    out[5] = info->lateJoin ? 1u : 0u;
+    out[6] = info->readyCheck ? 1u : 0u;
+    out[7] = info->mode;
+    out[8] = info->level;
+    out[9] = info->countdown;
+    snprintf((char*) out + 10, COOP_ROOM_MODE_NAME, "%s", info->modeName);
+    snprintf((char*) out + 10 + COOP_ROOM_MODE_NAME, COOP_ROOM_LEVEL_NAME, "%s", info->levelName);
+    return COOP_SESSION_ROOM_SIZE;
+}
+
+// True if data is a room info this build can read: the size, every value in range, and both names closed and plain
+// printable ASCII.
+static bool RoomInfo_Valid(const uint8_t* data, uint16_t size) {
+    int i;
+
+    if (size != COOP_SESSION_ROOM_SIZE) {
+        return false;
+    }
+    if ((data[0] > 1) || (data[1] > 1) || (data[2] > 9) || (data[3] > 2) || (data[4] < COOP_SESSION_MIN_PLAYERS) ||
+        (data[4] > COOP_SESSION_PLAYERS) || (data[5] > 1) || (data[6] > 1) || (data[9] > 3)) {
+        return false;
+    }
+    if ((data[10 + COOP_ROOM_MODE_NAME - 1] != '\0') ||
+        (data[10 + COOP_ROOM_MODE_NAME + COOP_ROOM_LEVEL_NAME - 1] != '\0')) {
+        return false;
+    }
+    for (i = 10; i < COOP_SESSION_ROOM_SIZE; i++) {
+        if ((data[i] != '\0') && ((data[i] < 0x20) || (data[i] > 0x7E))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void RoomInfo_Read(const uint8_t* data, CoopRoomInfo* out) {
+    memset(out, 0, sizeof(*out));
+    out->valid = true;
+    out->balance = data[0];
+    out->sharedLives = data[1];
+    out->lives = data[2];
+    out->friendlyFire = data[3];
+    out->maxPlayers = data[4];
+    out->lateJoin = data[5];
+    out->readyCheck = data[6];
+    out->mode = data[7];
+    out->level = data[8];
+    out->countdown = data[9];
+    snprintf(out->modeName, sizeof(out->modeName), "%s", (const char*) data + 10);
+    snprintf(out->levelName, sizeof(out->levelName), "%s", (const char*) data + 10 + COOP_ROOM_MODE_NAME);
+}
+
 typedef enum {
     PEER_FREE,
     PEER_WAIT_HELLO,
@@ -53,7 +113,7 @@ typedef struct {
     bool saveDue;        // owed the session's save, which goes ahead of the level start
     bool levelDue;       // owed the level start
     bool namesDue;       // owed the names: they changed since it last got them (#258)
-    bool shipsDue;       // owed the ship colors: they changed since it last got them
+    bool shipsDue;       // owed the ship colors and ship models: one changed since it last got them
     bool recoverDue;     // owed SESSION_RECOVER, which goes ahead of the save
     bool avatarDue[COOP_SESSION_PLAYERS]; // owed this slot's picture, or its clear
     uint8_t avatarSend;                   // 0 none, else slot + 1 whose picture is being sent to this peer
@@ -62,6 +122,7 @@ typedef struct {
     uint8_t avatarRecvChunk;               // host: chunks of avatarRecv received so far
     uint8_t avatarRecvPlayer;              // host: the slot the current incoming picture is for
     bool readyDue;                         // owed the room state (ready flags and split-screen pairs)
+    bool roomInfoDue;                      // owed the room info (rules, mode, start level, countdown)
     bool roomShared;                       // host: the last room state sent was not a clear (so a clear is owed)
     uint8_t seats[2];                      // host: the player slots this client owns (first, then second)
     uint8_t seatCount;                     // host: 1, or 2 for a split-screen pair client
@@ -132,9 +193,18 @@ struct CoopSession {
     uint8_t ownReady; // client: what this game wants its seats to be
     uint8_t sentReady; // client: what the host last got
     bool readyCheck; // host: a start waits for every player's ready flag; clients learn it from the room state
-    CoopSessionShips ships; // host: every slot's scheme; client: what the host last sent, own slot at once
+    CoopRoomInfo roomInfo; // host: the room info shared with clients; client: what the host last sent
+    CoopSessionShips ships; // host: every slot's scheme and accent; client: what the host last sent, own slots at once
     uint8_t ownShip[2];     // follow-up item 11: one scheme per local seat
     uint8_t sentShip[2];    // client: the scheme the host holds for us, per local seat, as far as we know
+    uint8_t ownAccent[2];   // two-color vehicles: one accent choice per local seat
+    uint8_t sentAccent[2];  // client: the accent the host holds for us, per local seat, as far as we know
+    uint8_t ownCustom[2][3];        // full color picker: custom primary RGB per local seat
+    uint8_t ownAccentCustom[2][3];  // full color picker: custom accent RGB per local seat
+    uint8_t sentCustom[2][3];       // client: custom primary RGB the host holds for us
+    uint8_t sentAccentCustom[2][3]; // client: custom accent RGB the host holds for us
+    uint8_t ownModel[2];            // ship models: one model id per local seat (COOP_SHIP_MODEL_ARWING is 0)
+    uint8_t sentModel[2];           // client: the model id the host holds for us, per local seat, as far as we know
     char joinCode[COOP_SESSION_JOIN_CODE_LEN + 1]; // follow-up item 5: private room join code
     // The session survives (session.h, "Recovery").
     uint64_t id;            // host: set by the owner; client: from the welcome
@@ -996,21 +1066,33 @@ static void Host_ShipsChanged(CoopSession* s) {
     }
 }
 
+static bool AnyRgb(const uint8_t rgb[3]) {
+    return (rgb[0] | rgb[1] | rgb[2]) != 0;
+}
+
 static bool CoopSessionShips_Any(const CoopSessionShips* ships) {
     int i;
 
     for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
-        if (ships->scheme[i] != COOP_SHIP_SCHEME_DEFAULT) {
+        if ((ships->scheme[i] != COOP_SHIP_SCHEME_DEFAULT) || (ships->accent[i] != COOP_SHIP_ACCENT_MATCH) ||
+            (ships->model[i] != COOP_SHIP_MODEL_ARWING) || AnyRgb(ships->custom[i]) || AnyRgb(ships->accentCustom[i])) {
             return true;
         }
     }
     return false;
 }
 
-// A player has left its slot for good: its ship color goes back to Standard.
+// A player has left its slot for good: its ship colors go back to Standard with the accent following it, and its ship
+// model goes back to the Arwing.
 static void Host_ShipClear(CoopSession* s, int player) {
-    if (s->ships.scheme[player] != COOP_SHIP_SCHEME_DEFAULT) {
+    if ((s->ships.scheme[player] != COOP_SHIP_SCHEME_DEFAULT) ||
+        (s->ships.accent[player] != COOP_SHIP_ACCENT_MATCH) || (s->ships.model[player] != COOP_SHIP_MODEL_ARWING) ||
+        AnyRgb(s->ships.custom[player]) || AnyRgb(s->ships.accentCustom[player])) {
         s->ships.scheme[player] = COOP_SHIP_SCHEME_DEFAULT;
+        s->ships.accent[player] = COOP_SHIP_ACCENT_MATCH;
+        s->ships.model[player] = COOP_SHIP_MODEL_ARWING;
+        memset(s->ships.custom[player], 0, 3);
+        memset(s->ships.accentCustom[player], 0, 3);
         Host_ShipsChanged(s);
     }
 }
@@ -1226,6 +1308,130 @@ void CoopSession_SetShip(CoopSession* s, uint8_t scheme) {
     CoopSession_SetSeatShip(s, 0, scheme);
 }
 
+// Two-color vehicles: set one local seat's accent choice. Same flow as CoopSession_SetSeatShip: the host updates slot
+// 0 and owes every client the list; a client shows its own at once and sends it after the welcome.
+void CoopSession_SetSeatShipAccent(CoopSession* s, int local, uint8_t accent) {
+    if ((s == NULL) || (local < 0) || (local >= 2) || (s->isHost && (local != 0))) {
+        return;
+    }
+    if (accent >= COOP_SHIP_ACCENT_COUNT) {
+        accent = COOP_SHIP_ACCENT_MATCH;
+    }
+    if (accent == s->ownAccent[local]) {
+        return;
+    }
+    s->ownAccent[local] = accent;
+    if (s->isHost) {
+        if (s->ships.accent[0] != accent) {
+            s->ships.accent[0] = accent;
+            Host_ShipsChanged(s);
+        }
+        return;
+    }
+    if (s->client == CLIENT_ACTIVE) {
+        int seat = CoopSession_SelfSeat(s, local);
+
+        if (seat >= 0) {
+            s->ships.accent[seat] = accent;
+        }
+    }
+}
+
+void CoopSession_SetShipAccent(CoopSession* s, uint8_t accent) {
+    CoopSession_SetSeatShipAccent(s, 0, accent);
+}
+
+// Full color picker: one local seat's custom primary RGB. Same flow as CoopSession_SetSeatShip.
+void CoopSession_SetSeatShipCustom(CoopSession* s, int local, const uint8_t rgb[3]) {
+    if ((s == NULL) || (rgb == NULL) || (local < 0) || (local >= 2) || (s->isHost && (local != 0))) {
+        return;
+    }
+    if (memcmp(s->ownCustom[local], rgb, 3) == 0) {
+        return;
+    }
+    memcpy(s->ownCustom[local], rgb, 3);
+    if (s->isHost) {
+        if (memcmp(s->ships.custom[0], rgb, 3) != 0) {
+            memcpy(s->ships.custom[0], rgb, 3);
+            Host_ShipsChanged(s);
+        }
+        return;
+    }
+    if (s->client == CLIENT_ACTIVE) {
+        int seat = CoopSession_SelfSeat(s, local);
+
+        if (seat >= 0) {
+            memcpy(s->ships.custom[seat], rgb, 3);
+        }
+    }
+}
+
+void CoopSession_SetShipCustom(CoopSession* s, const uint8_t rgb[3]) {
+    CoopSession_SetSeatShipCustom(s, 0, rgb);
+}
+
+void CoopSession_SetSeatShipAccentCustom(CoopSession* s, int local, const uint8_t rgb[3]) {
+    if ((s == NULL) || (rgb == NULL) || (local < 0) || (local >= 2) || (s->isHost && (local != 0))) {
+        return;
+    }
+    if (memcmp(s->ownAccentCustom[local], rgb, 3) == 0) {
+        return;
+    }
+    memcpy(s->ownAccentCustom[local], rgb, 3);
+    if (s->isHost) {
+        if (memcmp(s->ships.accentCustom[0], rgb, 3) != 0) {
+            memcpy(s->ships.accentCustom[0], rgb, 3);
+            Host_ShipsChanged(s);
+        }
+        return;
+    }
+    if (s->client == CLIENT_ACTIVE) {
+        int seat = CoopSession_SelfSeat(s, local);
+
+        if (seat >= 0) {
+            memcpy(s->ships.accentCustom[seat], rgb, 3);
+        }
+    }
+}
+
+void CoopSession_SetShipAccentCustom(CoopSession* s, const uint8_t rgb[3]) {
+    CoopSession_SetSeatShipAccentCustom(s, 0, rgb);
+}
+
+// Ship models: set one local seat's ship model id. Same flow as CoopSession_SetSeatShip: the host updates slot 0 and
+// owes every client the list; a client shows its own at once and sends it after the welcome. A value that is no model
+// becomes the Arwing (0).
+void CoopSession_SetSeatShipModel(CoopSession* s, int local, uint8_t model) {
+    if ((s == NULL) || (local < 0) || (local >= 2) || (s->isHost && (local != 0))) {
+        return;
+    }
+    if (model >= COOP_SHIP_MODEL_COUNT) {
+        model = COOP_SHIP_MODEL_ARWING;
+    }
+    if (model == s->ownModel[local]) {
+        return;
+    }
+    s->ownModel[local] = model;
+    if (s->isHost) {
+        if (s->ships.model[0] != model) {
+            s->ships.model[0] = model;
+            Host_ShipsChanged(s);
+        }
+        return;
+    }
+    if (s->client == CLIENT_ACTIVE) {
+        int seat = CoopSession_SelfSeat(s, local);
+
+        if (seat >= 0) {
+            s->ships.model[seat] = model;
+        }
+    }
+}
+
+void CoopSession_SetShipModel(CoopSession* s, uint8_t model) {
+    CoopSession_SetSeatShipModel(s, 0, model);
+}
+
 const CoopSessionShips* CoopSession_Ships(const CoopSession* s) {
     return &s->ships;
 }
@@ -1280,6 +1486,50 @@ bool CoopSession_ReadyCheck(const CoopSession* s) {
     return (s != NULL) && s->readyCheck;
 }
 
+bool CoopSession_SetRoomInfo(CoopSession* s, const CoopRoomInfo* info) {
+    CoopRoomInfo clean;
+    int i;
+
+    if ((s == NULL) || !s->isHost || (info == NULL)) {
+        return false;
+    }
+    memset(&clean, 0, sizeof(clean));
+    clean.valid = true;
+    clean.balance = info->balance ? 1u : 0u;
+    clean.sharedLives = info->sharedLives ? 1u : 0u;
+    clean.lives = (info->lives <= 9) ? info->lives : 0u;
+    clean.friendlyFire = (info->friendlyFire <= 2) ? info->friendlyFire : 0u;
+    clean.maxPlayers = ((info->maxPlayers >= COOP_SESSION_MIN_PLAYERS) && (info->maxPlayers <= COOP_SESSION_PLAYERS))
+                           ? info->maxPlayers
+                           : (uint8_t) COOP_SESSION_PLAYERS;
+    clean.lateJoin = info->lateJoin ? 1u : 0u;
+    clean.readyCheck = info->readyCheck ? 1u : 0u;
+    clean.mode = info->mode;
+    clean.level = info->level;
+    clean.countdown = (info->countdown <= 3) ? info->countdown : 0u;
+    snprintf(clean.modeName, sizeof(clean.modeName), "%s", info->modeName);
+    snprintf(clean.levelName, sizeof(clean.levelName), "%s", info->levelName);
+    // Every field is one byte or a char array, so the zeroed struct and the stored copy compare as bytes.
+    if (s->roomInfo.valid && (memcmp(&s->roomInfo, &clean, sizeof(clean)) == 0)) {
+        return true;
+    }
+    s->roomInfo = clean;
+    for (i = 0; i < COOP_NET_MAX_PEERS; i++) {
+        if (s->peers[i].state == PEER_JOINED) {
+            s->peers[i].roomInfoDue = true;
+        }
+    }
+    return true;
+}
+
+bool CoopSession_RoomInfo(const CoopSession* s, CoopRoomInfo* out) {
+    if ((s == NULL) || (out == NULL) || !s->roomInfo.valid) {
+        return false;
+    }
+    *out = s->roomInfo;
+    return true;
+}
+
 static bool Host_RosterEvent(CoopSession* s, CoopSessionEvent* ev) {
     if (!s->rosterEvent) {
         return false;
@@ -1324,8 +1574,22 @@ static void Host_SendOwed(CoopSession* s) {
             }
         }
         if (p->shipsDue) {
-            memcpy(s->buffer, s->ships.scheme, COOP_SESSION_PLAYERS);
-            if (s->t->ops->send(s->t, i, COOP_MSG_SESSION_SHIP, s->buffer, COOP_SESSION_PLAYERS,
+            uint8_t* at = s->buffer;
+            int k;
+
+            memcpy(at, s->ships.scheme, COOP_SESSION_PLAYERS);
+            at += COOP_SESSION_PLAYERS;
+            memcpy(at, s->ships.accent, COOP_SESSION_PLAYERS);
+            at += COOP_SESSION_PLAYERS;
+            memcpy(at, s->ships.model, COOP_SESSION_PLAYERS);
+            at += COOP_SESSION_PLAYERS;
+            for (k = 0; k < COOP_SESSION_PLAYERS; k++) {
+                memcpy(at, s->ships.custom[k], 3);
+                at += 3;
+                memcpy(at, s->ships.accentCustom[k], 3);
+                at += 3;
+            }
+            if (s->t->ops->send(s->t, i, COOP_MSG_SESSION_SHIP, s->buffer, COOP_SESSION_SHIP_LIST_SIZE,
                                 COOP_NET_RELIABLE)) {
                 p->shipsDue = false;
             }
@@ -1356,6 +1620,13 @@ static void Host_SendOwed(CoopSession* s) {
                     p->readyDue = false;
                     p->roomShared = wanted;
                 }
+            }
+        }
+        if (p->roomInfoDue && s->roomInfo.valid) {
+            uint16_t size = RoomInfo_Write(&s->roomInfo, s->buffer);
+
+            if (s->t->ops->send(s->t, i, COOP_MSG_SESSION_ROOM, s->buffer, size, COOP_NET_RELIABLE)) {
+                p->roomInfoDue = false;
             }
         }
         if (p->recoverDue) {
@@ -1970,6 +2241,7 @@ static void Host_Hello(CoopSession* s, int peer, const CoopNetEvent* net, uint32
         p->seatCount = 0;
         p->namesDue = PlayerNames_Any(&s->names);
         p->shipsDue = CoopSessionShips_Any(&s->ships);
+        p->roomInfoDue = s->roomInfo.valid;
         Host_AvatarsTo(s, peer);
         Host_RoomChanged(s);
         Host_RosterChanged(s);
@@ -2022,6 +2294,7 @@ static void Host_Hello(CoopSession* s, int peer, const CoopNetEvent* net, uint32
     }
     Host_AvatarsTo(s, peer);                 // nor any pictures: it is owed every picture there is
     Host_RoomChanged(s);
+    p->roomInfoDue = s->roomInfo.valid;
     Host_RosterChanged(s);
     if (late) {
         // The level starts again for everyone; the new player takes the new save and level start without a RECOVER.
@@ -2141,21 +2414,29 @@ bad:
     return true;
 }
 
-// A client's own ship color, for one slot it owns (follow-up item 11: each seat has its own scheme). One for a slot
-// it does not own or a scheme there is not means a broken peer, as a pick it cannot have sent does. True if ev was
-// filled in.
+// A client's own ship color and ship model, for one slot it owns (follow-up item 11: each seat has its own scheme).
+// One for a slot it does not own, a scheme or accent there is not, or a ship model there is not means a broken peer, as
+// a pick it cannot have sent does. True if ev was filled in.
 static bool Host_PlayerShip(CoopSession* s, int peer, const CoopNetEvent* net, CoopSessionEvent* ev) {
     int seat;
 
-    if (net->size != 2 || !Host_PeerOwnsSeat(s, peer, net->data[0]) || net->data[1] >= COOP_SHIP_SCHEME_COUNT) {
+    if (net->size != COOP_SESSION_SHIP_ONE_SIZE || !Host_PeerOwnsSeat(s, peer, net->data[0]) ||
+        net->data[1] >= COOP_SHIP_SCHEME_COUNT || net->data[2] >= COOP_SHIP_ACCENT_COUNT ||
+        net->data[3] >= COOP_SHIP_MODEL_COUNT) {
         s->t->ops->disconnect(s->t, peer);
         s->peers[peer].state = PEER_FREE;
         Host_Left(s, peer, COOP_SESSION_END_BAD_MESSAGE, ev);
         return true;
     }
     seat = net->data[0];
-    if (s->ships.scheme[seat] != net->data[1]) {
+    if ((s->ships.scheme[seat] != net->data[1]) || (s->ships.accent[seat] != net->data[2]) ||
+        (s->ships.model[seat] != net->data[3]) || (memcmp(s->ships.custom[seat], net->data + 4, 3) != 0) ||
+        (memcmp(s->ships.accentCustom[seat], net->data + 7, 3) != 0)) {
         s->ships.scheme[seat] = net->data[1];
+        s->ships.accent[seat] = net->data[2];
+        s->ships.model[seat] = net->data[3];
+        memcpy(s->ships.custom[seat], net->data + 4, 3);
+        memcpy(s->ships.accentCustom[seat], net->data + 7, 3);
         Host_ShipsChanged(s);
     }
     return false;
@@ -2639,46 +2920,71 @@ static bool Client_PlayerNames(CoopSession* s, const CoopNetEvent* net, CoopSess
     return false;
 }
 
-// The host's list of ship colors: one byte per player slot. A bad size or scheme ends the session. True if ev was
-// filled in.
+// The host's list of ship colors and ship models: one byte per player slot of scheme, then of accent, then of ship
+// model, then six RGB bytes per player (custom primary and custom accent). A bad size, scheme, accent or ship model
+// ends the session. True if ev was filled in.
 static bool Client_SessionShips(CoopSession* s, const CoopNetEvent* net, CoopSessionEvent* ev) {
     int i;
+    const uint8_t* at;
 
-    if (net->size != COOP_SESSION_PLAYERS) {
+    if (net->size != COOP_SESSION_SHIP_LIST_SIZE) {
         Client_Broken(s, ev);
         return true;
     }
     for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
-        if (net->data[i] >= COOP_SHIP_SCHEME_COUNT) {
+        if ((net->data[i] >= COOP_SHIP_SCHEME_COUNT) || (net->data[COOP_SESSION_PLAYERS + i] >= COOP_SHIP_ACCENT_COUNT) ||
+            (net->data[COOP_SESSION_PLAYERS * 2 + i] >= COOP_SHIP_MODEL_COUNT)) {
             Client_Broken(s, ev);
             return true;
         }
     }
     memcpy(s->ships.scheme, net->data, COOP_SESSION_PLAYERS);
+    memcpy(s->ships.accent, net->data + COOP_SESSION_PLAYERS, COOP_SESSION_PLAYERS);
+    memcpy(s->ships.model, net->data + COOP_SESSION_PLAYERS * 2, COOP_SESSION_PLAYERS);
+    at = net->data + (COOP_SESSION_PLAYERS * 3);
+    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        memcpy(s->ships.custom[i], at, 3);
+        memcpy(s->ships.accentCustom[i], at + 3, 3);
+        at += 6;
+    }
     if (s->client == CLIENT_ACTIVE) {
         int k;
 
         for (k = 0; k < (int) s->selfCount; k++) {
             s->ships.scheme[s->selfSeats[k]] = s->ownShip[k]; // our own pick stays shown while the host catches up
+            s->ships.accent[s->selfSeats[k]] = s->ownAccent[k];
+            s->ships.model[s->selfSeats[k]] = s->ownModel[k];
+            memcpy(s->ships.custom[s->selfSeats[k]], s->ownCustom[k], 3);
+            memcpy(s->ships.accentCustom[s->selfSeats[k]], s->ownAccentCustom[k], 3);
         }
     }
     return false;
 }
 
-// Our own ship colors, per local seat, owed to the host from the welcome on while one differs from what the host
-// holds for us, which starts as Standard; a full window keeps it owed. One seat per poll.
+// Our own ship colors and ship model, per local seat, owed to the host from the welcome on while one differs from what
+// the host holds for us, which starts as Standard and the Arwing; a full window keeps it owed. One seat per poll.
 static void Client_SendShip(CoopSession* s) {
-    uint8_t data[2];
+    uint8_t data[COOP_SESSION_SHIP_ONE_SIZE];
     int local;
 
     for (local = 0; local < (int) s->selfCount && local < 2; local++) {
-        if (s->ownShip[local] == s->sentShip[local]) {
+        if ((s->ownShip[local] == s->sentShip[local]) && (s->ownAccent[local] == s->sentAccent[local]) &&
+            (s->ownModel[local] == s->sentModel[local]) && (memcmp(s->ownCustom[local], s->sentCustom[local], 3) == 0) &&
+            (memcmp(s->ownAccentCustom[local], s->sentAccentCustom[local], 3) == 0)) {
             continue;
         }
         data[0] = s->selfSeats[local];
         data[1] = s->ownShip[local];
+        data[2] = s->ownAccent[local];
+        data[3] = s->ownModel[local];
+        memcpy(data + 4, s->ownCustom[local], 3);
+        memcpy(data + 7, s->ownAccentCustom[local], 3);
         if (s->t->ops->send(s->t, 0, COOP_MSG_SESSION_SHIP, data, sizeof(data), COOP_NET_RELIABLE)) {
             s->sentShip[local] = s->ownShip[local];
+            s->sentAccent[local] = s->ownAccent[local];
+            s->sentModel[local] = s->ownModel[local];
+            memcpy(s->sentCustom[local], s->ownCustom[local], 3);
+            memcpy(s->sentAccentCustom[local], s->ownAccentCustom[local], 3);
         }
         return;
     }
@@ -2755,6 +3061,17 @@ static bool Client_SessionRoom(CoopSession* s, const CoopNetEvent* net, CoopSess
                                                                        : (int8_t) net->data[COOP_SESSION_PLAYERS + i];
     }
     s->readyCheck = net->data[COOP_SESSION_PLAYERS * 2] != 0;
+    return false;
+}
+
+// Room info from the host (SESSION_ROOM): the host's lobby rules, mode, start level and countdown. A bad room info ends
+// the session as a broken host does.
+static bool Client_SessionRoomInfo(CoopSession* s, const CoopNetEvent* net, CoopSessionEvent* ev) {
+    if (!RoomInfo_Valid(net->data, net->size)) {
+        Client_Broken(s, ev);
+        return true;
+    }
+    RoomInfo_Read(net->data, &s->roomInfo);
     return false;
 }
 
@@ -2932,11 +3249,20 @@ static void Client_Answer(CoopSession* s, const CoopNetEvent* net, CoopSessionEv
             }
             s->ready[seat] = s->ownReady;
             s->ships.scheme[seat] = s->ownShip[i];
+            s->ships.accent[seat] = s->ownAccent[i];
+            s->ships.model[seat] = s->ownModel[i];
+            memcpy(s->ships.custom[seat], s->ownCustom[i], 3);
+            memcpy(s->ships.accentCustom[seat], s->ownAccentCustom[i], 3);
         }
         s->sentReady = 0;
-        // Send every local seat's scheme again after each welcome, Standard included (the sentinel differs from all).
-        s->sentShip[0] = COOP_SHIP_SCHEME_COUNT;
-        s->sentShip[1] = COOP_SHIP_SCHEME_COUNT;
+        // Send every local seat's colors and ship model again after each welcome, defaults included (the sentinel
+        // differs from all).
+        s->sentShip[0] = 0xFF;
+        s->sentShip[1] = 0xFF;
+        s->sentAccent[0] = 0xFF;
+        s->sentAccent[1] = 0xFF;
+        s->sentModel[0] = 0xFF;
+        s->sentModel[1] = 0xFF;
         Event_Init(ev, COOP_SESSION_EV_JOINED, 0);
         ev->playerIndex = seat0;
         ev->seatCount = s->selfCount;
@@ -3079,6 +3405,12 @@ static bool Client_Poll(CoopSession* s, uint32_t nowMs, CoopSessionEvent* ev) {
                 }
                 if (s->client == CLIENT_ACTIVE && net.msgId == COOP_MSG_SESSION_READY) {
                     if (Client_SessionRoom(s, &net, ev)) {
+                        return true;
+                    }
+                    break;
+                }
+                if (s->client == CLIENT_ACTIVE && net.msgId == COOP_MSG_SESSION_ROOM) {
+                    if (Client_SessionRoomInfo(s, &net, ev)) {
                         return true;
                     }
                     break;

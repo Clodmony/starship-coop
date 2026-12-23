@@ -6,6 +6,8 @@
 #include "team.h"
 #include "aim.h"
 #include "modes.h"
+#include "rules.h"
+#include "score.h"
 
 #include "global.h"
 #include "public/bridge/consolevariablebridge.h"
@@ -311,7 +313,9 @@ static void CoopPlayers_JoinFromPlayer0(s32 i) {
     COPY_FROM_0(D_ctx_801779A8);
     COPY_FROM_0(gMuzzleFlashScale);
     COPY_FROM_0(gShieldAlpha);
-    COPY_FROM_0(gLifeCount);
+    if (CoopRules_SharedLives()) {
+        gLifeCount[i] = gLifeCount[0];
+    }
 #undef COPY_FROM_0
 }
 
@@ -338,8 +342,9 @@ static void CoopPlayers_RejoinFromPlayer0(s32 i) {
 // crash (0007 rule 4).
 static void CoopPlayers_ReturnFromDown(s32 i) {
     Player* p = &gPlayer[i];
+    s32 lifeSlot = CoopScore_LifeSlot(i);
 
-    gLifeCount[0]--;
+    gLifeCount[lifeSlot]--;
     CoopPlayers_PlaceBesidePlayer0(i);
     p->shields = Play_GetMaxShields(); // 255, or 383 with the team's shield upgrade from three gold rings
     p->damage = p->heal = 0;
@@ -358,7 +363,9 @@ static void CoopPlayers_ReturnFromDown(s32 i) {
         D_ctx_80177990[i] = D_ctx_801779A8[i] = gMuzzleFlashScale[i] = gShieldAlpha[i] = 0.0f;
     gLaserStrength[i] = LASERS_SINGLE;
     gBombCount[i] = 3;
-    gLifeCount[i] = gLifeCount[0]; // decides nothing and is drawn nowhere: every HUD shows the pool (0007, #335)
+    if (CoopRules_SharedLives()) {
+        gLifeCount[i] = gLifeCount[0]; // decides nothing and is drawn nowhere: every HUD shows the pool (0007, #335)
+    }
 }
 
 // Decision 0007 rule 12: the levels where player 0 is refilled in place (rule 3) instead of going down. A level is
@@ -519,17 +526,21 @@ int32_t CoopPlayers_RefillFox(Player* player) {
     if ((player->num != 0) || (!CoopPlayers_IsCoop() && !CoopModes_IsEndless())) {
         return 0;
     }
-    if (sFoxRefillOff || !CoopPlayers_FoxRefillOpen() || (gLifeCount[0] <= 0) || CoopPlayers_TrainEndRams()) {
-        // Spike #183, test switch only: at pool 0 the lead passes to a survivor instead of the run ending.
-        s32 survivor = (sLeadSwapOn && (gLifeCount[0] <= 0)) ? CoopPlayers_LeadSurvivor() : 0;
+    {
+        s32 lifeSlot = CoopScore_LifeSlot(0);
 
-        if (survivor > 0) {
-            CoopPlayers_LeadSwap(survivor);
-            return 1;
+        if (sFoxRefillOff || !CoopPlayers_FoxRefillOpen() || (gLifeCount[lifeSlot] <= 0) || CoopPlayers_TrainEndRams()) {
+            // Spike #183, test switch only: at pool 0 the lead passes to a survivor instead of the run ending.
+            s32 survivor = (sLeadSwapOn && (gLifeCount[lifeSlot] <= 0)) ? CoopPlayers_LeadSurvivor() : 0;
+
+            if (survivor > 0) {
+                CoopPlayers_LeadSwap(survivor);
+                return 1;
+            }
+            return 0;
         }
-        return 0;
+        gLifeCount[lifeSlot]--;
     }
-    gLifeCount[0]--;
     // What a return gets (CoopPlayers_ReturnFromDown), without the placement: player 0 stays where it flies, with its
     // speed, its path and whatever manoeuvre it is in.
     player->shields = Play_GetMaxShields();
@@ -622,7 +633,7 @@ int32_t CoopPlayers_SkipUpdate(int32_t index) {
             // Player 0 updates first, so a return due on the frame it goes down is refused, and with one life left
             // and several waiting the lowest index takes it (0007, "Every client decides alike"). At pool 0 the player
             // stays out until a life comes in or the next Play_Init (rule 5).
-            if ((sReturnTimer[index] == 0) && (gLifeCount[0] > 0) && CoopPlayers_SectionSupported() &&
+            if ((sReturnTimer[index] == 0) && (gLifeCount[CoopScore_LifeSlot(index)] > 0) && CoopPlayers_SectionSupported() &&
                 (gPlayer[0].state == PLAYERSTATE_ACTIVE)) {
                 CoopPlayers_ReturnFromDown(index);
                 sSlot[index] = COOP_SLOT_JOINED;
@@ -765,6 +776,9 @@ void CoopPlayers_NewStart(void) {
     for (i = 1; i < COOP_PLAYERS_MAX; i++) {
         gLaserStrength[i] = LASERS_SINGLE;
         gBombCount[i] = 3;
+        if (!CoopRules_SharedLives()) {
+            gLifeCount[i] = (CoopRules_Lives() > 0) ? CoopRules_Lives() : 2; // separate lives: configured or base 2
+        }
     }
 }
 

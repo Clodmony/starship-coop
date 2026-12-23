@@ -54,9 +54,14 @@ static int sCvarSlotVolume[4];
 static int sCvarMonitor;
 static int sCvarMonitorRadio;
 static int sCvarMonitorVolume;
+static int sCvarMonitorTalkOnly;
+static int sCvarSelfMute;
 static char sCvarKeyTap[16];
 static char sCvarKeyTalk[16];
 static char sCvarKeyPtt[16];
+static char sCvarKeyMute[16];
+static char sCvarInput[128];
+static char sCvarOutput[128];
 static bool sIsCoop;
 static int sLocalIndex;
 static int sPlayerCount;
@@ -103,6 +108,12 @@ int CVarGetInteger(const char* name, int defaultValue) {
     if (strcmp(name, "gCoopVoiceMonitorVolume") == 0) {
         return sCvarMonitorVolume;
     }
+    if (strcmp(name, "gCoopVoiceMonitorTalkOnly") == 0) {
+        return sCvarMonitorTalkOnly;
+    }
+    if (strcmp(name, "gCoopVoiceSelfMute") == 0) {
+        return sCvarSelfMute;
+    }
     if (strcmp(name, "gCoopVoiceMute") == 0) {
         return sCvarMute;
     }
@@ -115,6 +126,16 @@ int CVarGetInteger(const char* name, int defaultValue) {
     return defaultValue;
 }
 
+void CVarSetInteger(const char* name, int value) {
+    if (strcmp(name, "gCoopVoiceSelfMute") == 0) {
+        sCvarSelfMute = value;
+    } else if (strcmp(name, "gCoopVoice") == 0) {
+        sCvarVoice = value;
+    } else if (strcmp(name, "gCoopVoiceMonitor") == 0) {
+        sCvarMonitor = value;
+    }
+}
+
 const char* CVarGetString(const char* name, const char* defaultValue) {
     if (strcmp(name, "gCoopVoiceRadioTargetKey") == 0) {
         return sCvarKeyTap;
@@ -125,8 +146,14 @@ const char* CVarGetString(const char* name, const char* defaultValue) {
     if (strcmp(name, "gCoopVoicePushToTalkKey") == 0) {
         return sCvarKeyPtt;
     }
+    if (strcmp(name, "gCoopVoiceMuteKey") == 0) {
+        return sCvarKeyMute;
+    }
     if (strcmp(name, "gCoopVoiceInput") == 0) {
-        return "";
+        return sCvarInput;
+    }
+    if (strcmp(name, "gCoopVoiceOutput") == 0) {
+        return sCvarOutput;
     }
     return defaultValue;
 }
@@ -134,13 +161,17 @@ const char* CVarGetString(const char* name, const char* defaultValue) {
 // ---- Fake SDL ----
 static Uint32 sTicks;
 static Uint8 sKeys[32];
-static uint8_t sMic[4096];
+static uint8_t sMic[65536];
 static Uint32 sMicLen;
 static Uint32 sMicPos;
 static uint8_t sFakePlayback[65536];
 static Uint32 sFakePlaybackLen;
 static int sFakeOpenCapture;
 static int sFakeOpenPlayback;
+static char sFakeOpenCaptureName[128];
+static char sFakeOpenPlaybackName[128];
+static const char* const sFakeInputs[] = { "Mic A", "Mic B" };
+static const char* const sFakeOutputs[] = { "Speakers A", "Headphones B" };
 
 void FakeSdl_Reset(void) {
     sTicks = 0;
@@ -150,6 +181,12 @@ void FakeSdl_Reset(void) {
     sFakePlaybackLen = 0;
     sFakeOpenCapture = 0;
     sFakeOpenPlayback = 0;
+    sFakeOpenCaptureName[0] = '\0';
+    sFakeOpenPlaybackName[0] = '\0';
+}
+
+const char* FakeSdl_OpenedName(int capture) {
+    return capture ? sFakeOpenCaptureName : sFakeOpenPlaybackName;
 }
 
 void FakeSdl_ClearPlayback(void) {
@@ -183,17 +220,30 @@ void FakeSdl_ClearMic(void) {
     sMicPos = 0;
 }
 
-void FakeSdl_FeedTone(float amp, float hz) {
+void FakeSdl_FeedFrames(int frames, float amp, float hz) {
+    int f;
     int i;
 
-    for (i = 0; i < COOP_VOICE_FRAME_SAMPLES; i++) {
-        float v = amp * sinf(2.0f * 3.14159265358979323846f * hz * (float) i / (float) COOP_VOICE_RATE);
-        int16_t sample = (int16_t) lrintf(v);
-
-        memcpy(sMic + i * 2, &sample, 2);
+    if (frames < 1) {
+        frames = 1;
     }
-    sMicLen = (Uint32) COOP_VOICE_FRAME_BYTES;
+    for (f = 0; f < frames; f++) {
+        for (i = 0; i < COOP_VOICE_FRAME_SAMPLES; i++) {
+            float v = amp * sinf(2.0f * 3.14159265358979323846f * hz * (float) i / (float) COOP_VOICE_RATE);
+            int16_t sample = (int16_t) lrintf(v);
+
+            if (sMicLen + 2 <= sizeof(sMic)) {
+                memcpy(sMic + sMicLen, &sample, 2);
+                sMicLen += 2;
+            }
+        }
+    }
+}
+
+void FakeSdl_FeedTone(float amp, float hz) {
+    sMicLen = 0;
     sMicPos = 0;
+    FakeSdl_FeedFrames(1, amp, hz);
 }
 
 void FakeSdl_FeedLoudFrame(void) {
@@ -222,7 +272,7 @@ const Uint8* SDL_GetKeyboardState(int* numkeys) {
 }
 
 SDL_Scancode SDL_GetScancodeFromName(const char* name) {
-    static const char* names[] = {"?", "T", "G", "V", "1", "2", "3", "4"};
+    static const char* names[] = { "?", "T", "G", "V", "1", "2", "3", "4", "M", "F8" };
     int i;
 
     if (name == NULL) {
@@ -242,15 +292,33 @@ Uint32 SDL_GetTicks(void) {
 
 SDL_AudioDeviceID SDL_OpenAudioDevice(const char* name, int iscapture, const SDL_AudioSpec* desired,
                                       SDL_AudioSpec* obtained, int allowed_changes) {
-    (void) name;
     (void) allowed_changes;
+    if ((name != NULL) && (name[0] != '\0')) {
+        const char* const* list = iscapture ? sFakeInputs : sFakeOutputs;
+        int count = iscapture ? (int) (sizeof(sFakeInputs) / sizeof(sFakeInputs[0]))
+                              : (int) (sizeof(sFakeOutputs) / sizeof(sFakeOutputs[0]));
+        int found = 0;
+        int i;
+
+        for (i = 0; i < count; i++) {
+            if (strcmp(list[i], name) == 0) {
+                found = 1;
+                break;
+            }
+        }
+        if (!found) {
+            return 0;
+        }
+    }
     if (obtained != NULL) {
         *obtained = *desired;
     }
     if (iscapture) {
         sFakeOpenCapture++;
+        snprintf(sFakeOpenCaptureName, sizeof(sFakeOpenCaptureName), "%s", (name != NULL) ? name : "");
     } else {
         sFakeOpenPlayback++;
+        snprintf(sFakeOpenPlaybackName, sizeof(sFakeOpenPlaybackName), "%s", (name != NULL) ? name : "");
     }
     return iscapture ? 2 : 1;
 }
@@ -339,14 +407,19 @@ int SDL_AudioStreamGet(SDL_AudioStream* stream, void* buf, int len) {
 }
 
 int SDL_GetNumAudioDevices(int iscapture) {
-    (void) iscapture;
-    return 0;
+    return iscapture ? (int) (sizeof(sFakeInputs) / sizeof(sFakeInputs[0]))
+                     : (int) (sizeof(sFakeOutputs) / sizeof(sFakeOutputs[0]));
 }
 
 const char* SDL_GetAudioDeviceName(int index, int iscapture) {
-    (void) index;
-    (void) iscapture;
-    return NULL;
+    const char* const* list = iscapture ? sFakeInputs : sFakeOutputs;
+    int count = iscapture ? (int) (sizeof(sFakeInputs) / sizeof(sFakeInputs[0]))
+                          : (int) (sizeof(sFakeOutputs) / sizeof(sFakeOutputs[0]));
+
+    if ((index < 0) || (index >= count)) {
+        return NULL;
+    }
+    return list[index];
 }
 
 // ---- Fake session and player queries ----
@@ -459,6 +532,8 @@ static void ResetAll(bool host) {
     sCvarMonitor = 0;
     sCvarMonitorRadio = 0;
     sCvarMonitorVolume = 100;
+    sCvarMonitorTalkOnly = 0;
+    sCvarSelfMute = 0;
     sCvarMute = 0;
     for (i = 0; i < 4; i++) {
         sCvarSlotVolume[i] = 100;
@@ -471,6 +546,9 @@ static void ResetAll(bool host) {
     strcpy(sCvarKeyTap, "T");
     strcpy(sCvarKeyTalk, "G");
     strcpy(sCvarKeyPtt, "V");
+    strcpy(sCvarKeyMute, "M");
+    sCvarInput[0] = '\0';
+    sCvarOutput[0] = '\0';
     sIsCoop = true;
     sLocalIndex = 0;
     sPlayerCount = 4;
@@ -984,7 +1062,7 @@ static void TestMicMonitor(void) {
     Check(FakeSdl_PlaybackSize() == COOP_VOICE_FRAME_BYTES, "monitor plays alongside voice capture");
     CoopVoice_Shutdown();
 
-    // Radio filter on monitor: the same 6 kHz tone is strongly quieter through the radio low pass.
+    // Comms filter on monitor: the same 6 kHz tone is strongly quieter through the low pass.
     ResetAll(true);
     sCvarVoice = 0;
     sCvarMonitor = 1;
@@ -1053,9 +1131,361 @@ static void TestMicMonitor(void) {
     FakeSdl_ClearPlayback();
     FakeSdl_SetTicks(140);
     CoopVoice_Update(&sSession, 140, true);
-    Check((FakeSdl_PlaybackSize() == COOP_VOICE_FRAME_BYTES) && PlaybackAllZero(FakeSdl_PlaybackSize()),
-          "monitor off plays no microphone audio");
+    Check(FakeSdl_PlaybackSize() == 0, "monitor off plays no microphone audio");
     Check(sSentCount == 0, "voice with monitor off and UI blocked sends nothing");
+    CoopVoice_Shutdown();
+}
+
+static void TestMonitorMeterAndJitter(void) {
+    int i;
+
+    ResetAll(true);
+    sCvarVoice = 0;
+    sCvarMonitor = 1;
+    sCvarMonitorRadio = 0;
+    sCvarMonitorVolume = 100;
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(NULL, 100, true);
+    Check(CoopVoice_InputLevel() == 0.0f, "entry meter starts at zero");
+    Check(!CoopVoice_GateOpenNow() && !CoopVoice_InputClipping(), "entry gate and clipping start off");
+
+    // A burst of three captured frames is held in the monitor ring and queued in one update (no drops, no ticks lost).
+    FakeSdl_FeedFrames(3, 6000.0f, 440.0f);
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(NULL, 120, true);
+    FakeSdl_ClearPlayback();
+    FakeSdl_SetTicks(140);
+    CoopVoice_Update(NULL, 140, true);
+    Check(FakeSdl_PlaybackSize() == 3 * COOP_VOICE_FRAME_BYTES,
+          "entry monitor burst queues three frames in one update");
+    Check((CoopVoice_InputLevel() > 0.1f) && (CoopVoice_InputLevel() < 0.5f), "entry meter reports the frame peak");
+    Check(CoopVoice_GateOpenNow(), "entry gate display opens on a loud frame");
+    Check(!CoopVoice_InputClipping(), "entry normal loud frame is not clipping");
+
+    // Full-scale input shows clipping, held for one second.
+    FakeSdl_FeedTone(32767.0f, 1000.0f);
+    FakeSdl_SetTicks(160);
+    CoopVoice_Update(NULL, 160, true);
+    Check(CoopVoice_InputClipping(), "entry full-scale input shows clipping");
+    Check(CoopVoice_InputLevel() > 0.9f, "entry meter shows full-scale peak");
+
+    // Quiet frames close the gate after its hold frames and lower the meter drop-off.
+    for (i = 0; i < COOP_VOICE_GATE_HOLD_FRAMES + 11; i++) {
+        Uint32 tick = (Uint32) (180 + i * 20);
+
+        FakeSdl_FeedTone(1.0f, 440.0f);
+        FakeSdl_SetTicks(tick);
+        CoopVoice_Update(NULL, tick, true);
+    }
+    Check(!CoopVoice_GateOpenNow(), "entry gate display closes after quiet hold frames");
+    Check(CoopVoice_InputLevel() < 0.05f, "entry meter falls after quiet frames");
+    Check(CoopVoice_InputClipping(), "entry clipping hold stays through the quiet frames");
+    FakeSdl_SetTicks(1300);
+    CoopVoice_Update(NULL, 1300, true);
+    Check(!CoopVoice_InputClipping(), "entry clipping hold ends after one second");
+
+    // A 36-frame burst fills the 32-frame monitor ring without stalling playback; catch-up is capped at 8 frames.
+    FakeSdl_FeedFrames(36, 6000.0f, 440.0f);
+    FakeSdl_SetTicks(1320);
+    CoopVoice_Update(NULL, 1320, true);
+    FakeSdl_ClearPlayback();
+    FakeSdl_SetTicks(1340);
+    CoopVoice_Update(NULL, 1340, true);
+    Check(FakeSdl_PlaybackSize() == 8 * COOP_VOICE_FRAME_BYTES,
+          "entry monitor catch-up is limited to eight frames per update");
+    CoopVoice_Shutdown();
+    Check(CoopVoice_InputLevel() == 0.0f && !CoopVoice_GateOpenNow(), "entry meter clears on shutdown");
+}
+
+static void TestMonitorTalkOnlyAndMute(void) {
+    // Open microphone: monitor only while the silence gate is open.
+    ResetAll(true);
+    sCvarVoice = 0;
+    sCvarMonitor = 1;
+    sCvarMonitorRadio = 0;
+    sCvarMonitorVolume = 100;
+    sCvarMonitorTalkOnly = 1;
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(NULL, 100, true);
+    FakeSdl_ClearPlayback();
+    FakeSdl_FeedQuietFrame();
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(NULL, 120, true);
+    FakeSdl_SetTicks(140);
+    CoopVoice_Update(NULL, 140, true);
+    Check(FakeSdl_PlaybackSize() == 0, "entry talk-only monitor drops quiet open-mic audio");
+    FakeSdl_ClearPlayback();
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(160);
+    CoopVoice_Update(NULL, 160, true);
+    FakeSdl_SetTicks(180);
+    CoopVoice_Update(NULL, 180, true);
+    Check(FakeSdl_PlaybackSize() == COOP_VOICE_FRAME_BYTES, "entry talk-only monitor plays a loud open-mic frame");
+    CoopVoice_Shutdown();
+
+    // Push-to-talk: quiet audio plays only while the talk key is held.
+    ResetAll(true);
+    sCvarVoice = 0;
+    sCvarMonitor = 1;
+    sCvarMonitorRadio = 0;
+    sCvarMonitorVolume = 100;
+    sCvarMonitorTalkOnly = 1;
+    sCvarPushToTalk = 1;
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(NULL, 100, true);
+    FakeSdl_ClearPlayback();
+    FakeSdl_FeedQuietFrame();
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(NULL, 120, true);
+    FakeSdl_SetTicks(140);
+    CoopVoice_Update(NULL, 140, true);
+    Check(FakeSdl_PlaybackSize() == 0, "entry talk-only PTT drops audio without the talk key");
+    FakeSdl_SetKey(3, 1); // V
+    FakeSdl_ClearPlayback();
+    FakeSdl_FeedQuietFrame();
+    FakeSdl_SetTicks(160);
+    CoopVoice_Update(NULL, 160, true);
+    FakeSdl_SetTicks(180);
+    CoopVoice_Update(NULL, 180, true);
+    Check(FakeSdl_PlaybackSize() == COOP_VOICE_FRAME_BYTES, "entry talk-only PTT plays while V is held below the gate");
+    FakeSdl_SetKey(3, 0);
+    CoopVoice_Shutdown();
+
+    // Private radio key with no target (or voice chat off) is not talking: quiet audio stays dropped.
+    ResetAll(true);
+    sCvarVoice = 0;
+    sCvarMonitor = 1;
+    sCvarMonitorRadio = 0;
+    sCvarMonitorVolume = 100;
+    sCvarMonitorTalkOnly = 1;
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(NULL, 100, true);
+    FakeSdl_ClearPlayback();
+    FakeSdl_SetKey(2, 1); // G
+    FakeSdl_FeedQuietFrame();
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(NULL, 120, true);
+    FakeSdl_SetTicks(140);
+    CoopVoice_Update(NULL, 140, true);
+    Check(FakeSdl_PlaybackSize() == 0,
+          "entry talk-only monitor ignores the private radio key with no target and voice chat off");
+    FakeSdl_ClearPlayback();
+    gControllerHold[0].button = L_TRIG | U_JPAD;
+    FakeSdl_FeedQuietFrame();
+    FakeSdl_SetTicks(160);
+    CoopVoice_Update(NULL, 160, true);
+    FakeSdl_SetTicks(180);
+    CoopVoice_Update(NULL, 180, true);
+    Check(FakeSdl_PlaybackSize() == 0,
+          "entry talk-only monitor ignores L3 + D-pad up with no private target");
+    FakeSdl_SetKey(2, 0);
+    gControllerHold[0].button = 0;
+    CoopVoice_Shutdown();
+
+    // With voice chat on and a private target selected, holding the private key or L3 + D-pad up does play the
+    // monitor while the gate is closed.
+    ResetAll(true);
+    sCvarVoice = 1;
+    sCvarMonitor = 1;
+    sCvarMonitorRadio = 0;
+    sCvarMonitorVolume = 100;
+    sCvarMonitorTalkOnly = 1;
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(&sSession, 100, false);
+    FakeSdl_SetKey(1, 1); // T
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(&sSession, 120, false);
+    FakeSdl_SetKey(1, 0);
+    Check(CoopVoice_RadioTarget() == 1, "entry talk-only private radio target selected");
+    FakeSdl_ClearPlayback();
+    FakeSdl_SetKey(2, 1); // G
+    FakeSdl_FeedQuietFrame();
+    FakeSdl_SetTicks(140);
+    CoopVoice_Update(&sSession, 140, false);
+    FakeSdl_SetTicks(160);
+    CoopVoice_Update(&sSession, 160, false);
+    Check((FakeSdl_PlaybackSize() >= COOP_VOICE_FRAME_BYTES) && !PlaybackAllZero(FakeSdl_PlaybackSize()),
+          "entry talk-only monitor plays while the private radio key is held with a target");
+    FakeSdl_SetKey(2, 0);
+    FakeSdl_SetTicks(180);
+    CoopVoice_Update(&sSession, 180, false);
+    FakeSdl_ClearPlayback();
+    gControllerHold[0].button = L_TRIG | U_JPAD;
+    FakeSdl_FeedQuietFrame();
+    FakeSdl_SetTicks(200);
+    CoopVoice_Update(&sSession, 200, false);
+    FakeSdl_SetTicks(220);
+    CoopVoice_Update(&sSession, 220, false);
+    Check((FakeSdl_PlaybackSize() >= COOP_VOICE_FRAME_BYTES) && !PlaybackAllZero(FakeSdl_PlaybackSize()),
+          "entry talk-only monitor plays while L3 + D-pad up is held with a target");
+    gControllerHold[0].button = 0;
+    CoopVoice_Shutdown();
+
+    // Quick mute hotkey: one fresh press toggles self mute; outgoing voice and monitor go silent, meter stays live.
+    ResetAll(true);
+    sCvarVoice = 1;
+    sCvarMonitor = 1;
+    sCvarMonitorRadio = 0;
+    sCvarMonitorVolume = 100;
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(&sSession, 100, false);
+    FakeSdl_SetKey(8, 1); // M
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(&sSession, 120, false);
+    Check((CVarGetInteger("gCoopVoiceSelfMute", 0) == 1) && CoopVoice_SelfMuted(), "entry quick mute toggles self mute on");
+    sSentCount = 0;
+    FakeSdl_ClearPlayback();
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(140);
+    CoopVoice_Update(&sSession, 140, false);
+    Check(sSentCount == 0, "entry self mute blocks outgoing team voice");
+    FakeSdl_SetTicks(160);
+    CoopVoice_Update(&sSession, 160, false);
+    Check(FakeSdl_PlaybackSize() == 0, "entry self mute silences the local monitor");
+    Check(CoopVoice_InputLevel() > 0.0f, "entry self mute keeps the input meter moving");
+    FakeSdl_SetKey(8, 0);
+    FakeSdl_SetTicks(180);
+    CoopVoice_Update(&sSession, 180, false);
+    FakeSdl_SetKey(8, 1);
+    FakeSdl_SetTicks(200);
+    CoopVoice_Update(&sSession, 200, false);
+    Check((CVarGetInteger("gCoopVoiceSelfMute", 0) == 0) && !CoopVoice_SelfMuted(),
+          "entry quick mute toggles self mute off");
+    FakeSdl_SetKey(8, 0);
+    FakeSdl_SetTicks(220);
+    CoopVoice_Update(&sSession, 220, false);
+    sSentCount = 0;
+    FakeSdl_ClearPlayback();
+    FakeSdl_FeedLoudFrame();
+    FakeSdl_SetTicks(240);
+    CoopVoice_Update(&sSession, 240, false);
+    FakeSdl_SetTicks(260);
+    CoopVoice_Update(&sSession, 260, false);
+    Check(CountSentTo(0, COOP_MSG_VOICE) == 1, "entry unmute sends team voice again");
+    Check(FakeSdl_PlaybackSize() == COOP_VOICE_FRAME_BYTES, "entry unmute restores the local monitor");
+    // A press while the Co-op window takes input does not toggle mute.
+    FakeSdl_SetKey(8, 1);
+    FakeSdl_SetTicks(280);
+    CoopVoice_Update(&sSession, 280, true);
+    Check(CVarGetInteger("gCoopVoiceSelfMute", 0) == 0, "entry mute hotkey is ignored while UI takes input");
+    FakeSdl_SetKey(8, 0);
+    CoopVoice_Shutdown();
+}
+
+static void TestOutputPickerAndMonitorTest(void) {
+    int i;
+    Uint32 tick;
+
+    // Device lists come from SDL's output and capture devices.
+    ResetAll(true);
+    Check((CoopVoice_OutputCount() == 2) && (strcmp(CoopVoice_OutputName(0), "Speakers A") == 0) &&
+              (strcmp(CoopVoice_OutputName(1), "Headphones B") == 0),
+          "entry output device list names SDL outputs");
+    Check((CoopVoice_InputCount() == 2) && (strcmp(CoopVoice_InputName(1), "Mic B") == 0),
+          "entry input device list names SDL microphones");
+    Check((CoopVoice_OutputName(-1) == NULL) && (CoopVoice_OutputName(2) == NULL), "entry output name bounds");
+
+    // A chosen output opens directly; a new choice reopens without a restart; a missing one falls back to default.
+    ResetAll(true);
+    sCvarVoice = 0;
+    sCvarMonitor = 1;
+    sCvarMonitorRadio = 0;
+    sCvarMonitorVolume = 100;
+    strcpy(sCvarOutput, "Headphones B");
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(NULL, 100, true);
+    Check(FakeSdl_DeviceIsOpen(0) && (strcmp(FakeSdl_OpenedName(0), "Headphones B") == 0),
+          "entry chosen sound output opens");
+    strcpy(sCvarOutput, "Speakers A");
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(NULL, 120, true);
+    Check(FakeSdl_DeviceIsOpen(0) && (strcmp(FakeSdl_OpenedName(0), "Speakers A") == 0),
+          "entry sound output change reopens without a restart");
+    strcpy(sCvarOutput, "Missing Output");
+    FakeSdl_SetTicks(140);
+    CoopVoice_Update(NULL, 140, true);
+    Check(FakeSdl_DeviceIsOpen(0) && (FakeSdl_OpenedName(0)[0] == '\0'),
+          "entry missing sound output falls back to the default");
+    Check(strstr(CoopVoice_MonitorStatus(), "sound output") != NULL,
+          "entry monitor status names the missing sound output");
+    FakeSdl_SetTicks(160);
+    CoopVoice_Update(NULL, 160, true);
+    Check(strstr(CoopVoice_MonitorStatus(), "sound output") != NULL,
+          "entry missing sound output does not reopen every update");
+    strcpy(sCvarOutput, "");
+    strcpy(sCvarInput, "Mic B");
+    FakeSdl_SetTicks(180);
+    CoopVoice_Update(NULL, 180, true);
+    Check(FakeSdl_DeviceIsOpen(1) && (strcmp(FakeSdl_OpenedName(1), "Mic B") == 0),
+          "entry microphone change reopens without a restart");
+    CoopVoice_Shutdown();
+
+    // Test tone plays through the output without a microphone frame.
+    ResetAll(true);
+    sCvarVoice = 0;
+    sCvarMonitor = 1;
+    sCvarMonitorRadio = 0;
+    sCvarMonitorVolume = 100;
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(NULL, 100, true);
+    FakeSdl_ClearPlayback();
+    CoopVoice_TestTone();
+    FakeSdl_SetTicks(120);
+    CoopVoice_Update(NULL, 120, true);
+    Check((FakeSdl_PlaybackSize() >= COOP_VOICE_FRAME_BYTES) && !PlaybackAllZero(FakeSdl_PlaybackSize()),
+          "entry test tone queues non-silent audio");
+    CoopVoice_Shutdown();
+
+    // Record one second from the microphone and play it back locally, then return to idle.
+    ResetAll(true);
+    sCvarVoice = 0;
+    sCvarMonitor = 1;
+    sCvarMonitorRadio = 0;
+    sCvarMonitorVolume = 100;
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(NULL, 100, true);
+    FakeSdl_ClearPlayback();
+    Check(CoopVoice_InputAvailable(), "entry monitor input is available while the microphone is open");
+    CoopVoice_MonitorTestStart();
+    Check(CoopVoice_MonitorTestState() == 1, "entry monitor recording starts");
+    for (i = 0; i < COOP_VOICE_RATE / COOP_VOICE_FRAME_SAMPLES; i++) {
+        tick = (Uint32) (120 + i * 20);
+        FakeSdl_FeedLoudFrame();
+        FakeSdl_SetTicks(tick);
+        CoopVoice_Update(NULL, tick, true);
+    }
+    Check(CoopVoice_MonitorTestState() == 2, "entry one-second recording switches to playback");
+    FakeSdl_ClearPlayback();
+    tick = (Uint32) (120 + (COOP_VOICE_RATE / COOP_VOICE_FRAME_SAMPLES) * 20);
+    FakeSdl_SetTicks(tick);
+    CoopVoice_Update(NULL, tick, true);
+    Check((FakeSdl_PlaybackSize() >= COOP_VOICE_FRAME_BYTES) && !PlaybackAllZero(FakeSdl_PlaybackSize()),
+          "entry recorded monitor test plays back audio");
+    for (i = 0; i < 12; i++) {
+        tick += 20;
+        FakeSdl_SetTicks(tick);
+        CoopVoice_Update(NULL, tick, true);
+    }
+    Check(CoopVoice_MonitorTestState() == 0, "entry recorded monitor test finishes playback");
+    // A stalled recording (no microphone frames) times out instead of leaving the button stuck on "Recording".
+    CoopVoice_MonitorTestStart();
+    Check(CoopVoice_MonitorTestState() == 1, "entry monitor recording starts again after playback");
+    tick += 2600;
+    FakeSdl_SetTicks(tick);
+    CoopVoice_Update(NULL, tick, true);
+    Check(CoopVoice_MonitorTestState() == 0, "entry stalled monitor recording times out");
+    CoopVoice_Shutdown();
+    Check(!CoopVoice_InputAvailable(), "entry monitor input is unavailable after shutdown");
+
+    // The tone is ignored while idle or while a recording is running.
+    ResetAll(true);
+    sCvarVoice = 0;
+    sCvarMonitor = 0;
+    FakeSdl_SetTicks(100);
+    CoopVoice_Update(NULL, 100, true);
+    CoopVoice_TestTone();
+    CoopVoice_MonitorTestStart();
+    Check(CoopVoice_MonitorTestState() == 0, "entry monitor tests need an open monitor");
     CoopVoice_Shutdown();
 }
 
@@ -1065,6 +1495,9 @@ int main(void) {
     TestCaptureAndSequences();
     TestLobbyRadioAndFallbackName();
     TestMicMonitor();
+    TestMonitorMeterAndJitter();
+    TestMonitorTalkOnlyAndMute();
+    TestOutputPickerAndMonitorTest();
     printf("%s %d checks, %d failed\n", (sFailCount == 0) ? "PASS" : "FAIL", sCheckCount, sFailCount);
     return (sFailCount == 0) ? 0 : 1;
 }

@@ -293,6 +293,16 @@ add_subdirectory(libultraship ${CMAKE_CURRENT_BINARY_DIR}/libultraship)
 add_dependencies(${PROJECT_NAME} libultraship)
 target_link_libraries(${PROJECT_NAME} PRIVATE libultraship)
 # COOP: the stb image header for a player's picture (libultraship builds and links the stb library itself).
+# libultraship downloads stb_image.h into the build folder at configure time; offline or after a failed download
+# file(DOWNLOAD) leaves a 0-byte header, avatar.c then compiles with an implicit int declaration of stbi_load_from_memory
+# and the 64-bit pointer it returns is cut in half (crash in Avatar_Fit when a picture is set). Always put the
+# complete header vendored with the Torch tools in its place; a missing one stops the configure.
+set(COOP_STB_IMAGE_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/tools/Torch/lib/n64graphics/stb_image.h")
+if(NOT EXISTS "${COOP_STB_IMAGE_HEADER}")
+  message(FATAL_ERROR "Missing vendored stb_image.h: ${COOP_STB_IMAGE_HEADER}")
+endif()
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_deps/stb")
+configure_file("${COOP_STB_IMAGE_HEADER}" "${CMAKE_BINARY_DIR}/_deps/stb/stb_image.h" COPYONLY)
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_BINARY_DIR}/_deps/stb)
 
 # COOP: in-game update center (#358 follow-up). The backend is its own library so the updater test and the game use the
@@ -331,6 +341,12 @@ if(COOP_IN_GAME_UPDATE)
     target_link_libraries(coop_update PUBLIC CURL::libcurl libzip::zip ZLIB::ZLIB nlohmann_json::nlohmann_json Threads::Threads)
 endif()
 target_link_libraries(${PROJECT_NAME} PRIVATE coop_update)
+if(COOP_IN_GAME_UPDATE)
+    # COOP: the Open Net account box talks to its account server with libcurl's multi interface on the menu thread
+    # (src/port/coop/net/account_http.cpp); the same builds as the updater get it, other builds get stubs.
+    target_compile_definitions(${PROJECT_NAME} PRIVATE COOP_ACCOUNT_HTTP=1)
+    target_link_libraries(${PROJECT_NAME} PRIVATE CURL::libcurl)
+endif()
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
     target_compile_definitions(${PROJECT_NAME} PRIVATE
@@ -518,6 +534,11 @@ option(BUILD_MK64 "Build with Mario Kart 64 support" OFF)
 option(BUILD_FZERO "Build with F-Zero X support" OFF)
 add_subdirectory(tools/Torch)
 target_link_libraries(${PROJECT_NAME} PRIVATE torch "${ADDITIONAL_LIBRARY_DEPENDENCIES}")
+
+# COOP: the webcam picture (src/port/coop/game/webcam_capture_win.cpp) uses Media Foundation on Windows.
+if(WIN32)
+    target_link_libraries(${PROJECT_NAME} PRIVATE mf mfplat mfreadwrite mfuuid ole32)
+endif()
 
 if(CMAKE_SYSTEM_NAME MATCHES "NintendoSwitch")
 

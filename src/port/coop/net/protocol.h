@@ -3,7 +3,7 @@
 // Message ids and the protocol version. The registry and the wire layout are in docs/coop/PROTOCOL.md.
 
 // Bump whenever a message layout changes (PROTOCOL.md rule 2).
-#define COOP_PROTOCOL_VERSION 22
+#define COOP_PROTOCOL_VERSION 26
 
 typedef enum {
     // Transport. These never reach the layers above it.
@@ -41,7 +41,8 @@ typedef enum {
     // Players' pictures: a client's own after its welcome, the host's list of all of them, in chunks of 48x48 RGB.
     // Display only (avatar.h, session.h). 0x0018 is the name at join (names and letters).
     COOP_MSG_SESSION_AVATAR = 0x001B,
-    // Players' ship colors: a client's own after its welcome, the host's list of all of them. Display only.
+    // Players' ship colors and ship models: a client's own after its welcome, the host's list of all of them. Display
+    // only. Protocol 26 adds the ship model id to both layouts (10 bytes for a client, 36 for the host's list).
     COOP_MSG_SESSION_SHIP = 0x001C,
     // Host room controls (follow-up item 4): the host removed this player. One byte, 0 = removed by the host.
     COOP_MSG_SESSION_REMOVE = 0x001D,
@@ -49,6 +50,10 @@ typedef enum {
     // and the host's room state to clients (COOP_SESSION_PLAYERS ready bytes, then COOP_SESSION_PLAYERS partner bytes,
     // 0xFF for no split-screen partner, then one flags byte: bit 0 is the ready check setting).
     COOP_MSG_SESSION_READY = 0x001E,
+    // Host room info (protocol 25): what the host chose for the room and the next level, so the in-game lobby shows the
+    // same rules, mode, start level and start countdown on every PC. Display only: the rules that start a level still
+    // travel in the level start values. Fixed size, see CoopRoomInfo in session.h.
+    COOP_MSG_SESSION_ROOM = 0x001F,
     COOP_MSG_SESSION_END = 0x0040,
 
     // Lockstep (WP-22): frame-stamped inputs between all clients.

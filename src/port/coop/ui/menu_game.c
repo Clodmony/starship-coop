@@ -15,9 +15,11 @@
 #include "port/coop/game/avatar.h"
 #include "port/coop/game/balance.h"
 #include "port/coop/game/modes.h"
+#include "port/coop/game/rules.h"
 #include "port/coop/game/players.h"
 #include "port/coop/game/save.h"
 #include "port/coop/game/ship_color.h"
+#include "port/coop/game/ship_model.h"
 #include "port/coop/game/split.h"
 #include "port/coop/net/protocol.h"
 #include "port/coop/sync/handover_game.h"
@@ -26,27 +28,39 @@
 #include "port/coop/test/menu_driver.h"
 #include "port/coop/test/switches.h"
 #include "port/coop/voice/voice.h"
+#include "port/coop/game/webcam.h"
 #include "port/hooks/Events.h"
 
 static CoopMenu* sMenu = NULL;
 
 _Static_assert(COOP_AVATAR_PLAYERS == COOP_SESSION_PLAYERS, "one picture slot per player");
 _Static_assert(COOP_SHIP_COLOR_PLAYERS == COOP_SESSION_PLAYERS, "one ship color slot per player");
+_Static_assert(COOP_SHIP_MODEL_PLAYERS == COOP_SESSION_PLAYERS, "one ship model slot per player");
 
-// Hands every player's picture to the display module (avatar.h); with no session every slot is cleared.
+// Hands every player's picture to the display module (avatar.h). With a session its pictures are used; with no
+// session (single-player campaign, local split) the two local seats use the menu's own pictures.
 static void Game_SyncAvatars(void) {
     const CoopSessionAvatars* avatars =
         ((sMenu != NULL) && (sMenu->session != NULL)) ? CoopSession_Avatars(sMenu->session) : NULL;
     int i;
 
     for (i = 0; i < COOP_AVATAR_PLAYERS; i++) {
-        bool on = (avatars != NULL) && avatars->present[i];
+        if (avatars != NULL) {
+            bool on = avatars->present[i];
 
-        CoopAvatar_Set(i, on ? avatars->rgb[i] : NULL, on);
+            CoopAvatar_Set(i, on ? avatars->rgb[i] : NULL, on);
+        } else if ((sMenu != NULL) && (i == 0) && sMenu->hasAvatar) {
+            CoopAvatar_Set(0, sMenu->avatar, true);
+        } else if ((sMenu != NULL) && (i == 1) && sMenu->hasAvatar2) {
+            CoopAvatar_Set(1, sMenu->avatar2, true);
+        } else {
+            CoopAvatar_Set(i, NULL, false);
+        }
     }
 }
 
-// Hands every player's ship color scheme to the draw module (ship_color.h); with no session every slot is Standard.
+// Hands every player's ship color scheme and ship model to the draw module (ship_color.h, ship_model.h); with no
+// session every slot is Standard and the Arwing.
 static void Game_SyncShips(void) {
     const CoopSessionShips* ships =
         ((sMenu != NULL) && (sMenu->session != NULL)) ? CoopSession_Ships(sMenu->session) : NULL;
@@ -54,6 +68,23 @@ static void Game_SyncShips(void) {
 
     for (i = 0; i < COOP_SHIP_COLOR_PLAYERS; i++) {
         CoopShipColor_Set(i, (ships != NULL) ? ships->scheme[i] : COOP_SHIP_SCHEME_DEFAULT);
+        CoopShipColor_SetAccent(i, (ships != NULL) ? ships->accent[i] : COOP_SHIP_ACCENT_MATCH);
+        CoopShipColor_SetCustom(i, (ships != NULL) ? ships->custom[i] : NULL);
+        CoopShipColor_SetAccentCustom(i, (ships != NULL) ? ships->accentCustom[i] : NULL);
+        CoopShipModel_Set(i, (ships != NULL) ? ships->model[i] : COOP_SHIP_MODEL_ARWING);
+    }
+    if (sMenu != NULL) {
+        CoopUi_SaveShipColors();
+    }
+}
+
+// The webcam picture (webcam.h): while Use webcam is ticked, each new camera picture becomes this player's picture
+// (avatar.h) and goes to the session like a picture file. Display only; nothing here is in the game state or hash.
+static void Game_SyncWebcam(uint32_t now) {
+    uint8_t rgb[COOP_AVATAR_BYTES];
+
+    if ((sMenu != NULL) && CoopWebcam_Update(now, rgb)) {
+        CoopMenu_SetAvatar(sMenu, rgb);
     }
 }
 
@@ -61,9 +92,9 @@ static void CoopMenuGame_OnGamePreUpdate(IEvent* event) {
     uint32_t now;
 
     (void) event;
-    // The logo adds 1 to gGameState after a second of real time (Timer_CreateTask in Game_Update). A level start in
-    // that second would turn GSTATE_PLAY into GSTATE_ENDING, so nothing reaches the game before that is over. A window
-    // opens that fast only for a script, and the session waits for less than the transport's timeout.
+    // The logo waits a second of real time (Timer_CreateTask in Game_Update); the Co-op menu stays out of the boot
+    // states. The logo's timer now ends only the logo wait (Game_LogoWaitDone, fox_game.c), so a level start in that
+    // second (the scripted clicks) no longer turns GSTATE_PLAY into GSTATE_ENDING.
     if ((gGameState >= GSTATE_BOOT) && (gGameState <= GSTATE_LOGO_WAIT)) {
         return;
     }
@@ -71,14 +102,54 @@ static void CoopMenuGame_OnGamePreUpdate(IEvent* event) {
     // Times the gaps the other games see, for menu_test.py; nothing without SF64_COOP_TEST_MENU.
     CoopMenuDriver_Tick(now, sMenu->session != NULL);
     CoopMenu_Tick(sMenu, now);
+    Game_SyncWebcam(now);
     Game_SyncAvatars();
     Game_SyncShips();
     CoopVoice_Update(sMenu->session, now, CoopUi_WindowOrTyping());
     CoopLobbyGame_Tick();
 }
 
+void CoopMenuGame_PublishRoom(uint8_t countdown) {
+    CoopRoomInfo info;
+    int32_t mode;
+    int32_t level;
+    const char* name;
+
+    if ((sMenu == NULL) || (sMenu->session == NULL) || (sMenu->phase != COOP_MENU_HOSTING)) {
+        return;
+    }
+    mode = CoopMenuGame_Mode();
+    level = CoopMenuGame_StartLevelIndex();
+    memset(&info, 0, sizeof(info));
+    info.valid = true;
+    info.balance = sMenu->balanceCoop ? 1u : 0u;
+    info.sharedLives = sMenu->sharedLives ? 1u : 0u;
+    info.lives = sMenu->lives;
+    info.friendlyFire = sMenu->friendlyFire;
+    info.maxPlayers = sMenu->maxPlayers;
+    info.lateJoin = sMenu->lateJoin ? 1u : 0u;
+    info.readyCheck = CoopMenu_ReadyCheck(sMenu) ? 1u : 0u;
+    info.mode = (uint8_t) ((mode >= 0) && (mode <= 255) ? mode : 0);
+    info.level = (uint8_t) ((level >= 0) && (level <= 255) ? level : 0);
+    // Once a level starts there is no countdown to show, so a client that joins the level (late join) gets 0.
+    info.countdown = sMenu->levelStarted ? 0 : countdown;
+    name = CoopMenuGame_ModeName(mode);
+    snprintf(info.modeName, sizeof(info.modeName), "%s", (name != NULL) ? name : "");
+    name = CoopMenuGame_StartLevelName(level);
+    snprintf(info.levelName, sizeof(info.levelName), "%s", (name != NULL) ? name : "");
+    CoopSession_SetRoomInfo(sMenu->session, &info);
+}
+
 void CoopMenuGame_Listen(CoopMenu* menu) {
+    // The in-game lobby's room choices: the game modes and start levels, the same choices the Co-op window shows.
+    static const CoopLobbyRoomApi roomApi = {
+        CoopMenuGame_ModeCount, CoopMenuGame_ModeName,   CoopMenuGame_Mode,       CoopMenuGame_SetMode,
+        CoopMenuGame_StartLevelCount, CoopMenuGame_StartLevelName, CoopMenuGame_StartLevelIndex,
+        CoopMenuGame_SetStartLevel,
+    };
+
     sMenu = menu;
+    CoopLobby_SetRoomApi(&roomApi);
     // After the state hash (EVENT_PRIORITY_NORMAL): a frame's hash shows what came before this frame's session.
     REGISTER_LISTENER(GamePreUpdateEvent, CoopMenuGame_OnGamePreUpdate, EVENT_PRIORITY_HIGH);
     CoopLobbyGame_Listen();
@@ -154,9 +225,16 @@ void CoopMenuGame_SetStartLevel(int32_t index) {
     }
 }
 
+void CoopMenuGame_SyncRules(void) {
+    CoopBalance_Set((sMenu != NULL) && sMenu->balanceCoop);
+    CoopRules_SetSharedLives((sMenu == NULL) || sMenu->sharedLives);
+    CoopRules_SetLives((sMenu != NULL) ? sMenu->lives : COOP_RULES_LIVES_DEFAULT);
+    CoopRules_SetFriendlyFire((sMenu != NULL) ? sMenu->friendlyFire : COOP_RULES_FRIENDLY_FIRE_OFF);
+}
+
 void CoopMenuGame_Level(CoopLevelStart* out) {
-    // Follow-up item 10: the host's balance choice travels in the level start values.
-    gCoopBalance = (sMenu != NULL && sMenu->balanceCoop) ? COOP_BALANCE_COOP : COOP_BALANCE_ORIGINAL;
+    // Follow-up item 10: the host's balance choice travels in the level start values. The room rules do as well.
+    CoopMenuGame_SyncRules();
     CoopModes_FillStart(out, sMode, sStartLevels[sStartIndex].level);
     CoopTestSwitches_StartSeeds(out->values);
 }
@@ -172,6 +250,7 @@ static void Link_Pump(void) {
 
     CoopMenuDriver_Tick(now, sMenu->session != NULL);
     CoopMenu_Tick(sMenu, now);
+    Game_SyncWebcam(now);
     Game_SyncAvatars();
     Game_SyncShips();
     CoopVoice_Update(sMenu->session, now, CoopUi_WindowOrTyping());
@@ -322,12 +401,15 @@ void CoopMenuGame_SessionEnded(void) {
     CoopChat_Reset(CoopChat_Game());
     CoopAvatar_ClearAll();
     CoopShipColor_ClearAll();
+    CoopShipModel_ClearAll();
     CoopPlayers_SetRoster(NULL);
     CoopModes_Reset(); // the game goes on alone as Campaign, not in the mode the session ran
     sStartIndex = 0; // the next session starts at Corneria again unless its host picks another level (#211)
     sMode = COOP_MODE_CAMPAIGN; // and in Campaign unless it picks a mode
     if (sMenu != NULL) {
         CoopMenu_SetBalance(sMenu, false); // the next session starts with the original balance again
+        CoopMenu_SetSharedLives(sMenu, true);
+        CoopMenu_SetFriendlyFire(sMenu, COOP_RULES_FRIENDLY_FIRE_OFF);
     }
 }
 

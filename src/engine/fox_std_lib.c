@@ -630,64 +630,58 @@ s32 Math_PursueVec3f(Vec3f* pos, Vec3f* target, Vec3f* rot, f32 stepSize, f32 sc
 
 void Lib_TextureRect_CI4(Gfx** gfxPtr, u8* texture, u16* palette, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                          f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTLUT_pal16((*gfxPtr)++, 0, palette);
     gDPLoadTextureBlock_4b((*gfxPtr)++, texture, G_IM_FMT_CI, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                            G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-    gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + width * xScale) * 4.0f), (s32) ((yPos + height * yScale) * 4.0f),
+    gSPWideTextureRectangle((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (width * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (height * yScale)) * 4.0f),
                             G_TX_RENDERTILE, 0, 0, (s32) (1.0f / xScale * 1024.0f), (s32) (1.0f / yScale * 1024.0f));
 }
 
 void Lib_TextureRect_CI4_Flip(Gfx** gfxPtr, u8* texture, u16* palette, u32 width, u32 height, f32 xPos, f32 yPos,
                               f32 xScale, f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTLUT_pal16((*gfxPtr)++, 0, palette);
     gDPLoadTextureBlock_4b((*gfxPtr)++, texture, G_IM_FMT_CI, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                            G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-    gSPTextureRectangleFlip((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + width * xScale) * 4.0f), (s32) ((yPos + height * yScale) * 4.0f),
+    gSPTextureRectangleFlip((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (width * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (height * yScale)) * 4.0f),
                             G_TX_RENDERTILE, 0, 0, (s32) (1.0f / xScale * 1024.0f), (s32) (1.0f / yScale * 1024.0f));
 }
 
 void Lib_TextureRect_CI4_MirX(Gfx** gfxPtr, u8* texture, u16* palette, u32 width, u32 height, f32 xPos, f32 yPos,
                               f32 xScale, f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTLUT_pal16((*gfxPtr)++, 0, palette);
     gDPLoadTextureBlock_4b((*gfxPtr)++, texture, G_IM_FMT_CI, width, height, 0, G_TX_MIRROR | G_TX_WRAP,
                            G_TX_MIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-    gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + width * xScale) * 4.0f), (s32) ((yPos + height * yScale) * 4.0f),
+    gSPWideTextureRectangle((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (width * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (height * yScale)) * 4.0f),
                             G_TX_RENDERTILE, (width - 1) * 32, 0, (u16) (s32) (-1.0f / xScale * 1024.0f),
                             (s32) (1.0f / yScale * 1024.0f));
 }
 
 void Lib_TextureRect_CI4_MirY(Gfx** gfxPtr, u8* texture, u16* palette, u32 width, u32 height, f32 xPos, f32 yPos,
                               f32 xScale, f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTLUT_pal16((*gfxPtr)++, 0, palette);
     gDPLoadTextureBlock_4b((*gfxPtr)++, texture, G_IM_FMT_CI, width, height, 0, G_TX_MIRROR | G_TX_WRAP,
                            G_TX_MIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-    gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + width * xScale) * 4.0f), (s32) ((yPos + height * yScale) * 4.0f),
+    gSPWideTextureRectangle((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (width * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (height * yScale)) * 4.0f),
                             G_TX_RENDERTILE, 0, (height - 1) * 32, (s32) (1.0f / xScale * 1024.0f),
                             (u16) (s32) (-1.0f / yScale * 1024.0f));
 }
 
 void Lib_TextureRect_CI8(Gfx** gfxPtr, u8* texture, u16* palette, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                          f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTLUT_pal256((*gfxPtr)++, palette);
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_CI, G_IM_SIZ_8b, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                         G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-    gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + width * xScale) * 4.0f), (s32) ((yPos + height * yScale) * 4.0f),
+    gSPWideTextureRectangle((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (width * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (height * yScale)) * 4.0f),
                             G_TX_RENDERTILE, 0, 0, (s32) (1.0f / xScale * 1024.0f), (s32) (1.0f / yScale * 1024.0f));
 }
 
 void Lib_TextureRect_RGBA16(Gfx** gfxPtr, u16* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                             f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPSetTileCustom((*gfxPtr)++, G_IM_FMT_RGBA, G_IM_SIZ_16b, width, height, 0, G_TX_NOMIRROR | G_TX_CLAMP,
                      G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
 
@@ -695,14 +689,13 @@ void Lib_TextureRect_RGBA16(Gfx** gfxPtr, u16* texture, u32 width, u32 height, f
     gDPLoadSync((*gfxPtr)++);
     gDPLoadTile((*gfxPtr)++, G_TX_LOADTILE, 0, 0, width - 1 << 2, height - 1 << 2);
 
-    gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + width * xScale) * 4.0f), (s32) ((yPos + height * yScale) * 4.0f),
+    gSPWideTextureRectangle((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (width * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (height * yScale)) * 4.0f),
                             G_TX_RENDERTILE, 0, 0, (s32) (1.0f / xScale * 1024.0f), (s32) (1.0f / yScale * 1024.0f));
 }
 
 void Lib_TextureRect_RGBA16_MirX(Gfx** gfxPtr, u16* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                                  f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPSetTileCustom((*gfxPtr)++, G_IM_FMT_RGBA, G_IM_SIZ_16b, width, height, 0, G_TX_NOMIRROR | G_TX_CLAMP,
                      G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
 
@@ -710,14 +703,13 @@ void Lib_TextureRect_RGBA16_MirX(Gfx** gfxPtr, u16* texture, u32 width, u32 heig
     gDPLoadSync((*gfxPtr)++);
     gDPLoadTile((*gfxPtr)++, G_TX_LOADTILE, 0, 0, width - 1 << 2, height - 1 << 2);
 
-    gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + width * xScale) * 4.0f), (s32) ((yPos + height * yScale) * 4.0f),
+    gSPWideTextureRectangle((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (width * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (height * yScale)) * 4.0f),
                             G_TX_RENDERTILE, (width /* - 1*/) * 32, 0, (u16) (s32) (-1.0f / xScale * 1024.0f),
                             (s32) (1.0f / yScale * 1024.0f));
 }
 
 void Lib_TextureRect_IA8(Gfx** gfxPtr, u8* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale, f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPSetTileCustom((*gfxPtr)++, G_IM_FMT_IA, G_IM_SIZ_8b, width, height, 0, G_TX_NOMIRROR | G_TX_CLAMP,
                      G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
 
@@ -725,109 +717,106 @@ void Lib_TextureRect_IA8(Gfx** gfxPtr, u8* texture, u32 width, u32 height, f32 x
     gDPLoadSync((*gfxPtr)++);
     gDPLoadTile((*gfxPtr)++, G_TX_LOADTILE, 0, 0, width - 1 << 2, height - 1 << 2);
 
-    gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + width * xScale) * 4.0f), (s32) ((yPos + height * yScale) * 4.0f),
+    gSPWideTextureRectangle((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (width * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (height * yScale)) * 4.0f),
                             G_TX_RENDERTILE, 0, 0, (s32) (1.0f / xScale * 1024.0f), (s32) (1.0f / yScale * 1024.0f));
 }
 
 void Lib_TextureRect_IA8_FlipMirX(Gfx** gfxPtr, u8* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                                   f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_8b, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                         G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-    gSPTextureRectangleFlip((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + height * xScale) * 4.0f), (s32) ((yPos + width * yScale) * 4.0f),
+    gSPTextureRectangleFlip((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (height * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (width * yScale)) * 4.0f),
                             G_TX_RENDERTILE, (width - 1) * 32, 0, (u16) (s32) (-1.0f / yScale * 1024.0f),
                             (s32) (1.0f / xScale * 1024.0f));
 }
 
 void Lib_TextureRect_IA8_FlipMirY(Gfx** gfxPtr, u8* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                                   f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_8b, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                         G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-    gSPTextureRectangleFlip((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + height * xScale) * 4.0f), (s32) ((yPos + width * yScale) * 4.0f),
+    gSPTextureRectangleFlip((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (height * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (width * yScale)) * 4.0f),
                             G_TX_RENDERTILE, 0, (height - 1) * 32, (s32) (1.0f / yScale * 1024.0f),
                             (u16) (s32) (-1.0f / xScale * 1024.0f));
 }
 
 void Lib_TextureRect_IA8_MirX(Gfx** gfxPtr, u8* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                               f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_8b, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                         G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-    gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + width * xScale) * 4.0f), (s32) ((yPos + height * yScale) * 4.0f),
+    gSPWideTextureRectangle((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (width * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (height * yScale)) * 4.0f),
                             G_TX_RENDERTILE, (width - 1) * 32, 0, (u16) (s32) (-1.0f / xScale * 1024.0f),
                             (s32) (1.0f / yScale * 1024.0f));
 }
 
 void Lib_TextureRect_IA8_MirY(Gfx** gfxPtr, u8* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                               f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_8b, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                         G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-    gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + width * xScale) * 4.0f), (s32) ((yPos + height * yScale) * 4.0f),
+    gSPWideTextureRectangle((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (width * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (height * yScale)) * 4.0f),
                             G_TX_RENDERTILE, 0, (height - 1) * 32, (s32) (1.0f / xScale * 1024.0f),
                             (u16) (s32) (-1.0f / yScale * 1024.0f));
 }
 
 void Lib_TextureRect_IA16(Gfx** gfxPtr, u16* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                           f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_16b, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                         G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-    gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + width * xScale) * 4.0f), (s32) ((yPos + height * yScale) * 4.0f),
+    gSPWideTextureRectangle((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (width * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (height * yScale)) * 4.0f),
                             G_TX_RENDERTILE, 0, 0, (s32) (1.0f / xScale * 1024.0f), (s32) (1.0f / yScale * 1024.0f));
 }
 
 void Lib_TextureRect_IA16_MirX(Gfx** gfxPtr, u16* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                                f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_16b, width, height, 0, G_TX_MIRROR | G_TX_WRAP,
                         G_TX_MIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-    gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + width * xScale) * 4.0f), (s32) ((yPos + height * yScale) * 4.0f),
+    gSPWideTextureRectangle((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (width * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (height * yScale)) * 4.0f),
                             G_TX_RENDERTILE, (width - 1) * 32, 0, (u16) (s32) (-1.0f / xScale * 1024.0f),
                             (s32) (1.0f / yScale * 1024.0f));
 }
 
 void Lib_TextureRect_IA16_MirY(Gfx** gfxPtr, u16* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                                f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_16b, width, height, 0, G_TX_MIRROR | G_TX_WRAP,
                         G_TX_MIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-    gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + width * xScale) * 4.0f), (s32) ((yPos + height * yScale) * 4.0f),
+    gSPWideTextureRectangle((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (width * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (height * yScale)) * 4.0f),
                             G_TX_RENDERTILE, 0, (height - 1) * 32, (s32) (1.0f / xScale * 1024.0f),
                             (u16) (s32) (-1.0f / yScale * 1024.0f));
 }
 
 void Lib_TextureRect_IA16_MirXY(Gfx** gfxPtr, u16* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                                 f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_IA, G_IM_SIZ_16b, width, height, 0, G_TX_MIRROR | G_TX_WRAP,
                         G_TX_MIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-    gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + width * xScale) * 4.0f), (s32) ((yPos + height * yScale) * 4.0f),
+    gSPWideTextureRectangle((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (width * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (height * yScale)) * 4.0f),
                             G_TX_RENDERTILE, (width - 1) * 32, (height - 1) * 32,
                             (u16) (s32) (-1.0f / xScale * 1024.0f), (u16) (s32) (-1.0f / yScale * 1024.0f));
 }
 
 void Lib_TextureRect_RGBA32(Gfx** gfxPtr, u32* texture, u32 width, u32 height, f32 xPos, f32 yPos, f32 xScale,
                             f32 yScale) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPLoadTextureBlock((*gfxPtr)++, texture, G_IM_FMT_RGBA, G_IM_SIZ_32b, width, height, 0, G_TX_NOMIRROR | G_TX_WRAP,
                         G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-    gSPWideTextureRectangle((*gfxPtr)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + width * xScale) * 4.0f), (s32) ((yPos + height * yScale) * 4.0f),
+    gSPWideTextureRectangle((*gfxPtr)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f), (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (width * xScale)) * 4.0f), (s32) (CoopSplit_TextureY(yPos + (height * yScale)) * 4.0f),
                             G_TX_RENDERTILE, 0, 0, (s32) (1.0f / xScale * 1024.0f), (s32) (1.0f / yScale * 1024.0f));
 }
 
 void Graphics_FillRectangle(Gfx** gfxPtr, s32 ulx, s32 uly, s32 lrx, s32 lry, u8 r, u8 g, u8 b, u8 a) {
+    if (CoopSplit_CurrentViewPlayer() >= 0) { // COOP: HUD fills use the same transform as the HUD textures
+        ulx = (s32) CoopSplit_TextureX((f32) ulx);
+        uly = (s32) CoopSplit_TextureY((f32) uly);
+        lrx = (s32) CoopSplit_TextureX((f32) lrx);
+        lry = (s32) CoopSplit_TextureY((f32) lry);
+    }
     if (a != 0) {
         gDPPipeSync((*gfxPtr)++);
         gDPSetPrimColor((*gfxPtr)++, 0x00, 0x00, r, g, b, a);

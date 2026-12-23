@@ -34,9 +34,11 @@ static CoopSteamBackend* sSession;
 static char sPresence[COOP_MENU_LINE_SIZE];
 // The lobby's last "players" value ("2/4"), "" for none: the lobby data is set when it changes or the lobby appears.
 static char sLobbyData[16];
-// Public Open Net room published on Steam: the last rich presence text and lobby data set, "" for none.
+// Public Open Net room published on Steam: the last rich presence text, lobby data set and lobby "players" value,
+// "" for none.
 static char sOpenNetPresence[COOP_MENU_LINE_SIZE];
 static char sOpenNetData[COOP_MENU_LINE_SIZE];
+static char sOpenNetPlayers[16];
 
 void CoopMenuSteam_SetAppId(uint32_t appId) {
     sAppId = appId;
@@ -123,7 +125,7 @@ void CoopMenuSteam_Info(CoopMenuSteamInfo* out) {
     Steam_Keep(out);
 }
 
-CoopTransport* CoopMenuSteam_Host(CoopMenuSteamInfo* out, const CoopNetConfig* config) {
+CoopTransport* CoopMenuSteam_Host(CoopMenuSteamInfo* out, bool friendsOnly, const CoopNetConfig* config) {
     CoopSteamBackend* backend;
     CoopTransport* t;
     char error[192] = { 0 };
@@ -148,9 +150,11 @@ CoopTransport* CoopMenuSteam_Host(CoopMenuSteamInfo* out, const CoopNetConfig* c
         return NULL;
     }
     sSession = backend;
-    // A friends-only lobby, so friends see "Join game" in their Steam friends list and Invite friends can open the
-    // Steam invite window for it. A library without lobby support still hosts: the Steam ID can be typed as before.
-    CoopSteamFlat_LobbyCreate(backend, error, sizeof(error));
+    // A lobby with its Steam name, so friends see "Join game" in their Steam friends list and Invite friends can
+    // open the Steam invite window for it. Public (the default) lets another player join by typing the host's Steam
+    // name and shows the game in the Public games list; friendsOnly is in no list. A library without lobby support
+    // still hosts: the Steam ID can be typed as before.
+    CoopSteamFlat_LobbyCreate(backend, friendsOnly, error, sizeof(error));
     return t;
 }
 
@@ -203,7 +207,7 @@ bool CoopMenuSteam_Invite(char* why, size_t whySize) {
     CoopSteamBackend* backend = (sSession != NULL) ? sSession : NULL;
 
     if ((backend == NULL) && (sWatch != NULL) && (CoopSteamFlat_LobbyId(sWatch) != 0)) {
-        backend = sWatch; // hosting a public Open Net room with a Steam friends-only lobby
+        backend = sWatch; // hosting a public Open Net room with a public Steam lobby
     }
     if (backend == NULL) {
         snprintf(why, whySize, "%s", "Steam is not hosting a game");
@@ -273,6 +277,150 @@ int CoopMenuSteam_JoinLobby(const char* lobbyId, char* hostId, size_t hostIdSize
         return 2;
     }
     return Steam_PumpLobby(lobby, hostId, hostIdSize, why, whySize);
+}
+
+// CoopMenuBackend.steamFindHost: finds a public Steam lobby that hosts under a Steam name. Uses the idle Steam
+// connection (opens it when needed); a Steam that cannot open is reported in the player's words.
+int CoopMenuSteam_FindHost(const char* name, char* hostId, size_t hostIdSize, char* hostName, size_t hostNameSize,
+                           char* why, size_t whySize) {
+    CoopMenuSteamInfo info;
+    char error[COOP_MENU_LINE_SIZE] = "";
+    CoopSteamId host = 0;
+    int result;
+
+    if ((hostId != NULL) && (hostIdSize > 0)) {
+        hostId[0] = '\0';
+    }
+    if ((hostName != NULL) && (hostNameSize > 0)) {
+        hostName[0] = '\0';
+    }
+    if (whySize > 0) {
+        why[0] = '\0';
+    }
+    if (Steam_Keep(&info) == NULL) {
+        CoopMenu_SteamInfoText(&info, why, whySize);
+        return 2;
+    }
+    result = CoopSteamFlat_FindByName(sWatch, name, &host, hostName, hostNameSize, error, sizeof(error));
+    if (result == 1) {
+        if ((hostId != NULL) && (hostIdSize > 0)) {
+            snprintf(hostId, hostIdSize, "%llu", (unsigned long long) host);
+        }
+        return 1;
+    }
+    if (result == 2) {
+        snprintf(why, whySize, "%s", (error[0] != '\0') ? error : "Could not find that Steam name.");
+        return 2;
+    }
+    return 0;
+}
+
+// One public game in the menu's list from the backend's entry.
+static void Steam_CopyLobby(CoopMenuPublicGame* g, const CoopSteamLobbyInfo* l) {
+    memset(g, 0, sizeof(*g));
+    g->openNet = l->openNet;
+    snprintf(g->hostId, sizeof(g->hostId), "%llu", (unsigned long long) l->owner);
+    snprintf(g->hostName, sizeof(g->hostName), "%s", l->hostName);
+    g->nameMismatch = l->nameMismatch;
+    g->players = l->players;
+    g->maxPlayers = l->maxPlayers;
+    snprintf(g->version, sizeof(g->version), "%s", l->version);
+    snprintf(g->openNetServer, sizeof(g->openNetServer), "%s", l->openNetServer);
+    g->openNetPort = l->openNetPort;
+    snprintf(g->openNetRoom, sizeof(g->openNetRoom), "%s", l->openNetRoom);
+}
+
+// CoopMenuBackend.steamLobbies: the public games for the Steam tab's Public games list. Uses the idle Steam connection
+// (opens it when needed); a Steam that cannot open is reported in the player's words.
+int CoopMenuSteam_Lobbies(CoopMenuPublicGame* out, int max, int* count, char* why, size_t whySize) {
+    CoopMenuSteamInfo info;
+    CoopSteamLobbyInfo lobbies[COOP_MENU_PUBLIC_GAMES_MAX];
+    char error[COOP_MENU_LINE_SIZE] = "";
+    int result;
+    int found = 0;
+    int i;
+
+    if (count != NULL) {
+        *count = 0;
+    }
+    if ((why != NULL) && (whySize > 0)) {
+        why[0] = '\0';
+    }
+    if ((out == NULL) || (max <= 0)) {
+        return 2;
+    }
+    if (max > COOP_MENU_PUBLIC_GAMES_MAX) {
+        max = COOP_MENU_PUBLIC_GAMES_MAX;
+    }
+    if (Steam_Keep(&info) == NULL) {
+        CoopMenu_SteamInfoText(&info, why, whySize);
+        return 2;
+    }
+    result = CoopSteamFlat_ListLobbies(sWatch, lobbies, max, &found, error, sizeof(error));
+    if (result != 1) {
+        if ((result == 2) && (why != NULL) && (whySize > 0)) {
+            snprintf(why, whySize, "%s", (error[0] != '\0') ? error : "Could not list public games.");
+        }
+        return result;
+    }
+    if (found < 0) {
+        found = 0;
+    }
+    if (found > max) {
+        found = max;
+    }
+    for (i = 0; i < found; i++) {
+        Steam_CopyLobby(&out[i], &lobbies[i]);
+    }
+    if (count != NULL) {
+        *count = found;
+    }
+    return 1;
+}
+
+// CoopMenuBackend.steamLobbiesWatch: live updates of the list the last CoopMenuSteam_Lobbies call handed out.
+int CoopMenuSteam_LobbiesWatch(CoopMenuPublicGame* out, int max, int* count, char* why, size_t whySize) {
+    CoopSteamLobbyInfo lobbies[COOP_MENU_PUBLIC_GAMES_MAX];
+    char error[COOP_MENU_LINE_SIZE] = "";
+    int result;
+    int found = 0;
+    int i;
+
+    if (count != NULL) {
+        *count = 0;
+    }
+    if ((why != NULL) && (whySize > 0)) {
+        why[0] = '\0';
+    }
+    if (out == NULL) {
+        return 2;
+    }
+    if (max > COOP_MENU_PUBLIC_GAMES_MAX) {
+        max = COOP_MENU_PUBLIC_GAMES_MAX;
+    }
+    if ((max <= 0) || (sWatch == NULL)) {
+        return 0;
+    }
+    result = CoopSteamFlat_ListWatch(sWatch, lobbies, max, &found, error, sizeof(error));
+    if (result != 1) {
+        if ((result == 2) && (why != NULL) && (whySize > 0)) {
+            snprintf(why, whySize, "%s", (error[0] != '\0') ? error : "Could not list public games.");
+        }
+        return result;
+    }
+    if (found < 0) {
+        found = 0;
+    }
+    if (found > max) {
+        found = max;
+    }
+    for (i = 0; i < found; i++) {
+        Steam_CopyLobby(&out[i], &lobbies[i]);
+    }
+    if (count != NULL) {
+        *count = found;
+    }
+    return 1;
 }
 
 // The game version for Steam's rich presence and lobby data: the menu bar's short label ("v0.2.0-a2" for a clean
@@ -384,11 +532,12 @@ bool CoopMenuSteam_Handoff(char* server, size_t serverSize, uint16_t* port, char
     return false;
 }
 
-void CoopMenuSteam_OpenNetPresence(const char* server, uint16_t port, const char* room) {
+void CoopMenuSteam_OpenNetPresence(const char* server, uint16_t port, const char* room, int players) {
     char serverKey[COOP_OPENNET_SERVER_MAX + 32];
     char portKey[16];
     char status[COOP_MENU_LINE_SIZE];
     char lobbyKey[24];
+    char count[16];
     char error[128] = { 0 };
 
     if ((server == NULL) || (server[0] == '\0') || (room == NULL) || (room[0] == '\0')) {
@@ -404,11 +553,18 @@ void CoopMenuSteam_OpenNetPresence(const char* server, uint16_t port, const char
             }
             sOpenNetPresence[0] = '\0';
             sOpenNetData[0] = '\0';
+            sOpenNetPlayers[0] = '\0';
         }
         return;
     }
     if (Steam_Keep(NULL) == NULL) {
         return;
+    }
+    if (players <= 0) {
+        players = 1;
+    }
+    if (players > COOP_SESSION_PLAYERS) {
+        players = COOP_SESSION_PLAYERS;
     }
     snprintf(serverKey, sizeof(serverKey), "%s:%u", server, (unsigned) port);
     snprintf(portKey, sizeof(portKey), "%u", (unsigned) port);
@@ -421,19 +577,43 @@ void CoopMenuSteam_OpenNetPresence(const char* server, uint16_t port, const char
         CoopSteamFlat_SetPresence(sWatch, "status", status);
         snprintf(sOpenNetPresence, sizeof(sOpenNetPresence), "%s", status);
     }
-    // A friends-only Steam lobby carries the same details, so a Steam invite or Join game hands the friend to Open Net.
-    if (CoopSteamFlat_LobbyCreate(sWatch, error, sizeof(error)) &&
+    // A public Steam lobby carries the same details, so a Steam invite or Join game hands the friend to Open Net, and
+    // the Steam tab's Public games list shows the room with its host name, player count and version.
+    if (CoopSteamFlat_LobbyCreate(sWatch, false, error, sizeof(error)) &&
         CoopSteamFlat_LobbyReady(sWatch, error, sizeof(error))) {
         char lobbyKeyText[24];
+        char ownName[COOP_MENU_STEAM_NAME_SIZE] = "";
+        char version[32] = "";
 
         snprintf(lobbyKeyText, sizeof(lobbyKeyText), "%llu", (unsigned long long) CoopSteamFlat_LobbyId(sWatch));
         snprintf(lobbyKey, sizeof(lobbyKey), "%s", lobbyKeyText);
+        snprintf(count, sizeof(count), "%d/%d", players, COOP_SESSION_PLAYERS);
         if (strcmp(sOpenNetData, status) != 0) {
-            CoopSteamFlat_LobbySetData(sWatch, "opennet_server", server);
-            CoopSteamFlat_LobbySetData(sWatch, "opennet_port", portKey);
-            CoopSteamFlat_LobbySetData(sWatch, "opennet_room", room);
+            // Not a Steam session host: mark the lobby as an Open Net room, so a join by Steam name does not pick it
+            // (friends reach the room through the Steam invite or Join game handoff). Every key is set until all of
+            // them took: a key Steam refused is tried again on the next tick.
+            bool ok = CoopSteamFlat_LobbySetData(sWatch, "starship", "opennet");
+
+            if (CoopSteamFlat_Name(sWatch, sWatch->ops->self(sWatch), ownName, sizeof(ownName))) {
+                ok = CoopSteamFlat_LobbySetData(sWatch, "hostname", ownName) && ok;
+            } else {
+                ok = false;
+            }
+            Steam_Version(version, sizeof(version));
+            ok = CoopSteamFlat_LobbySetData(sWatch, "version", version) && ok;
+            ok = CoopSteamFlat_LobbySetData(sWatch, "opennet_server", server) && ok;
+            ok = CoopSteamFlat_LobbySetData(sWatch, "opennet_port", portKey) && ok;
+            ok = CoopSteamFlat_LobbySetData(sWatch, "opennet_room", room) && ok;
             CoopSteamFlat_SetPresence(sWatch, "lobby", lobbyKey);
-            snprintf(sOpenNetData, sizeof(sOpenNetData), "%s", status);
+            if (ok) {
+                snprintf(sOpenNetData, sizeof(sOpenNetData), "%s", status);
+                sOpenNetPlayers[0] = '\0'; // the new lobby has no players value yet
+            }
+        }
+        if (strcmp(count, sOpenNetPlayers) != 0) {
+            if (CoopSteamFlat_LobbySetData(sWatch, "players", count)) {
+                snprintf(sOpenNetPlayers, sizeof(sOpenNetPlayers), "%s", count);
+            }
         }
     }
 }

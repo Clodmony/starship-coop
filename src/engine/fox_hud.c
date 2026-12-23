@@ -7,8 +7,13 @@
 #include "port/coop/game/players.h" // COOP: the HUD shows the client's own player (#30)
 #include "port/coop/game/score.h"   // COOP: the team's pool of lives (#210)
 #include "port/coop/game/team.h"    // COOP: no boss-fight wingman for a human-flown character (#15)
+#include "port/coop/game/names.h"   // COOP: a player's own name in the radio box
+#include "port/coop/game/avatar.h"  // COOP: a player's own picture in team status
+#include "port/coop/game/radio_box.h" // COOP: test trace of what the radio box drew
 #include "port/coop/game/split.h"   // COOP: local split screen: HUD per view (WP-15)
 #include "port/coop/game/save.h"    // COOP: Bolse and Area 6 clear and medal count as earned in a session
+#include "port/coop/game/ship_color.h" // COOP: player colors in the HUD
+#include "port/coop/game/team.h"      // COOP: team health rows
 
 Vec3f D_801616A0;
 Vec3f D_801616B0;
@@ -146,8 +151,11 @@ void HUD_LivesCount1_Draw(f32 xPos, f32 yPos, s32 lifeCount) {
     s32 maxLives;
     s32 digits;
 
+    const uint8_t* lifeRgb = CoopShipColor_PlayerRgb(CoopPlayers_HudIndex()); // COOP: player's color on the lives icon and number
+
     RCP_SetupDL(&gMasterDisp, SETUPDL_78_OPTIONAL);
-    gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
+    gDPSetPrimColor(gMasterDisp++, 0, 0, (lifeRgb != NULL) ? lifeRgb[0] : 255, (lifeRgb != NULL) ? lifeRgb[1] : 255,
+                    (lifeRgb != NULL) ? lifeRgb[2] : 255, 255);
 
     player = &gPlayer[CoopPlayers_ViewIndex()]; // COOP: was player 0 (#30)
 
@@ -175,7 +183,8 @@ void HUD_LivesCount1_Draw(f32 xPos, f32 yPos, s32 lifeCount) {
         yPos -= 1.0f;
 
         RCP_SetupDL(&gMasterDisp, SETUPDL_76_OPTIONAL);
-        gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
+        gDPSetPrimColor(gMasterDisp++, 0, 0, (lifeRgb != NULL) ? lifeRgb[0] : 255, (lifeRgb != NULL) ? lifeRgb[1] : 255,
+                        (lifeRgb != NULL) ? lifeRgb[2] : 255, 255);
 
         if (lifeCount < 0) {
             lifeCount = 0;
@@ -257,13 +266,14 @@ void HUD_TeamDownWrench_Draw(s32 arg0) {
 
 void TextureRect_CI8_2(Gfx** gfxP, u8* texture, u16* palette, u32 tWidth, u32 tHeight, f32 xPos, f32 yPos, f32 xScale,
                        f32 yScale, f32 xWidth, f32 yWidth) {
-    yPos += CoopSplit_TextureYOffset(); // COOP: the lower view of split screen draws its HUD lower
     gDPPipeSync((*gfxP)++);
     gDPLoadTLUT((*gfxP)++, 256, 256, palette);
     gDPLoadTextureBlock((*gfxP)++, texture, G_IM_FMT_CI, G_IM_SIZ_8b, tWidth, tHeight, 0, G_TX_NOMIRROR, G_TX_NOMIRROR,
                         G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-    gSPWideTextureRectangle((*gfxP)++, (s32) (xPos * 4.0f), (s32) (yPos * 4.0f),
-                            (s32) ((xPos + (xWidth * xScale)) * 4.0f), (s32) ((yPos + (yWidth * yScale)) * 4.0f),
+    gSPWideTextureRectangle((*gfxP)++, (s32) (CoopSplit_TextureX(xPos) * 4.0f),
+                            (s32) (CoopSplit_TextureY(yPos) * 4.0f),
+                            (s32) (CoopSplit_TextureX(xPos + (xWidth * xScale)) * 4.0f),
+                            (s32) (CoopSplit_TextureY(yPos + (yWidth * yScale)) * 4.0f),
                             G_TX_RENDERTILE, 0 * 32, 0 * 32, (s32) (1 / xScale * (32 * 32)),
                             (s32) (1 / yScale * (32 * 32)));
 }
@@ -515,12 +525,17 @@ void HUD_GoldRings_Draw(void) {
     Lib_InitPerspective(&gMasterDisp);
 }
 
-void HUD_TeamShields_Draw(f32 xPos, f32 yPos, s32 arg2) {
-    f32 xScale = 0.82f;
+// COOP: a team shield gauge tinted with a player's ship color (rgb, NULL for white) and scaled (1.0 is the original
+// size). HUD_TeamShields_Draw keeps the original white call.
+void HUD_TeamShields_DrawTint(f32 xPos, f32 yPos, s32 arg2, const uint8_t* rgb, f32 scale) {
+    const f32 xScale = 0.82f * ((scale > 0.0f) ? scale : 1.0f);
+    const s32 red = (rgb != NULL) ? rgb[0] : 255;
+    const s32 green = (rgb != NULL) ? rgb[1] : 255;
+    const s32 blue = (rgb != NULL) ? rgb[2] : 255;
     s32 pad;
 
     RCP_SetupDL(&gMasterDisp, SETUPDL_75);
-    gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
+    gDPSetPrimColor(gMasterDisp++, 0, 0, red, green, blue, 255);
 
     if (arg2 != 0) {
         HUD_ShieldGaugeBars_Draw((7.0f * xScale) + xPos, yPos + 2.0f, xScale, 1.0f, arg2 / 255.0f);
@@ -538,10 +553,14 @@ void HUD_TeamShields_Draw(f32 xPos, f32 yPos, s32 arg2) {
     }
 
     RCP_SetupDL(&gMasterDisp, SETUPDL_76);
-    gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
+    gDPSetPrimColor(gMasterDisp++, 0, 0, red, green, blue, 255);
     HUD_ShieldGaugeEdgeLeft_Draw(xPos, yPos, xScale, 1.0f);
     HUD_ShieldGaugeEdgeRight_Draw(xPos + (7.0f * xScale) + (xScale * 6.0f) * 8.0f, yPos, 1.0f, 1.0f);
     HUD_ShieldGaugeFrame_Draw(xPos + (7.0f * xScale), yPos, xScale * 6.0f, 1.0f);
+}
+
+void HUD_TeamShields_Draw(f32 xPos, f32 yPos, s32 arg2) {
+    HUD_TeamShields_DrawTint(xPos, yPos, arg2, NULL, 1.0f);
 }
 
 s32 HUD_GetLevelIndex(void) {
@@ -734,7 +753,7 @@ void HUD_TitleCard_Draw(f32 x, f32 y) {
     }
 
     if (gCurrentLevel != LEVEL_TRAINING) {
-        HUD_LivesCount1_Draw(132.0f, 124.0f, gLifeCount[gPlayerNum]);
+        HUD_LivesCount1_Draw(132.0f, 124.0f, gLifeCount[CoopScore_LifeSlot(gPlayerNum)]);
     }
 }
 
@@ -963,9 +982,12 @@ void HUD_LivesCount2_Draw(f32 x, f32 y, s32 number) {
     s32 i;
     s32 form;
 
+    const uint8_t* lifeRgb = CoopShipColor_PlayerRgb(CoopPlayers_HudIndex()); // COOP: player's color on the lives icon and number
+
     CoopScore_NoteLivesDrawn(number); // COOP: the number drawn, for the view trace (#335)
     RCP_SetupDL(&gMasterDisp, SETUPDL_78_OPTIONAL);
-    gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
+    gDPSetPrimColor(gMasterDisp++, 0, 0, (lifeRgb != NULL) ? lifeRgb[0] : 255, (lifeRgb != NULL) ? lifeRgb[1] : 255,
+                    (lifeRgb != NULL) ? lifeRgb[2] : 255, 255);
 
     form = FORM_ARWING;
 
@@ -1015,8 +1037,56 @@ void HUD_LivesCount2_Draw(f32 x, f32 y, s32 number) {
     Lib_TextureRect_CI4(&gMasterDisp, sLivesCounterTexs[form], sLivesCounterTLUTs[form], 16, 16, x0, y0, 1.0f, 1.0f);
     Lib_TextureRect_CI4(&gMasterDisp, aXTex, aXTLUT, 16, 7, x1, y1, 1.0f, 1.0f);
 
-    gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 0, 255);
+    gDPSetPrimColor(gMasterDisp++, 0, 0, (lifeRgb != NULL) ? lifeRgb[0] : 255, (lifeRgb != NULL) ? lifeRgb[1] : 255,
+                    (lifeRgb != NULL) ? lifeRgb[2] : 0, 255);
     Graphics_DisplayHUDNumber(x2, y2, number);
+}
+
+// COOP: always-on team health bars, right of the screen below the top HUD, while a level is played (CVar
+// gCoopTeamHealth, default on). The rows sit inside the top 120 px band each split-screen view shows, and their
+// rectangle is in view.c's tag safe rects. The level start, pause and level clear screens keep HUD_TeammateStatus_Draw.
+// Display only: CoopTeam_DisplayShields is the value the status screens and the radio bar draw.
+void HUD_TeamHealth_Draw(void) {
+    static const char* sClassicNames[] = { "FALCO", "SLIPPY", "PEPPY" };
+    s32 pct = CVarGetInteger("gCoopTeamHealthScale", 100); // COOP: display scaling for the rows (50..150 %)
+    const f32 ts = ((pct < 50) ? 50 : (pct > 150) ? 150 : pct) / 100.0f;
+    const f32 barWidth = COOP_TEAM_HEALTH_BAR_WIDTH * ts;
+    const f32 barX = OTRGetDimensionFromRightEdgeOverride(COOP_TEAM_HEALTH_RIGHT) - barWidth;
+    const f32 nameRight = barX - COOP_TEAM_HEALTH_LABEL_GAP;
+    const bool playerNames = CVarGetInteger("gCoopPlayerNames", 1) != 0;
+    s32 i;
+
+    for (i = 0; i < 3; i++) {
+        const s32 teamId = TEAM_ID_FALCO + i;
+        const s32 coopPlayer = CoopTeam_Player(teamId);
+        const s32 shield = CoopTeam_DisplayShields(teamId);
+        const s32 barShield = (shield == -2) ? 0 : shield; // an absent wingman shows an empty bar, not DOWN
+        const char* label = ((coopPlayer >= 0) && playerNames) ? CoopNames_Label(coopPlayer) : sClassicNames[i];
+        const uint8_t* rgb = (coopPlayer >= 0) ? CoopShipColor_PlayerRgb(coopPlayer) : NULL;
+        const s32 labelWidth = Graphics_GetSmallTextWidth((char*) label);
+        // Fit to the base label column first, then scale both axes by the display scale, so a long name never grows
+        // wider than COOP_TEAM_HEALTH_LABEL_WIDTH * ts.
+        const f32 labelFit = (labelWidth > COOP_TEAM_HEALTH_LABEL_WIDTH) ? COOP_TEAM_HEALTH_LABEL_WIDTH / (f32) labelWidth : 1.0f;
+        const f32 labelScale = labelFit * ts;
+        const f32 y = COOP_TEAM_HEALTH_TOP + (i * COOP_TEAM_HEALTH_STEP * ts);
+
+        RCP_SetupDL(&gMasterDisp, SETUPDL_76_OPTIONAL);
+        if (shield <= 0) {
+            gDPSetPrimColor(gMasterDisp++, 0, 0, 48, 48, 48, 255);
+        } else if (rgb != NULL) {
+            gDPSetPrimColor(gMasterDisp++, 0, 0, rgb[0], rgb[1], rgb[2], 255);
+        } else {
+            gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
+        }
+        Graphics_DisplaySmallText(nameRight - (labelWidth * labelScale), y + 2.0f, labelScale, ts, (char*) label);
+        HUD_TeamShields_DrawTint(barX, y, barShield, (shield > 0) ? rgb : NULL, ts);
+        if ((shield <= 0) && (shield != -2)) {
+            RCP_SetupDL(&gMasterDisp, SETUPDL_76_OPTIONAL);
+            gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 0, 255);
+            Graphics_DisplaySmallText(barX + (8.0f * 0.82f * ts) + 4.0f, y + 2.0f, ts, ts, "DOWN");
+        }
+        CoopTeamHealth_NoteRow(teamId, shield, label); // COOP: test trace
+    }
 }
 
 void HUD_TeammateStatus_Draw(void) {
@@ -1051,14 +1121,40 @@ void HUD_TeammateStatus_Draw(void) {
     y[2][2] = y[1][2];
 
     for (j = 0; j < 3; j++) {
+        // COOP: follow-up 7: a human wingman shows its own name and picture in team status, as the radio box and
+        // pause/clear status do. The switches keep the classic sprites for players who want them (follow-up 6).
+        const s32 teamId = 3 - j;
+        const s32 coopPlayer = CoopTeam_Player(teamId);
+        const bool playerNames = CVarGetInteger("gCoopPlayerNames", 1) != 0;
+        const bool playerPictures = CVarGetInteger("gCoopPlayerPictures", 1) != 0;
+        const uint16_t* avatar = ((coopPlayer >= 0) && playerPictures && CoopAvatar_Has(coopPlayer))
+                                     ? CoopAvatar_TexNow(coopPlayer)
+                                     : NULL;
+
         HUD_MsgWindowBg_Draw2(x[j][0] - 6.0f, y[j][1] - 1.0f, 2.4f, 0.7f);
 
         RCP_SetupDL(&gMasterDisp, SETUPDL_76_OPTIONAL);
-        gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
-        Lib_TextureRect_IA8(&gMasterDisp, sText[j], sTextWidth[j], sTextHeght[j], x[j][1], y[j][1], 1.0f, 1.0f);
+        {
+            const uint8_t* rgb = (coopPlayer >= 0) ? CoopShipColor_PlayerRgb(coopPlayer) : NULL;
+
+            if ((shield > 0) && (rgb != NULL)) {
+                gDPSetPrimColor(gMasterDisp++, 0, 0, rgb[0], rgb[1], rgb[2], 255);
+            } else {
+                gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
+            }
+        }
+        if ((coopPlayer >= 0) && playerNames) {
+            const char* label = CoopNames_Label(coopPlayer);
+            const s32 labelWidth = Graphics_GetSmallTextWidth((char*) label);
+            const f32 labelScale = (labelWidth > sTextWidth[j]) ? (f32) sTextWidth[j] / (f32) labelWidth : 1.0f;
+
+            Graphics_DisplaySmallText(x[j][1], y[j][1], labelScale, 1.0f, (char*) label);
+        } else {
+            Lib_TextureRect_IA8(&gMasterDisp, sText[j], sTextWidth[j], sTextHeght[j], x[j][1], y[j][1], 1.0f, 1.0f);
+        }
 
         RCP_SetupDL(&gMasterDisp, SETUPDL_76_OPTIONAL);
-        shield = CoopTeam_DisplayShields(3 - j); // COOP: a human's share of its larger gauge, not the held 255
+        shield = CoopTeam_DisplayShields(teamId); // COOP: a human's share of its larger gauge, not the held 255
 
         if (shield <= 0) {
             gDPSetPrimColor(gMasterDisp++, 0, 0, 48, 48, 48, 255);
@@ -1066,9 +1162,17 @@ void HUD_TeammateStatus_Draw(void) {
             gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
         }
 
-        Lib_TextureRect_RGBA16(&gMasterDisp, sPortraitTex[j + 1], 44, 44, x[j][0], y[j][0], 1.0f, 1.0f);
+        if (avatar != NULL) {
+            const f32 avatarScale = 44.0f / (f32) COOP_AVATAR_SIZE;
 
-        HUD_TeamShields_Draw(x[j][2], y[j][2], shield);
+            Lib_TextureRect_RGBA16(&gMasterDisp, (u16*) avatar, COOP_AVATAR_SIZE, COOP_AVATAR_SIZE, x[j][0], y[j][0],
+                                   avatarScale, avatarScale);
+        } else {
+            Lib_TextureRect_RGBA16(&gMasterDisp, sPortraitTex[j + 1], 44, 44, x[j][0], y[j][0], 1.0f, 1.0f);
+        }
+
+        HUD_TeamShields_DrawTint(x[j][2], y[j][2], shield,
+                                 (coopPlayer >= 0) ? CoopShipColor_PlayerRgb(coopPlayer) : NULL, 1.0f);
     }
 }
 
@@ -1526,7 +1630,7 @@ void HUD_PauseScreen_Update(void) {
                 gShowBossHealth = false;
                 gFillScreenAlpha = 255;
 
-                if (gLifeCount[gPlayerNum] == 0) {
+                if (gLifeCount[CoopScore_LifeSlot(gPlayerNum)] == 0) {
                     sPauseScreenIwork[0] = 3;
                 } else {
                     sPauseScreenIwork[0] = 3;
@@ -1560,7 +1664,7 @@ void HUD_PauseScreen_Update(void) {
                                 Audio_PlayDeathSequence();
                             }
                             if (sPauseScreenTimer[1] == 10) {
-                                gLifeCount[gPlayerNum]--;
+                                gLifeCount[CoopScore_LifeSlot(gPlayerNum)]--;
                             }
 
                             sPauseScreenTimer[1]++;
@@ -1573,7 +1677,7 @@ void HUD_PauseScreen_Update(void) {
                                 Audio_PlayDeathSequence();
                             }
                             if (sPauseScreenTimer[1] == 6) {
-                                gLifeCount[gPlayerNum]--;
+                                gLifeCount[CoopScore_LifeSlot(gPlayerNum)]--;
                             }
                             sPauseScreenTimer[1]++;
                             if (sPauseScreenTimer[1] > 13) {
@@ -1741,7 +1845,7 @@ void HUD_PauseScreen_Update(void) {
                 if (gCurrentLevel == LEVEL_TRAINING) {
                     Lib_TextureRect_IA8(&gMasterDisp, D_TR_6000000, 96, 12, x1, y1, 1.0f, 1.0f);
                 } else {
-                    if (gLifeCount[gPlayerNum]) {
+                    if (gLifeCount[CoopScore_LifeSlot(gPlayerNum)]) {
                         Lib_TextureRect_IA8(&gMasterDisp, D_1000280, 96, 10, x1, y1, 1.0f, 1.0f);
                     } else {
                         Lib_TextureRect_IA8(&gMasterDisp, D_1000640, 96, 22, x1, y1, 1.0f, 1.0f);
@@ -1757,7 +1861,7 @@ void HUD_PauseScreen_Update(void) {
             case 3:
             case 4:
                 if (gCurrentLevel != LEVEL_TRAINING) {
-                    HUD_LivesCount1_Draw(132.0f, 124.0f, gLifeCount[gPlayerNum]);
+                    HUD_LivesCount1_Draw(132.0f, 124.0f, gLifeCount[CoopScore_LifeSlot(gPlayerNum)]);
                     HUD_LoseLifeExplosion_Draw(sPauseScreenTimer[1]);
                 }
                 break;
@@ -2317,20 +2421,42 @@ void HUD_RadioCharacterName_Draw(void) {
             xPos = 73.0f;
         }
 
+        s32 coopPlayer = CoopTeam_RadioPlayer((s32) gRadioMsgRadioId);
+
+        if (coopPlayer >= 0) {
+            const uint8_t* rgb = CoopShipColor_PlayerRgb(coopPlayer);
+
+            if (rgb != NULL) {
+                gDPSetPrimColor(gMasterDisp++, 0, 0, rgb[0], rgb[1], rgb[2], 255);
+            }
+        }
+        if ((coopPlayer >= 0) && (CVarGetInteger("gCoopPlayerNames", 1) != 0)) {
+            const char* label = CoopNames_Label(coopPlayer);
+
+            CoopRadio_NoteLabel(label); // COOP: test trace
+            Graphics_DisplaySmallText(xPos, 173, 1.0f, 1.0f, (char*) label);
+            return;
+        }
+
         switch ((s32) gRadioMsgRadioId) {
             case RCID_FOX:
+            case RCID_FOX_RED:
+            case RCID_FOX_EXPERT:
                 Graphics_DisplaySmallText(xPos, 173, 1.0f, 1.0f, "FOX");
                 break;
 
             case RCID_FALCO:
+            case RCID_FALCO_RED:
                 Graphics_DisplaySmallText(xPos, 173, 1.0f, 1.0f, "FALCO");
                 break;
 
             case RCID_SLIPPY:
+            case RCID_SLIPPY_RED:
                 Graphics_DisplaySmallText(xPos, 173, 1.0f, 1.0f, "SLIPPY");
                 break;
 
             case RCID_PEPPY:
+            case RCID_PEPPY_RED:
                 Graphics_DisplaySmallText(xPos, 173, 1.0f, 1.0f, "PEPPY");
                 break;
 
@@ -3757,7 +3883,7 @@ void HUD_SinglePlayer(void) {
         }
         CALL_CANCELLABLE_EVENT(DrawLivesCounterHUDEvent) {
             if (gCurrentLevel != LEVEL_TRAINING) {
-                // COOP: was gLifeCount[gPlayerNum]; in co-op the team's pool, whoever the client looks through (#335)
+                // COOP: was gLifeCount[CoopScore_LifeSlot(gPlayerNum)]; in co-op the team's pool, whoever the client looks through (#335)
                 HUD_LivesCount2_Draw(248.0f, 11.0f, gLifeCount[CoopScore_LifeSlot(CoopPlayers_HudIndex())]);
             }
         }
@@ -3766,6 +3892,14 @@ void HUD_SinglePlayer(void) {
         if (gCurrentLevel == LEVEL_TRAINING) {
             Training_RingPassCount_Draw();
         }
+    }
+    // COOP: always-on team health bars while flying, not over the intro, pause or level start/clear team status screens.
+    if ((CVarGetInteger("gCoopTeamHealth", 1) != 0) && (gPlayState == PLAY_UPDATE) && !gVersusMode &&
+        (gShowLevelClearStatusScreen != 1) && (gLevelStartStatusScreenTimer == 0) &&
+        (gCurrentLevel != LEVEL_TRAINING) && (gPlayer[CoopPlayers_HudIndex()].state != PLAYERSTATE_LEVEL_INTRO) &&
+        (gPlayer[CoopPlayers_HudIndex()].state != PLAYERSTATE_NEXT) &&
+        (gPlayer[CoopPlayers_HudIndex()].state != PLAYERSTATE_LEVEL_COMPLETE)) {
+        HUD_TeamHealth_Draw();
     }
 }
 

@@ -53,6 +53,18 @@ static void Apply(int dx, int dy, int sensitivity, int baseX, int baseY, int* pr
     *pressY = DeadZone(outY);
 }
 
+static void ApplyEx(int dx, int dy, int sx, int sy, int invert, int baseX, int baseY, int* pressX, int* pressY,
+                    int* holdX, int* holdY) {
+    int8_t outX = 0;
+    int8_t outY = 0;
+
+    CoopMouseAim_ApplyEx(dx, dy, sx, sy, invert != 0, (int8_t) baseX, (int8_t) baseY, &outX, &outY);
+    *holdX = outX;
+    *holdY = outY;
+    *pressX = DeadZone(outX);
+    *pressY = DeadZone(outY);
+}
+
 int main(void) {
     int px;
     int py;
@@ -98,6 +110,61 @@ int main(void) {
     Apply(-100000, 100000, 300, 0, 0, &px, &py, &hx, &hy);
     Check((px == -60) && (py == -60) && (hx == -76) && (hy == -76), "large negative delta saturates to full stick");
 
+    // Separate X and Y sensitivity: 40 counts right at 100% is +20 X; 40 counts down at 200% is -40 Y.
+    ApplyEx(40, 40, 100, 200, 0, 0, 0, &px, &py, &hx, &hy);
+    Check((px == 20) && (py == -40), "separate X and Y sensitivity scales each axis");
+    ApplyEx(40, 0, 50, 200, 0, 0, 0, &px, &py, &hx, &hy);
+    Check((px == 10) && (py == 0), "X sensitivity does not change with Y sensitivity");
+    ApplyEx(0, -40, 200, 50, 0, 0, 0, &px, &py, &hx, &hy);
+    Check((px == 0) && (py == 10), "Y sensitivity does not change with X sensitivity");
+    ApplyEx(40, 0, 1, 100, 0, 0, 0, &px, &py, &hx, &hy);
+    Check(px == 2, "X sensitivity clamps to minimum 10 percent");
+    ApplyEx(0, -40, 100, 999, 0, 0, 0, &px, &py, &hx, &hy);
+    Check(py == 60, "Y sensitivity clamps to maximum 300 percent");
+
+    // Invert Y: mouse down now gives positive (up) stick, while X is unchanged.
+    ApplyEx(40, 40, 100, 100, 0, 0, 0, &px, &py, &hx, &hy);
+    Check((px == 20) && (py == -20), "normal Y: mouse down is negative stick");
+    ApplyEx(40, 40, 100, 100, 1, 0, 0, &px, &py, &hx, &hy);
+    Check((px == 20) && (py == 20), "inverted Y: mouse down is positive stick");
+    ApplyEx(0, -40, 100, 100, 1, 0, 0, &px, &py, &hx, &hy);
+    Check(py == -20, "inverted Y: mouse up is negative stick");
+    ApplyEx(40, 40, 100, 100, 1, 0, 0, &px, &py, &hx, &hy);
+    Check(DeadZone(hx) == 20 && DeadZone(hy) == 20, "inverted Y hold encodes the same press");
+
+    // Optional aim assist: 0 is off, 100 boosts small presses near the center, and full stick never changes.
+    {
+        int8_t hx8 = 0;
+        int8_t hy8 = 0;
+
+        Check(CoopMouseAim_ClampAssist(-5) == 0 && CoopMouseAim_ClampAssist(999) == 100,
+              "assist clamp bounds 0 to 100");
+        CoopMouseAim_ApplyFull(40, 0, 100, 100, 0, 0, 0, 0, &hx8, &hy8);
+        Check(CoopMouseAim_HoldToPress(hx8) == 20, "assist 0 keeps plain mouse press");
+        CoopMouseAim_ApplyFull(20, 0, 100, 100, 0, 100, 0, 0, &hx8, &hy8);
+        Check(CoopMouseAim_HoldToPress(hx8) == 18, "assist 100 boosts a mid-small press near center");
+        CoopMouseAim_ApplyFull(20, 0, 100, 100, 0, 50, 0, 0, &hx8, &hy8);
+        Check(CoopMouseAim_HoldToPress(hx8) == 14, "assist 50 boosts half as much");
+        CoopMouseAim_ApplyFull(400, 0, 100, 100, 0, 100, 0, 0, &hx8, &hy8);
+        Check(CoopMouseAim_HoldToPress(hx8) == 60, "assist never changes full stick");
+        CoopMouseAim_ApplyFull(-20, 0, 100, 100, 0, 100, 0, 0, &hx8, &hy8);
+        Check(CoopMouseAim_HoldToPress(hx8) == -18, "assist is symmetric for negative stick");
+        CoopMouseAim_ApplyFull(20, 0, 100, 100, 0, 100, 0, 0, NULL, &hy8);
+        CoopMouseAim_ApplyFull(20, 0, 100, 100, 0, 100, 0, 0, &hx8, NULL);
+    }
+
+    // HoldToPress matches the controller dead zone in both directions.
+    Check(CoopMouseAim_HoldToPress(0) == 0 && CoopMouseAim_HoldToPress(16) == 0 && CoopMouseAim_HoldToPress(17) == 1,
+          "hold to press dead zone positive");
+    Check(CoopMouseAim_HoldToPress(-16) == 0 && CoopMouseAim_HoldToPress(-17) == -1,
+          "hold to press dead zone negative");
+    Check(CoopMouseAim_HoldToPress(76) == 60 && CoopMouseAim_HoldToPress(-76) == -60 &&
+              CoopMouseAim_HoldToPress(1000) == 60,
+          "hold to press clamps to 60");
+    ApplyEx(400, -400, 300, 300, 0, 0, 0, &px, &py, &hx, &hy);
+    Check(CoopMouseAim_HoldToPress(hx) == px && CoopMouseAim_HoldToPress(hy) == py,
+          "hold to press matches ApplyEx output");
+
     // Base stick and mouse add, then clamp together.
     Apply(40, 0, 100, 40, 0, &px, &py, &hx, &hy);
     Check(px == 44, "mouse adds to base stick");
@@ -112,6 +179,8 @@ int main(void) {
 
         CoopMouseAim_Apply(40, 40, 100, 0, 0, NULL, &tmp);
         CoopMouseAim_Apply(40, 40, 100, 0, 0, &tmp, NULL);
+        CoopMouseAim_ApplyEx(40, 40, 100, 100, true, 0, 0, NULL, &tmp);
+        CoopMouseAim_ApplyEx(40, 40, 100, 100, true, 0, 0, &tmp, NULL);
     }
     Check(1, "null outputs are ignored");
 

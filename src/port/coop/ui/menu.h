@@ -44,8 +44,15 @@ extern "C" {
 // A Steam name (persona name, the name in the Steam friends list): up to 64 bytes and the end of the string.
 #define COOP_MENU_STEAM_NAME_CHARS 64
 #define COOP_MENU_STEAM_NAME_SIZE (COOP_MENU_STEAM_NAME_CHARS + 1)
-// The Steam friends shown in the Co-op window, and the room text stored for an Open Net public room.
+// The Steam friends shown in the Co-op window, the public games in the Steam tab's Public games list, and the room text
+// stored for an Open Net public room.
 #define COOP_MENU_STEAM_FRIENDS_MAX 32
+#define COOP_MENU_PUBLIC_GAMES_MAX 16
+// The blocked players (Steam IDs) the Steam tab keeps: their public games are hidden and joining them is refused.
+#define COOP_MENU_BLOCKED_MAX 16
+// The Steam tab's Public games list refreshes itself this often while the tab stays open; the shown rows stay while
+// the new list is on its way.
+#define COOP_MENU_PUBLIC_GAMES_AUTO_MS 6000
 #define COOP_MENU_OPENNET_ROOM_SIZE COOP_OPENNET_ROOM_TEXT_MAX
 
 typedef enum {
@@ -55,8 +62,8 @@ typedef enum {
     COOP_MENU_JOINED,     // client: the host let us in
 } CoopMenuPhase;
 
-// How Steam is, for the Steam controls of the Co-op window (transport_steam.h, WP-26): hosting or joining by Steam ID
-// through Steam's relay network, with no port forwarding and no relay server.
+// How Steam is, for the Steam controls of the Co-op window (transport_steam.h, WP-26): hosting or joining by Steam name
+// or Steam ID through Steam's relay network, with no port forwarding and no relay server.
 typedef enum {
     COOP_MENU_STEAM_UNCHECKED,   // Steam was not asked yet
     COOP_MENU_STEAM_OK,          // Steam is running and logged in; id holds this player's Steam ID
@@ -87,6 +94,21 @@ typedef struct {
     char openNetRoom[COOP_MENU_OPENNET_ROOM_SIZE];
     char lobbyId[COOP_MENU_STEAM_LOBBY_SIZE];
 } CoopMenuSteamFriend;
+
+// One public game in the Steam tab's Public games list: an open Steam Co-op lobby, or an Open Net public room published
+// on Steam (openNet is set: Join joins that Open Net room instead of the host over Steam).
+typedef struct {
+    bool openNet;                                  // an Open Net public room
+    char hostId[COOP_MENU_STEAM_ID_SIZE];          // the host's Steam ID (the lobby owner)
+    char hostName[COOP_MENU_STEAM_NAME_SIZE];      // the host's Steam name; "" when the lobby has none
+    bool nameMismatch;                             // the lobby name differs from the owner's Steam name (hostName is the real name)
+    uint8_t players;                               // players in the game now
+    uint8_t maxPlayers;                            // most players it takes
+    char version[32];                              // the game version the host runs; "" when not known
+    char openNetServer[COOP_MENU_ADDRESS_SIZE];    // openNet: the Open Net server address without a port
+    uint16_t openNetPort;                          // openNet: its port
+    char openNetRoom[COOP_MENU_OPENNET_ROOM_SIZE]; // openNet: the public room ID
+} CoopMenuPublicGame;
 
 // What the menu needs from outside. The game passes the SDL2_net transport and CoopIdentity_FromGame; a test can pass
 // anything else.
@@ -135,7 +157,8 @@ typedef struct {
     // the session, which owns it from then on; on failure they return NULL and fill out the same way (never OK; when
     // Steam itself opened, id still holds this player's Steam ID, so the menu can name an own-ID refusal).
     void (*steamInfo)(CoopMenuSteamInfo* out);
-    CoopTransport* (*steamHost)(CoopMenuSteamInfo* out, const CoopNetConfig* config);
+    // friendsOnly: a public lobby, or a friends-only lobby (in no lobby list and found by no name).
+    CoopTransport* (*steamHost)(CoopMenuSteamInfo* out, bool friendsOnly, const CoopNetConfig* config);
     CoopTransport* (*steamConnect)(const char* hostId, CoopMenuSteamInfo* out, const CoopNetConfig* config);
     // Steam friends (optional, NULL for none; with both steamInvite and steamJoinRequest the window offers Invite
     // friends and joins a friend's game from the Steam friends list). steamInvite opens Steam's invite window for a
@@ -175,14 +198,33 @@ typedef struct {
     // Steam friends list and invites (follow-up item 2). Optional, NULL for none: steamFriends fills up to max friends
     // and returns the count; steamInviteFriend invites one to the current Steam lobby; steamHandoff returns an Open
     // Net room held in the lobby just joined (so a Steam invite hands the friend to Open Net); steamOpenNetPresence
-    // publishes a public Open Net room on Steam so friends see it and can join it.
+    // publishes a public Open Net room on Steam so friends see it and can join it, with the host's Steam name, the
+    // player count (players, host included) and the game version in the Steam lobby so the Public games list shows it.
     int (*steamFriends)(CoopMenuSteamFriend* out, int max);
     bool (*steamInviteFriend)(uint64_t friendId, char* why, size_t whySize);
     bool (*steamHandoff)(char* server, size_t serverSize, uint16_t* port, char* room, size_t roomSize);
-    void (*steamOpenNetPresence)(const char* server, uint16_t port, const char* room);
+    void (*steamOpenNetPresence)(const char* server, uint16_t port, const char* room, int players);
     // Optional, appended after the original fields: one page of the public Open Net room search (start 0 is the first
     // page). Without it the room browser uses searchOpenNet for the first page and has no other pages.
     bool (*searchOpenNetPage)(const char* server, uint16_t port, const char* name, uint16_t start, CoopOpenNetRoomList* out);
+    // Optional, appended after the original fields: finds a Steam lobby by its host's Steam name (CoopMenu_JoinSteam
+    // with a name, instead of a Steam ID). name is the host's Steam name as typed. Called once when the player clicks
+    // Join and then on each idle tick until it answers: 0 the search or the lobby join is on its way, 1 hostId holds
+    // the host's Steam ID and hostName the host's Steam name ("" when not known), 2 it failed and why says why (a
+    // line for the player, "" for none). Without it a Steam join takes only a 17-digit Steam ID.
+    int (*steamFindHost)(const char* name, char* hostId, size_t hostIdSize, char* hostName, size_t hostNameSize,
+                         char* why, size_t whySize);
+    // Optional, appended after the original fields: the Steam tab's Public games list, the open Steam Co-op lobbies and
+    // the Open Net public rooms published on Steam. Called when the player asks for the list (the window asks again
+    // while the Steam tab stays open) and then on each idle tick while it returns 0: 0 the list request is on its way,
+    // 1 done (count games in out, at most max), 2 failed and why says why (a line for the player, "" for none).
+    // Without it the Steam tab cannot list public games.
+    int (*steamLobbies)(CoopMenuPublicGame* out, int max, int* count, char* why, size_t whySize);
+    // Optional, appended after the original fields: live updates of the list the last steamLobbies call handed out.
+    // Called on the idle ticks while the list is shown: 0 nothing changed, 1 the list changed (count games in out, at
+    // most max: a lobby filled up, closed or left, or its player count, version or host name changed), 2 failed and
+    // why says why. Without it the list changes only when it is asked for again.
+    int (*steamLobbiesWatch)(CoopMenuPublicGame* out, int max, int* count, char* why, size_t whySize);
 } CoopMenuBackend;
 
 typedef struct {
@@ -208,6 +250,7 @@ typedef struct {
     CoopMenuSteamInfo steamInfo;               // the last thing Steam said: own ID, or why it cannot be used
     char steamLobby[COOP_MENU_STEAM_LOBBY_SIZE]; // Steam's +connect_lobby argument: a lobby to join when Steam is OK
     bool steamLobbyShown; // the window came up once for the pending lobby with Steam not OK
+    char steamFind[COOP_MENU_STEAM_NAME_SIZE]; // a Steam join by the host's Steam name is looking for the host; "" none
     uint8_t self;        // our player index (the first slot of a split-screen pair)
     uint8_t pendingPick; // the CoopCharacter we asked for and got no answer on, 0 if none
     bool splitJoin;      // follow-up item 8: join (and come back) as a local split-screen pair, two seats
@@ -222,12 +265,26 @@ typedef struct {
     bool rejoining;      // client: the connection was lost in a level, and this is the session that goes back
     bool eyes;           // something about a recovery has to be seen, and has not been shown yet
     bool balanceCoop;    // host: co-op balance is selected for the next level start (false: original balance)
+    bool sharedLives;    // host: the team shares one pool of lives (default on); off gives every player its own
+    uint8_t lives;       // host: COOP_RULES_LIVES_DEFAULT (0) keeps the game's own count; 1 to 9 sets it
+    uint8_t friendlyFire; // host: COOP_RULES_FRIENDLY_FIRE_OFF, _HALF or _FULL
     uint8_t maxPlayers;  // host: room player limit, host included (COOP_SESSION_MIN_PLAYERS to COOP_SESSION_PLAYERS)
     bool lateJoin;       // host: new players may join after the level starts (on by default)
     bool roomClosed;     // host: the room is closed to new players
     CoopMenuSteamFriend steamFriends[COOP_MENU_STEAM_FRIENDS_MAX];
     int32_t steamFriendCount;
     uint32_t steamFriendsAt; // when the friend list was last refreshed
+    // The Steam tab's Public games list: open Steam Co-op lobbies and Open Net rooms published on Steam.
+    CoopMenuPublicGame publicGames[COOP_MENU_PUBLIC_GAMES_MAX];
+    int32_t publicGameCount;
+    bool publicGamesLooking;  // a list request is on its way, polled on the idle ticks
+    bool publicGamesSearched; // the list was asked for; publicGamesError says why it failed, "" for none
+    char publicGamesError[COOP_MENU_LINE_SIZE];
+    uint32_t publicGamesAt; // nowMs of the last list answer (done or failed): the auto refresh counts from here
+    bool steamFriendsOnly;  // host: a friends-only Steam lobby (not in any list, found by no name)
+    // Blocked players (Steam IDs, 17 digits): their public games are hidden and joining them is refused.
+    char blockedIds[COOP_MENU_BLOCKED_MAX][COOP_MENU_STEAM_ID_SIZE];
+    int32_t blockedCount;
     uint8_t character;   // client: what we flew at the last level start (the first local seat), to come back as
     uint8_t character2;  // client: the second local seat's character at the last level start, 0 for one player
     CoopSessionEnd
@@ -252,6 +309,14 @@ typedef struct {
     uint32_t trackChangedAt[COOP_SESSION_PLAYERS];
     uint8_t shipScheme;           // this player's ship color scheme, COOP_SHIP_SCHEME_DEFAULT for Standard
     uint8_t shipScheme2;          // follow-up item 11: the second local seat's ship color scheme
+    uint8_t shipAccent;           // two-color vehicles: this player's accent choice, COOP_SHIP_ACCENT_MATCH default
+    uint8_t shipAccent2;          // the second local seat's accent choice
+    uint8_t shipModel;            // this player's ship model, COOP_SHIP_MODEL_ARWING (0) for the Arwing
+    uint8_t shipModel2;           // the second local seat's ship model
+    uint8_t shipCustom[2][3];     // full color picker: custom primary RGB per local seat
+    uint8_t shipAccentCustom[2][3]; // full color picker: custom accent RGB per local seat
+    uint8_t preferredPick;        // profile: wingman to ask for on join, 0 for none
+    uint8_t preferredPick2;       // profile: preferred wingman of the second local seat
 } CoopMenu;
 
 typedef struct {
@@ -261,6 +326,11 @@ typedef struct {
     uint32_t pingMs;
     char name[COOP_NAME_MAX + 1]; // the player's name, "" for none (the in-game lobby shows it alone)
     uint8_t ship;              // the player's ship color scheme
+    uint8_t model;             // the player's ship model (ship_model.h), 0 for the Arwing
+    uint8_t accent;            // the player's accent choice
+    uint8_t custom[3];         // custom primary RGB
+    uint8_t accentCustom[3];   // custom accent RGB
+    uint8_t rgb[3];            // resolved primary preview RGB
     bool speaking;             // voice chat hears this player now (lobby marker, follow-up item 8)
     // Follow-up item 9: ready flag, split-screen partner seat (-1 for none) and the AFK hint.
     bool ready;
@@ -297,6 +367,9 @@ typedef struct {
     bool showStart; // a host until the level has started
     bool canStart;  // the host may start now
     bool balanceCoop; // host: co-op balance selected for the next level start
+    bool sharedLives; // host: shared life pool selected (false: each player has its own lives)
+    uint8_t lives; // host: life count rule (0 default, 1 to 9)
+    uint8_t friendlyFire; // host: friendly fire off, half or full for the next level start
     uint8_t maxPlayers; // host: room player limit, host included
     bool lateJoin;    // host: new players may join after the level starts
     bool roomClosed;  // host: the room is closed to new players
@@ -313,10 +386,34 @@ typedef struct {
     CoopMenuChoice choices2[COOP_MENU_CHOICES];
     uint8_t shipScheme; // this player's ship color scheme
     uint8_t shipScheme2; // follow-up item 11: the second local seat's ship color scheme
+    uint8_t shipAccent;  // two-color vehicles: this player's accent choice
+    uint8_t shipAccent2; // the second local seat's accent choice
+    uint8_t shipModel;   // this player's ship model (ship_model.h), 0 for the Arwing
+    uint8_t shipModel2;  // the second local seat's ship model
+    uint8_t shipCustom[3];       // custom primary RGB of the first local seat
+    uint8_t shipAccentCustom[3]; // custom accent RGB of the first local seat
+    uint8_t shipCustom2[3];      // custom primary RGB of the second local seat
+    uint8_t shipAccentCustom2[3]; // custom accent RGB of the second local seat
+    uint8_t preferredPick;       // wingman the profile asks for on join, 0 for none
     char joinCode[COOP_SESSION_JOIN_CODE_LEN + 1]; // follow-up item 5: private room join code, "" for open
     // Follow-up item 9: room flow.
     bool readyCheck;     // host's ready check is on
     bool selfReady;      // this local player (both seats of a pair) is ready
+    // Host room info as a client last received it (SESSION_ROOM, protocol 25): the host's rules, mode, start level and
+    // start countdown, for the in-game lobby. hostRoom is false on a host and before the first room info arrives.
+    bool hostRoom;
+    uint8_t hostBalanceCoop;
+    uint8_t hostSharedLives;
+    uint8_t hostLives;
+    uint8_t hostFriendlyFire;
+    uint8_t hostMaxPlayers;
+    uint8_t hostLateJoin;
+    uint8_t hostReadyCheck;
+    uint8_t hostMode;
+    char hostModeName[COOP_MENU_LINE_SIZE];
+    uint8_t hostLevel;
+    char hostLevelName[COOP_MENU_LINE_SIZE];
+    uint8_t hostCountdown;
     bool canRandomPick;  // a random pick can be made now
     // Why the game waits, for the line on screen (status.h).
     bool waiting;            // the game waits for another player (lockstep)
@@ -328,6 +425,15 @@ typedef struct {
     bool serverMode;         // Steam tab: the Steam friends list is available
     int32_t steamFriendCount;
     CoopMenuSteamFriend steamFriendList[COOP_MENU_STEAM_FRIENDS_MAX];
+    bool steamLobbies; // this build can list public games on Steam
+    CoopMenuPublicGame publicGameList[COOP_MENU_PUBLIC_GAMES_MAX];
+    int32_t publicGameCount;
+    bool publicGamesLooking;  // the list request is on its way
+    bool publicGamesSearched; // the list was asked for; publicGamesError says why it failed, "" for none
+    char publicGamesError[COOP_MENU_LINE_SIZE];
+    bool steamFriendsOnly;    // host: a friends-only Steam lobby is chosen
+    int32_t blockedCount;
+    char blockedIds[COOP_MENU_BLOCKED_MAX][COOP_MENU_STEAM_ID_SIZE];
 } CoopMenuView;
 
 void CoopMenu_Init(CoopMenu* m, const CoopMenuBackend* backend);
@@ -356,6 +462,25 @@ bool CoopMenu_RandomPickSeat(CoopMenu* m, int local);
 void CoopMenu_SetShip(CoopMenu* m, uint8_t scheme);
 // Follow-up item 11: one ship color scheme per local seat (0 primary, 1 second seat of a split-screen pair).
 void CoopMenu_SetSeatShip(CoopMenu* m, int local, uint8_t scheme);
+// Two-color vehicles: the accent choice per local seat (COOP_SHIP_ACCENT_MATCH follows the primary).
+void CoopMenu_SetShipAccent(CoopMenu* m, uint8_t accent);
+void CoopMenu_SetSeatShipAccent(CoopMenu* m, int local, uint8_t accent);
+// Full color picker: the Custom RGB of one local seat's primary and accent colors.
+void CoopMenu_SetSeatShipCustom(CoopMenu* m, int local, const uint8_t rgb[3]);
+void CoopMenu_SetSeatShipAccentCustom(CoopMenu* m, int local, const uint8_t rgb[3]);
+// Ship model per local seat: COOP_SHIP_MODEL_ARWING (0, the Arwing) to COOP_SHIP_MODEL_COUNT - 1, one of the game's own
+// ships (ship_model.h). Kept between sessions. A session that is open gets the change at once. Display only.
+void CoopMenu_SetSeatShipModel(CoopMenu* m, int local, uint8_t model);
+// Remembered ship choice text of one local seat, as gCoopShip1/2 and the profile lines hold it:
+// "scheme,accent,r,g,b,ar,ag,ab,model" (model: ship_model.h). Parse accepts the old 8-value text without a model and
+// loads it as the Arwing (0); an unknown model also becomes the Arwing. False, with nothing written, for bad text.
+bool CoopMenu_SeatShipFormat(const CoopMenu* m, int local, char* out, size_t cap);
+bool CoopMenu_SeatShipParse(const char* text, uint8_t* scheme, uint8_t* accent, uint8_t custom[3],
+                            uint8_t accentCustom[3], uint8_t* model);
+// Profile: the wingman to ask for on join (a CoopCharacter, 0 for none); preferredPick2 is used by the second local
+// seat of a split-screen pair. Applied when the host lets this player in, if that wingman is free.
+void CoopMenu_SetPreferredPick(CoopMenu* m, uint8_t character);
+void CoopMenu_SetPreferredPick2(CoopMenu* m, uint8_t character);
 // Start hosting on portText, 0 for a free port. False if nothing started; the message says why.
 bool CoopMenu_Host(CoopMenu* m, const char* portText);
 // Start joining. A host name is resolved here, which can block on a DNS lookup (transport.h). False if nothing started;
@@ -378,11 +503,18 @@ bool CoopMenu_JoinOpenNet(CoopMenu* m, const char* serverText, const char* roomT
 // libsteam_api.so on Linux) must be in the game's folder. Ask Steam whether it is ready and learn this player's Steam
 // ID. True when Steam is ready; false when it is not, or this build has no Steam support. The view's steamText says why.
 bool CoopMenu_CheckSteam(CoopMenu* m);
-// Start hosting over Steam. False if nothing started; the message says why.
+// Start hosting over Steam: a public Steam lobby carries the host's Steam name, so another player can join by typing it.
+// False if nothing started; the message says why.
 bool CoopMenu_HostSteam(CoopMenu* m);
-// Start joining a host by its Steam ID, 17 digits with spaces around them ignored. False if nothing started; the message
-// says why.
-bool CoopMenu_JoinSteam(CoopMenu* m, const char* hostIdText, uint32_t nowMs);
+// Start joining a host over Steam by the host's Steam name (the name in the host's Steam friends list, as the host's
+// Co-op window shows it; case and spaces around it do not matter) or by its Steam ID (17 digits), with spaces around
+// it ignored. A name looks for the host's lobby on Steam first, which takes a few ticks; the view's status says
+// "Looking for <name> on Steam..." until the host is found or the message says why not. False if nothing started or
+// the lookup failed at once; the message says why.
+bool CoopMenu_JoinSteam(CoopMenu* m, const char* hostText, uint32_t nowMs);
+// What the player reads about Steam from the last check (CoopMenuSteamInfo): this player's Steam name, or why Steam
+// cannot be used; "" for none. CoopMenu_View's steamText holds the same line.
+void CoopMenu_SteamInfoText(const CoopMenuSteamInfo* info, char* out, size_t size);
 // Steam's +connect_lobby argument (a friend's "Join game" while the game was not running): a lobby to join on the
 // idle ticks once Steam is OK, like a friend's request; the window comes up for the join or for why it failed. With
 // Steam not OK the window comes up once to show why, and the lobby stays pending until Steam is OK. False if lobbyId
@@ -394,6 +526,38 @@ bool CoopMenu_JoinSteamLobby(CoopMenu* m, const char* lobbyId);
 bool CoopMenu_InviteSteam(CoopMenu* m);
 // Host: choose co-op balance (true) or the original balance (false) for the next level start (follow-up item 10).
 void CoopMenu_SetBalance(CoopMenu* m, bool on);
+// Host rules: shared lives across the team (true, the default) or separate lives (false); the life count (0 keeps
+// the game's own count, 1 to 9 sets it); friendly fire level (COOP_RULES_FRIENDLY_FIRE_*). All travel in the level
+// start values.
+void CoopMenu_SetSharedLives(CoopMenu* m, bool on);
+void CoopMenu_SetLives(CoopMenu* m, uint8_t lives);
+void CoopMenu_SetFriendlyFire(CoopMenu* m, int32_t level);
+// Saved room presets: a named copy of the host settings a player can load later. The window keeps up to
+// COOP_ROOM_PRESET_COUNT presets in the game's config; these pure functions copy the settings in and out.
+#define COOP_ROOM_PRESET_COUNT 4
+#define COOP_ROOM_PRESET_NAME 24
+#define COOP_ROOM_PRESET_CODE_SIZE 192
+#define COOP_ROOM_PRESET_CODE_PREFIX "STARSHIP-ROOM-1"
+#define COOP_MENU_START_LEVEL_COUNT 17
+typedef struct {
+    char name[COOP_ROOM_PRESET_NAME];
+    bool used;
+    bool balanceCoop;
+    bool sharedLives;
+    uint8_t lives;
+    uint8_t friendlyFire;
+    uint8_t maxPlayers;
+    bool lateJoin;
+    bool readyCheck;
+} CoopRoomPreset;
+void CoopMenu_PresetCapture(const CoopMenu* m, CoopRoomPreset* out);
+bool CoopMenu_PresetApply(CoopMenu* m, const CoopRoomPreset* preset);
+// A readable copy-paste code for a preset: STARSHIP-ROOM-1|name|balance|shared|friendly|max|late|ready|mode|level|lives.
+// Format writes the code and the preset name with clean ASCII (printable, no |); Parse validates every field and
+// accepts only this prefix (leading and trailing whitespace ignored). False, with why set, for a bad code.
+bool CoopMenu_PresetFormat(const CoopRoomPreset* preset, int32_t mode, int32_t level, char* out, size_t cap);
+bool CoopMenu_PresetParse(const char* text, CoopRoomPreset* out, int32_t* mode, int32_t* level, char* why,
+                          size_t whySize);
 // Host room controls (follow-up item 4). Only while hosting; false, and nothing changes, otherwise. SetMaxPlayers
 // takes 2 to COOP_SESSION_PLAYERS (4), host included: new joins are refused when the room is that full. SetLateJoin
 // accepts a new player after the level started (follow-up item 2; on by default in the menu). SetRoomClosed closes
@@ -420,6 +584,31 @@ void CoopMenu_RefreshSteamFriends(CoopMenu* m);
 // shows. False if the friend index is out of range or the backend has no friends support; the message says why.
 bool CoopMenu_InviteSteamFriend(CoopMenu* m, int32_t index);
 bool CoopMenu_JoinSteamFriend(CoopMenu* m, int32_t index, uint32_t nowMs);
+// The Steam tab's Public games list: ask the backend for the open Steam Co-op lobbies and Open Net public rooms
+// published on Steam. The answer comes over the next ticks: the view shows publicGamesLooking while it is on its way,
+// then publicGameCount and publicGameList (publicGamesError says why not when it failed). A fresh list drops the shown
+// rows at once. False if a session is open or this build cannot list public games; the view says why.
+bool CoopMenu_RefreshPublicGames(CoopMenu* m);
+// The window calls this on every frame it draws the Steam tab with Steam OK (nowMs is the frame's time): the first
+// call asks for the list, and the list is asked for again in the background (the shown rows stay meanwhile) when the
+// last answer is COOP_MENU_PUBLIC_GAMES_AUTO_MS old. Does nothing when a session is open or Steam is not OK.
+void CoopMenu_PublicGamesShown(CoopMenu* m, uint32_t nowMs);
+// Host: a friends-only Steam lobby (true: Steam's friends-only lobby type; in no lobby list, found by no name; friends
+// join from their Steam friends list or an invite) or a public one (false, the default).
+void CoopMenu_SetSteamFriendsOnly(CoopMenu* m, bool on);
+// Blocked players (Steam IDs, 17 digits): a blocked host's games are hidden from the Public games list (now and on
+// every refresh) and joining that host (public game, Steam name or ID, friends list) is refused until unblocked. The
+// block list is kept in the game's config by the window. BlockSteamId: false, with the message set, when the text is
+// not a Steam ID or the list is full; true when the ID is blocked (also when it was blocked before).
+bool CoopMenu_BlockSteamId(CoopMenu* m, const char* id);
+bool CoopMenu_UnblockSteamId(CoopMenu* m, const char* id);
+bool CoopMenu_IsBlockedSteamId(const CoopMenu* m, const char* id);
+int32_t CoopMenu_BlockedCount(const CoopMenu* m);
+const char* CoopMenu_BlockedId(const CoopMenu* m, int32_t index);
+// Join public game index from the Public games list: a Steam Co-op lobby joins over Steam by its host's Steam ID, an
+// Open Net room joins that room on its Open Net server. False if the index is out of range or the join failed at
+// once; the message says why.
+bool CoopMenu_JoinPublicGame(CoopMenu* m, int32_t index, uint32_t nowMs);
 // Ask the host for a character. False, with nothing sent, unless it is one this player can choose right now, so a
 // character someone holds cannot be chosen. Two players can still ask for one at the same moment: the host then
 // refuses the slower one, which shows up in the message.

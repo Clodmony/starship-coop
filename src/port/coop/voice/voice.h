@@ -4,17 +4,22 @@
 // jitter code is in voice_protocol.h.
 //
 // Voice is off until the player ticks "Voice chat (proximity)" in the co-op window (CVar gCoopVoice). It opens the
-// chosen microphone (CVar gCoopVoiceInput, "" for the system default) and sound output when that is on and a session
-// exists, and closes them when the session ends or the option is turned off. The microphone is sent while the session
-// is open: in a lobby (20 ms packets on the unreliable lane, 16 kHz mono IMA ADPCM), and in a level; in a lobby every
-// player is heard at full volume, and in a level received voice is filtered like a radio (CVar gCoopVoiceRadio,
-// default 1; voice_filter.h) and mixed at the volume that fits the sender's ship distance:
+// chosen microphone (CVar gCoopVoiceInput, "" for the system default) and chosen sound output (CVar gCoopVoiceOutput,
+// "" for the system default) when that is on and a session exists, and closes them when the session ends or the
+// option is turned off. The microphone is sent while the session is open: in a lobby (20 ms packets on the
+// unreliable lane, 16 kHz mono IMA ADPCM), and in a level; in a lobby every player is heard at full volume, and in a
+// level received voice is filtered with the in-game comms filter (CVar gCoopVoiceRadio, default 1; voice_filter.h)
+// and mixed at the volume that fits the sender's ship distance:
 // Microphone monitor, for testing the microphone:
 //   CVar gCoopVoiceMonitor 1: hear the chosen microphone locally through the sound output (default 0). It works in
 //     the Co-op window, with UI blocked, and without a session or with voice chat off; it never sends packets.
-//   CVar gCoopVoiceMonitorRadio 1: run monitor audio through the same radio filter as voice chat (default 0: off).
+//   CVar gCoopVoiceMonitorRadio 1: run monitor audio through the same in-game comms filter as voice chat (default 0).
 //   CVar gCoopVoiceMonitorVolume  monitor volume, 0 to 100 (default 100).
+//   CVar gCoopVoiceMonitorTalkOnly 1: play the monitor only while talking: while push-to-talk or private radio is
+//     held, or (with an open microphone) while the silence gate is open (default 0).
 //   Monitor audio goes only to the local playback mix, never to the network. Use headphones to avoid echo.
+//   Playback is topped up to a 4-frame (80 ms) target every update, so a slow game frame or a capture burst refills
+//   the queue instead of dropping or repeating monitor frames; monitor frames are buffered for up to 640 ms.
 //   CVar gCoopVoiceVolume (0 to 100, default 100)
 //   CVar gCoopVoiceNear   (world units of full volume, default 200)
 //   CVar gCoopVoiceFar    (world units where the voice is gone, default 800)
@@ -22,6 +27,8 @@
 // Voice controls (follow-up item 8):
 //   CVar gCoopVoicePushToTalk 1: send the microphone only while the push-to-talk key is held (default 0: open microphone)
 //   CVar gCoopVoicePushToTalkKey  the push-to-talk key's SDL name, default "V"
+//   CVar gCoopVoiceSelfMute 1: mute this microphone for sending and for the local monitor (default 0)
+//   CVar gCoopVoiceMuteKey        quick mute hotkey, SDL key name, default "M"; toggles gCoopVoiceSelfMute in play
 //   CVar gCoopVoiceMute       bit mask of muted player slots, bit 0 = P1 (default 0)
 //   CVar gCoopVoiceVolumeP1 .. gCoopVoiceVolumeP4  each sender's own volume, 0 to 100 (default 100)
 //   CVar gCoopVoicePrivate  1 (default): allow private radio; 0 refuses incoming private radio and turns the target off
@@ -38,7 +45,7 @@
 //   The selected target is local only, and all radio input is ignored while the Co-op window is open or an ImGui text
 //   field is typing; held keys do not count as fresh presses. A private frame goes on VOICE_PRIVATE to the host; the
 //   host sends one copy to the target's client only. The private sequence number continues across a voice close and
-//   reopen. Private voice plays at private volume with per-slot volume and mute, and with the radio filter when
+//   reopen. Private voice plays at private volume with per-slot volume and mute, and with the comms filter when
 //   gCoopVoiceRadio is on. While private talk is held, the microphone is not also sent to the team. Local radio
 //   clicks sound on private talk open/close and when private speech starts or ends for the target.
 // With three or four players the host passes a client's voice on to the other clients. None of this touches the game
@@ -77,6 +84,23 @@ const char* CoopVoice_MonitorStatus(void);
 // count - 1). The list is refreshed at most once a second; 0 when audio is not available.
 int32_t CoopVoice_InputCount(void);
 const char* CoopVoice_InputName(int32_t index);
+// Playback devices SDL reports, for the sound output picker in the co-op window (same caching as the inputs).
+int32_t CoopVoice_OutputCount(void);
+const char* CoopVoice_OutputName(int32_t index);
+// Live microphone meter for the co-op window: decaying peak level 0 to 1, true while a near-full-scale sample
+// arrived in the last second (CLIPPING), and true while the silence gate is open now.
+// True while a capture device is open (the record monitor test needs one).
+bool CoopVoice_InputAvailable(void);
+float CoopVoice_InputLevel(void);
+bool CoopVoice_InputClipping(void);
+bool CoopVoice_GateOpenNow(void);
+// True while the local microphone is muted by the quick mute hotkey (gCoopVoiceSelfMute).
+bool CoopVoice_SelfMuted(void);
+// Monitor tests: play a short tone, or record one second of microphone input and play it back locally. State is 0
+// idle, 1 recording, 2 playing back.
+void CoopVoice_TestTone(void);
+void CoopVoice_MonitorTestStart(void);
+int32_t CoopVoice_MonitorTestState(void);
 // Bit mask of player slots (bit 0 = P1) heard on team voice now; 0 when voice is off or unused.
 uint32_t CoopVoice_SpeakingMask(void);
 // Bit mask of player slots whose private radio voice is heard now, for the target's distinct private mark.

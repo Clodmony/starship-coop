@@ -11,6 +11,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/coop/game/modes.h"
+#include "port/coop/game/rules.h"
+
 static const uint8_t sChoices[COOP_MENU_CHOICES] = { COOP_CHARACTER_FALCO, COOP_CHARACTER_SLIPPY,
                                                      COOP_CHARACTER_PEPPY };
 
@@ -71,6 +74,13 @@ static void Menu_ClearSteam(CoopMenu* m) {
     m->steam = false;
     m->steamHostId[0] = '\0';
     m->steamHostName[0] = '\0';
+    m->steamFind[0] = '\0';
+    // A session the player opened drops the public games list; the Steam tab asks for it again when it shows.
+    m->publicGamesLooking = false;
+    m->publicGamesSearched = false;
+    m->publicGameCount = 0;
+    m->publicGamesError[0] = '\0';
+    memset(m->publicGames, 0, sizeof(m->publicGames));
 }
 
 // The Steam controls need all three backend calls; without them the menu says this build has no Steam support.
@@ -84,7 +94,7 @@ static bool Menu_HasSteamFriends(const CoopMenu* m) {
 }
 
 // What the player reads about Steam: this player's own name, or why Steam cannot be used. "" before the first check.
-static void Steam_Text(const CoopMenuSteamInfo* info, char* out, size_t size) {
+void CoopMenu_SteamInfoText(const CoopMenuSteamInfo* info, char* out, size_t size) {
     switch (info->state) {
         case COOP_MENU_STEAM_OK:
             if (info->name[0] != '\0') {
@@ -112,6 +122,35 @@ static void Steam_Text(const CoopMenuSteamInfo* info, char* out, size_t size) {
             out[0] = '\0';
             break;
     }
+}
+
+// A Steam name: the text with spaces and tabs around it removed, and nothing else in it that cannot be typed (no
+// control characters), 1 to COOP_MENU_STEAM_NAME_CHARS bytes. False for anything else.
+static bool SteamName_Read(const char* text, char out[COOP_MENU_STEAM_NAME_SIZE]) {
+    size_t length;
+    size_t i;
+
+    if (text == NULL) {
+        return false;
+    }
+    while ((*text == ' ') || (*text == '	')) {
+        text++;
+    }
+    length = strlen(text);
+    while ((length > 0) && ((text[length - 1] == ' ') || (text[length - 1] == '	'))) {
+        length--;
+    }
+    if ((length == 0) || (length > COOP_MENU_STEAM_NAME_CHARS)) {
+        return false;
+    }
+    for (i = 0; i < length; i++) {
+        if (((unsigned char) text[i] < 0x20) || ((unsigned char) text[i] == 0x7F)) {
+            return false;
+        }
+    }
+    memcpy(out, text, length);
+    out[length] = '\0';
+    return true;
 }
 
 // A Steam ID: 17 digits, no leading zero, with spaces around them ignored. False for anything else.
@@ -185,7 +224,8 @@ static int Menu_Players(const CoopMenu* m) {
     return players;
 }
 
-// Hands every player's name to the game (#258), "" for each without a session.
+// Hands every player's name to the game (#258). With a session its names are used; with no session the two local seats
+// use the menu's own names (single-player Campaign and local split), as the pictures do (menu_game.c).
 static void Menu_Names(const CoopMenu* m) {
     const CoopSessionNames* names = (m->session != NULL) ? CoopSession_Names(m->session) : NULL;
     int i;
@@ -194,7 +234,28 @@ static void Menu_Names(const CoopMenu* m) {
         return;
     }
     for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
-        m->backend->names(i, (names != NULL) ? names->name[i] : "");
+        const char* name = (names != NULL) ? names->name[i] : "";
+
+        if (names == NULL) {
+            if (i == 0) {
+                name = m->name;
+            } else if (i == 1) {
+                name = m->name2;
+            }
+        }
+        m->backend->names(i, name);
+    }
+}
+
+// Hands "" for every player slot to the game (#258): an ended session clears the names, even outside a tick.
+static void Menu_EmptyNames(const CoopMenu* m) {
+    int i;
+
+    if (m->backend->names == NULL) {
+        return;
+    }
+    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        m->backend->names(i, "");
     }
 }
 
@@ -223,7 +284,7 @@ static void Menu_EndSession(CoopMenu* m, bool leaving) {
     m->pendingPick2 = 0;
     m->character2 = 0;
     m->levelStarted = false;
-    Menu_Names(m);
+    Menu_EmptyNames(m);
     m->recovering = false;
     m->rejoining = false;
     m->roomClosed = false;
@@ -250,6 +311,14 @@ static void Menu_ApplySeatSettings(CoopMenu* m, CoopSession* s) {
     }
     CoopSession_SetSeatShip(s, 0, m->shipScheme);
     CoopSession_SetSeatShip(s, 1, m->shipScheme2);
+    CoopSession_SetSeatShipAccent(s, 0, m->shipAccent);
+    CoopSession_SetSeatShipAccent(s, 1, m->shipAccent2);
+    CoopSession_SetSeatShipCustom(s, 0, m->shipCustom[0]);
+    CoopSession_SetSeatShipCustom(s, 1, m->shipCustom[1]);
+    CoopSession_SetSeatShipAccentCustom(s, 0, m->shipAccentCustom[0]);
+    CoopSession_SetSeatShipAccentCustom(s, 1, m->shipAccentCustom[1]);
+    CoopSession_SetSeatShipModel(s, 0, m->shipModel);
+    CoopSession_SetSeatShipModel(s, 1, m->shipModel2);
 }
 
 // The connection to the host went in a level, without the host saying that the session is over: go back to it on a new
@@ -409,6 +478,13 @@ void CoopMenu_Init(CoopMenu* m, const CoopMenuBackend* backend) {
     m->backend = backend;
     m->maxPlayers = COOP_SESSION_PLAYERS;
     m->lateJoin = true; // a hosted session accepts late join unless the host turns it off
+    m->sharedLives = true;
+    m->lives = COOP_RULES_LIVES_DEFAULT;
+    m->friendlyFire = COOP_RULES_FRIENDLY_FIRE_OFF;
+    memcpy(m->shipCustom[0], CoopShipColor_DefaultCustomRgb(), 3);
+    memcpy(m->shipCustom[1], CoopShipColor_DefaultCustomRgb(), 3);
+    memcpy(m->shipAccentCustom[0], CoopShipColor_DefaultAccentCustomRgb(), 3);
+    memcpy(m->shipAccentCustom[1], CoopShipColor_DefaultAccentCustomRgb(), 3);
     m->randomState = 0x9E3779B9u;
 }
 
@@ -434,6 +510,8 @@ bool CoopMenu_SpectatorJoin(const CoopMenu* m) {
     return m->spectatorJoin;
 }
 
+// A name set during a session is for the next one (menu.h): the session keeps the name it started with. The game is
+// handed the names of an open session on the next tick (CoopMenu_Tick), never outside one.
 void CoopMenu_SetSeatName(CoopMenu* m, int local, const char* name) {
     if (local == 0) {
         CoopSession_CleanName(name, m->name);
@@ -541,6 +619,170 @@ void CoopMenu_SetShip(CoopMenu* m, uint8_t scheme) {
     CoopMenu_SetSeatShip(m, 0, scheme);
 }
 
+void CoopMenu_SetSeatShipAccent(CoopMenu* m, int local, uint8_t accent) {
+    if ((m == NULL) || (accent >= COOP_SHIP_ACCENT_COUNT) || (local < 0) || (local >= 2)) {
+        return;
+    }
+    if (local == 0) {
+        m->shipAccent = accent;
+    } else {
+        m->shipAccent2 = accent;
+    }
+    if (m->session != NULL) {
+        CoopSession_SetSeatShipAccent(m->session, local, accent);
+    }
+}
+
+void CoopMenu_SetShipAccent(CoopMenu* m, uint8_t accent) {
+    CoopMenu_SetSeatShipAccent(m, 0, accent);
+}
+
+void CoopMenu_SetSeatShipCustom(CoopMenu* m, int local, const uint8_t rgb[3]) {
+    if ((m == NULL) || (rgb == NULL) || (local < 0) || (local >= 2)) {
+        return;
+    }
+    memcpy(m->shipCustom[local], rgb, 3);
+    if (m->session != NULL) {
+        CoopSession_SetSeatShipCustom(m->session, local, rgb);
+    }
+}
+
+void CoopMenu_SetSeatShipAccentCustom(CoopMenu* m, int local, const uint8_t rgb[3]) {
+    if ((m == NULL) || (rgb == NULL) || (local < 0) || (local >= 2)) {
+        return;
+    }
+    memcpy(m->shipAccentCustom[local], rgb, 3);
+    if (m->session != NULL) {
+        CoopSession_SetSeatShipAccentCustom(m->session, local, rgb);
+    }
+}
+
+// Ship model: one model id per local seat. CoopMenu_SetSeatShipModel keeps the choice and tells an open session.
+void CoopMenu_SetSeatShipModel(CoopMenu* m, int local, uint8_t model) {
+    if ((m == NULL) || (model >= COOP_SHIP_MODEL_COUNT) || (local < 0) || (local >= 2)) {
+        return;
+    }
+    if (local == 0) {
+        m->shipModel = model;
+    } else {
+        m->shipModel2 = model;
+    }
+    if (m->session != NULL) {
+        CoopSession_SetSeatShipModel(m->session, local, model);
+    }
+}
+
+// Remembered seat ship text: "scheme,accent,r,g,b,ar,ag,ab,model". Text without the model (8 values, the old format)
+// and an unknown model load as the Arwing. Bad text leaves the outputs alone.
+bool CoopMenu_SeatShipFormat(const CoopMenu* m, int local, char* out, size_t cap) {
+    uint8_t scheme;
+    uint8_t accent;
+    uint8_t model;
+    const uint8_t* custom;
+    const uint8_t* accentCustom;
+    int written;
+
+    if ((m == NULL) || (out == NULL) || (cap == 0) || (local < 0) || (local >= 2)) {
+        return false;
+    }
+    if (local == 0) {
+        scheme = m->shipScheme;
+        accent = m->shipAccent;
+        model = m->shipModel;
+    } else {
+        scheme = m->shipScheme2;
+        accent = m->shipAccent2;
+        model = m->shipModel2;
+    }
+    custom = m->shipCustom[local];
+    accentCustom = m->shipAccentCustom[local];
+    written = snprintf(out, cap, "%u,%u,%u,%u,%u,%u,%u,%u,%u", (unsigned) scheme, (unsigned) accent,
+                       (unsigned) custom[0], (unsigned) custom[1], (unsigned) custom[2], (unsigned) accentCustom[0],
+                       (unsigned) accentCustom[1], (unsigned) accentCustom[2], (unsigned) model);
+    return (written > 0) && ((size_t) written < cap);
+}
+
+bool CoopMenu_SeatShipParse(const char* text, uint8_t* scheme, uint8_t* accent, uint8_t custom[3],
+                            uint8_t accentCustom[3], uint8_t* model) {
+    int s = 0;
+    int a = 0;
+    int c[6] = { 0, 0, 0, 0, 0, 0 };
+    int md = COOP_SHIP_MODEL_ARWING;
+    int count;
+
+    if ((text == NULL) || (scheme == NULL) || (accent == NULL) || (custom == NULL) || (accentCustom == NULL) ||
+        (model == NULL)) {
+        return false;
+    }
+    count = sscanf(text, "%d,%d,%d,%d,%d,%d,%d,%d,%d", &s, &a, &c[0], &c[1], &c[2], &c[3], &c[4], &c[5], &md);
+    if ((count != 8) && (count != 9)) {
+        return false;
+    }
+    if ((s < 0) || (s >= COOP_SHIP_SCHEME_COUNT)) {
+        s = COOP_SHIP_SCHEME_DEFAULT;
+    }
+    if ((a < 0) || (a >= COOP_SHIP_ACCENT_COUNT)) {
+        a = COOP_SHIP_ACCENT_MATCH;
+    }
+    if ((md < COOP_SHIP_MODEL_ARWING) || (md >= COOP_SHIP_MODEL_COUNT)) {
+        md = COOP_SHIP_MODEL_ARWING;
+    }
+    *scheme = (uint8_t) s;
+    *accent = (uint8_t) a;
+    *model = (uint8_t) md;
+    for (int i = 0; i < 3; i++) {
+        custom[i] = (uint8_t) ((c[i] < 0) ? 0 : ((c[i] > 255) ? 255 : c[i]));
+        accentCustom[i] = (uint8_t) ((c[i + 3] < 0) ? 0 : ((c[i + 3] > 255) ? 255 : c[i + 3]));
+    }
+    if ((custom[0] | custom[1] | custom[2]) == 0) {
+        memcpy(custom, CoopShipColor_DefaultCustomRgb(), 3);
+    }
+    if ((accentCustom[0] | accentCustom[1] | accentCustom[2]) == 0) {
+        memcpy(accentCustom, CoopShipColor_DefaultAccentCustomRgb(), 3);
+    }
+    return true;
+}
+
+void CoopMenu_SetPreferredPick(CoopMenu* m, uint8_t character) {
+    if (m == NULL) {
+        return;
+    }
+    m->preferredPick = ((character >= COOP_CHARACTER_FALCO) && (character <= COOP_CHARACTER_PEPPY)) ? character : 0;
+}
+
+void CoopMenu_SetPreferredPick2(CoopMenu* m, uint8_t character) {
+    if (m == NULL) {
+        return;
+    }
+    m->preferredPick2 = ((character >= COOP_CHARACTER_FALCO) && (character <= COOP_CHARACTER_PEPPY)) ? character : 0;
+}
+
+// Profile: ask for the preferred wingman of each local seat that still holds no character, if that wingman is free.
+static void Menu_TryPreferredPicks(CoopMenu* m) {
+    const CoopRoster* roster;
+    int local;
+
+    if ((m == NULL) || (m->session == NULL) || (m->phase != COOP_MENU_JOINED) || m->levelStarted) {
+        return;
+    }
+    roster = CoopSession_Roster(m->session);
+    if (roster == NULL) {
+        return;
+    }
+    for (local = 0; local < CoopSession_SelfCount(m->session); local++) {
+        const uint8_t pref = (local == 0) ? m->preferredPick : m->preferredPick2;
+        const uint8_t pending = (local == 0) ? m->pendingPick : m->pendingPick2;
+        int32_t seat = CoopSession_SelfSeat(m->session, local);
+
+        if ((pref == 0) || (pending != 0) || (seat < 0) || (roster->character[seat] != COOP_CHARACTER_UNPICKED)) {
+            continue;
+        }
+        if (Roster_Holder(roster, pref) < 0) {
+            CoopMenu_PickSeat(m, local, pref);
+        }
+    }
+}
+
 bool CoopMenu_Host(CoopMenu* m, const char* portText) {
     CoopTransport* t;
     uint16_t port;
@@ -549,6 +791,7 @@ bool CoopMenu_Host(CoopMenu* m, const char* portText) {
         return false;
     }
     m->message[0] = '\0';
+    m->steamFind[0] = '\0';
     if (!Port_Read(portText, 0, &port)) {
         Menu_Say(m, "The port has to be a number from 0 to 65535. 0 picks a free one.");
         return false;
@@ -573,6 +816,7 @@ bool CoopMenu_Join(CoopMenu* m, const char* address, const char* portText, uint3
         return false;
     }
     m->message[0] = '\0';
+    m->steamFind[0] = '\0';
     if (address == NULL || address[0] == '\0') {
         Menu_Say(m, "Enter the host's address.");
         return false;
@@ -604,6 +848,7 @@ bool CoopMenu_HostRelay(CoopMenu* m, const char* serverText, const char* roomTex
         return false;
     }
     m->message[0] = '\0';
+    m->steamFind[0] = '\0';
     if (m->backend->hostRelay == NULL) {
         Menu_Say(m, "This build has no relay support.");
         return false;
@@ -665,6 +910,7 @@ bool CoopMenu_JoinRelay(CoopMenu* m, const char* serverText, const char* roomTex
         return false;
     }
     m->message[0] = '\0';
+    m->steamFind[0] = '\0';
     if (m->backend->connectRelay == NULL) {
         Menu_Say(m, "This build has no relay support.");
         return false;
@@ -705,6 +951,7 @@ bool CoopMenu_HostOpenNet(CoopMenu* m, const char* serverText) {
         return false;
     }
     m->message[0] = '\0';
+    m->steamFind[0] = '\0';
     if (!Menu_HasOpenNet(m)) {
         Menu_Say(m, "This build has no Open Net support.");
         return false;
@@ -743,6 +990,7 @@ bool CoopMenu_JoinOpenNet(CoopMenu* m, const char* serverText, const char* roomT
         return false;
     }
     m->message[0] = '\0';
+    m->steamFind[0] = '\0';
     if (!Menu_HasOpenNet(m)) {
         Menu_Say(m, "This build has no Open Net support.");
         return false;
@@ -781,6 +1029,7 @@ bool CoopMenu_HostOpenNetPublic(CoopMenu* m, const char* serverText) {
         return false;
     }
     m->message[0] = '\0';
+    m->steamFind[0] = '\0';
     if (!Menu_HasOpenNet(m) || !Menu_HasOpenNetPublic(m)) {
         Menu_Say(m, "This build has no Open Net public rooms support.");
         return false;
@@ -852,6 +1101,7 @@ bool CoopMenu_JoinOpenNetRoom(CoopMenu* m, const char* serverText, const char* r
         return false;
     }
     m->message[0] = '\0';
+    m->steamFind[0] = '\0';
     if (!Menu_HasOpenNet(m) || !Menu_HasOpenNetPublic(m)) {
         Menu_Say(m, "This build has no Open Net public rooms support.");
         return false;
@@ -896,6 +1146,224 @@ bool CoopMenu_JoinOpenNetAny(CoopMenu* m, const char* serverText, const char* ro
 
 void CoopMenu_SetBalance(CoopMenu* m, bool on) {
     m->balanceCoop = on;
+}
+
+void CoopMenu_SetSharedLives(CoopMenu* m, bool on) {
+    if (m != NULL) {
+        m->sharedLives = on;
+    }
+}
+
+void CoopMenu_SetLives(CoopMenu* m, uint8_t lives) {
+    if (m != NULL) {
+        m->lives = ((lives >= COOP_RULES_LIVES_MIN) && (lives <= COOP_RULES_LIVES_MAX)) ? lives : COOP_RULES_LIVES_DEFAULT;
+    }
+}
+
+void CoopMenu_SetFriendlyFire(CoopMenu* m, int32_t level) {
+    if (m != NULL) {
+        m->friendlyFire = ((level >= COOP_RULES_FRIENDLY_FIRE_OFF) && (level <= COOP_RULES_FRIENDLY_FIRE_FULL))
+                              ? (uint8_t) level
+                              : (uint8_t) COOP_RULES_FRIENDLY_FIRE_OFF;
+    }
+}
+
+void CoopMenu_PresetCapture(const CoopMenu* m, CoopRoomPreset* out) {
+    if ((m == NULL) || (out == NULL)) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    out->balanceCoop = m->balanceCoop;
+    out->sharedLives = m->sharedLives;
+    out->lives = m->lives;
+    out->friendlyFire = m->friendlyFire;
+    out->maxPlayers = m->maxPlayers;
+    out->lateJoin = m->lateJoin;
+    out->readyCheck = m->readyCheck;
+}
+
+// Clean a preset name for a code: printable ASCII without |, at most COOP_ROOM_PRESET_NAME - 1 characters. Empty
+// becomes "Preset N".
+static void Menu_PresetName(const char* text, int slot, char* out) {
+    size_t n = 0;
+    const char* at = (text != NULL) ? text : "";
+
+    while (*at == ' ') {
+        at++;
+    }
+    while ((*at != '\0') && ((unsigned char) *at >= 32) && ((unsigned char) *at < 127) && (*at != '|') &&
+           (n + 1 < COOP_ROOM_PRESET_NAME)) {
+        out[n++] = *at++;
+    }
+    while ((n > 0) && (out[n - 1] == ' ')) {
+        n--;
+    }
+    out[n] = '\0';
+    if (n == 0) {
+        snprintf(out, COOP_ROOM_PRESET_NAME, "Preset %d", slot + 1);
+    }
+}
+
+bool CoopMenu_PresetFormat(const CoopRoomPreset* preset, int32_t mode, int32_t level, char* out, size_t cap) {
+    char name[COOP_ROOM_PRESET_NAME];
+
+    if ((preset == NULL) || (out == NULL) || (cap == 0) || (mode < 0) || (mode >= COOP_MODE_COUNT) || (level < 0) ||
+        (level >= COOP_MENU_START_LEVEL_COUNT)) {
+        return false;
+    }
+    Menu_PresetName(preset->name, 0, name);
+    int written = snprintf(out, cap, "%s|%s|%d|%d|%d|%u|%d|%d|%d|%d|%d", COOP_ROOM_PRESET_CODE_PREFIX, name,
+                           preset->balanceCoop ? 1 : 0, preset->sharedLives ? 1 : 0, (int) preset->friendlyFire,
+                           (unsigned) preset->maxPlayers, preset->lateJoin ? 1 : 0, preset->readyCheck ? 1 : 0,
+                           (int) mode, (int) level, (int) preset->lives);
+    return (written > 0) && ((size_t) written < cap);
+}
+
+static bool Menu_ParseInt(const char** at, int32_t* out) {
+    const char* p = *at;
+    int32_t value = 0;
+    int digits = 0;
+
+    while ((*p >= '0') && (*p <= '9') && (digits < 4)) {
+        value = value * 10 + (*p - '0');
+        p++;
+        digits++;
+    }
+    if (digits == 0) {
+        return false;
+    }
+    *out = value;
+    *at = p;
+    return true;
+}
+
+bool CoopMenu_PresetParse(const char* text, CoopRoomPreset* out, int32_t* mode, int32_t* level, char* why,
+                          size_t whySize) {
+    const char* at = text;
+    const char* nameAt;
+    size_t nameLen;
+    int32_t values[9];
+    int i;
+    CoopRoomPreset preset;
+
+    if (why != NULL && whySize > 0) {
+        why[0] = '\0';
+    }
+    if ((text == NULL) || (out == NULL) || (mode == NULL) || (level == NULL)) {
+        return false;
+    }
+    while ((*at == ' ') || (*at == '\t') || (*at == '\r') || (*at == '\n')) {
+        at++;
+    }
+    size_t prefixLen = strlen(COOP_ROOM_PRESET_CODE_PREFIX);
+
+    if (strncmp(at, COOP_ROOM_PRESET_CODE_PREFIX, prefixLen) != 0) {
+        if (why != NULL && whySize > 0) {
+            snprintf(why, whySize, "A preset code starts with %s.", COOP_ROOM_PRESET_CODE_PREFIX);
+        }
+        return false;
+    }
+    at += prefixLen;
+    if (*at != '|') {
+        if (why != NULL && whySize > 0) {
+            snprintf(why, whySize, "The preset code has no name field.");
+        }
+        return false;
+    }
+    at++;
+    nameAt = at;
+    while ((*at != '\0') && (*at != '|')) {
+        at++;
+    }
+    nameLen = (size_t) (at - nameAt);
+    if ((*at != '|') || (nameLen == 0) || (nameLen >= COOP_ROOM_PRESET_NAME)) {
+        if (why != NULL && whySize > 0) {
+            snprintf(why, whySize, "The preset name has to be 1 to %d characters without |.", COOP_ROOM_PRESET_NAME - 1);
+        }
+        return false;
+    }
+    for (size_t n = 0; n < nameLen; n++) {
+        if (((unsigned char) nameAt[n] < 32) || ((unsigned char) nameAt[n] >= 127)) {
+            if (why != NULL && whySize > 0) {
+                snprintf(why, whySize, "The preset name has characters the game cannot show.");
+            }
+            return false;
+        }
+    }
+    for (i = 0; i < 9; i++) {
+        if (*at != '|') {
+            if (why != NULL && whySize > 0) {
+                snprintf(why, whySize, "The preset code is missing a number.");
+            }
+            return false;
+        }
+        at++; // skip | before each number
+        if (!Menu_ParseInt(&at, &values[i])) {
+            if (why != NULL && whySize > 0) {
+                snprintf(why, whySize, "The preset code is missing a number.");
+            }
+            return false;
+        }
+    }
+    while ((*at == ' ') || (*at == '\t') || (*at == '\r') || (*at == '\n')) {
+        at++;
+    }
+    if (*at != '\0') {
+        if (why != NULL && whySize > 0) {
+            snprintf(why, whySize, "The preset code has extra text at the end.");
+        }
+        return false;
+    }
+    // values: balance, shared, friendly, max, late, ready, mode, level, lives
+    if ((values[0] < 0) || (values[0] > 1) || (values[1] < 0) || (values[1] > 1) ||
+        (values[2] < COOP_RULES_FRIENDLY_FIRE_OFF) || (values[2] > COOP_RULES_FRIENDLY_FIRE_FULL) ||
+        (values[3] < COOP_SESSION_MIN_PLAYERS) || (values[3] > COOP_SESSION_PLAYERS) || (values[4] < 0) ||
+        (values[4] > 1) || (values[5] < 0) || (values[5] > 1) || (values[6] < 0) || (values[6] >= COOP_MODE_COUNT) ||
+        (values[7] < 0) || (values[7] >= COOP_MENU_START_LEVEL_COUNT) ||
+        ((values[8] != COOP_RULES_LIVES_DEFAULT) && ((values[8] < COOP_RULES_LIVES_MIN) ||
+                                                    (values[8] > COOP_RULES_LIVES_MAX)))) {
+        if (why != NULL && whySize > 0) {
+            snprintf(why, whySize, "The preset code has a setting out of range.");
+        }
+        return false;
+    }
+    memset(&preset, 0, sizeof(preset));
+    memcpy(preset.name, nameAt, nameLen);
+    preset.name[nameLen] = '\0';
+    preset.used = true;
+    preset.balanceCoop = values[0] != 0;
+    preset.sharedLives = values[1] != 0;
+    preset.friendlyFire = (uint8_t) values[2];
+    preset.maxPlayers = (uint8_t) values[3];
+    preset.lateJoin = values[4] != 0;
+    preset.readyCheck = values[5] != 0;
+    preset.lives = (uint8_t) values[8];
+    *mode = values[6];
+    *level = values[7];
+    *out = preset;
+    return true;
+}
+
+bool CoopMenu_PresetApply(CoopMenu* m, const CoopRoomPreset* preset) {
+    if ((m == NULL) || (preset == NULL) || (preset->maxPlayers < COOP_SESSION_MIN_PLAYERS) ||
+        (preset->maxPlayers > COOP_SESSION_PLAYERS) || (preset->friendlyFire > COOP_RULES_FRIENDLY_FIRE_FULL) ||
+        ((preset->lives != COOP_RULES_LIVES_DEFAULT) && ((preset->lives < COOP_RULES_LIVES_MIN) ||
+                                                        (preset->lives > COOP_RULES_LIVES_MAX)))) {
+        return false;
+    }
+    m->balanceCoop = preset->balanceCoop;
+    m->sharedLives = preset->sharedLives;
+    m->lives = preset->lives;
+    m->friendlyFire = preset->friendlyFire;
+    m->lateJoin = preset->lateJoin;
+    m->readyCheck = preset->readyCheck;
+    m->maxPlayers = preset->maxPlayers;
+    if ((m->session != NULL) && (m->phase == COOP_MENU_HOSTING)) {
+        CoopSession_SetMaxPlayers(m->session, preset->maxPlayers);
+        CoopSession_SetLateJoin(m->session, preset->lateJoin);
+        CoopSession_SetReadyCheck(m->session, preset->readyCheck);
+    }
+    return true;
 }
 
 bool CoopMenu_SetMaxPlayers(CoopMenu* m, uint8_t players) {
@@ -1025,6 +1493,10 @@ bool CoopMenu_JoinSteamFriend(CoopMenu* m, int32_t index, uint32_t nowMs) {
         return false;
     }
     f = &m->steamFriends[index];
+    if (CoopMenu_IsBlockedSteamId(m, f->id)) {
+        Menu_Say(m, "You blocked this player. Unblock them before joining their game.");
+        return false;
+    }
     if (!f->online) {
         Menu_Say(m, "%s is offline.", f->name);
         return false;
@@ -1046,6 +1518,209 @@ bool CoopMenu_JoinSteamFriend(CoopMenu* m, int32_t index, uint32_t nowMs) {
     return false;
 }
 
+static void Menu_SetPublicGames(CoopMenu* m, const CoopMenuPublicGame* games, int count);
+
+// Takes the games of blocked hosts out of the shown Public games list.
+static void Menu_HideBlockedGames(CoopMenu* m) {
+    CoopMenuPublicGame games[COOP_MENU_PUBLIC_GAMES_MAX];
+    int count = m->publicGameCount;
+
+    if (count <= 0) {
+        return;
+    }
+    memcpy(games, m->publicGames, sizeof(games[0]) * (size_t) count);
+    Menu_SetPublicGames(m, games, count);
+}
+
+// Puts a finished list from the backend into the menu: blocked hosts stay out. count is clamped.
+static void Menu_SetPublicGames(CoopMenu* m, const CoopMenuPublicGame* games, int count) {
+    int i;
+
+    if (count < 0) {
+        count = 0;
+    }
+    if (count > COOP_MENU_PUBLIC_GAMES_MAX) {
+        count = COOP_MENU_PUBLIC_GAMES_MAX;
+    }
+    memset(m->publicGames, 0, sizeof(m->publicGames));
+    m->publicGameCount = 0;
+    for (i = 0; i < count; i++) {
+        if (CoopMenu_IsBlockedSteamId(m, games[i].hostId)) {
+            continue;
+        }
+        m->publicGames[m->publicGameCount] = games[i];
+        m->publicGameCount++;
+    }
+}
+
+// The Steam tab's Public games list, one poll: the backend answers 0 while the lobby list is on its way and 1 (count
+// games) or 2 (why says why) when it is done. The backend writes to a copy: while a refresh is on its way the shown
+// rows stay, and the new list replaces them when it arrives.
+static void Menu_PublicGamesPoll(CoopMenu* m) {
+    CoopMenuPublicGame games[COOP_MENU_PUBLIC_GAMES_MAX];
+    int count = 0;
+    char why[COOP_MENU_LINE_SIZE] = "";
+    int result;
+
+    memset(games, 0, sizeof(games));
+    result = m->backend->steamLobbies(games, COOP_MENU_PUBLIC_GAMES_MAX, &count, why, sizeof(why));
+    if (result == 0) {
+        return;
+    }
+    m->publicGamesLooking = false;
+    m->publicGamesAt = m->nowMs;
+    if (result == 1) {
+        Menu_SetPublicGames(m, games, count);
+        m->publicGamesError[0] = '\0';
+    } else {
+        m->publicGameCount = 0;
+        memset(m->publicGames, 0, sizeof(m->publicGames));
+        snprintf(m->publicGamesError, sizeof(m->publicGamesError), "%s",
+                 (why[0] != '\0') ? why : "Could not list public games.");
+    }
+}
+
+// Live updates of the Public games list: the backend hands out the list again when a watched lobby changed (filled up,
+// closed, left; player count, version or host name). 0 nothing, 1 the list changed and replaces the shown one, 2 an
+// error that is not shown: the shown list and its refresh stay.
+static void Menu_PublicGamesWatch(CoopMenu* m) {
+    CoopMenuPublicGame games[COOP_MENU_PUBLIC_GAMES_MAX];
+    int count = 0;
+    char why[COOP_MENU_LINE_SIZE] = "";
+    int result;
+
+    memset(games, 0, sizeof(games));
+    result = m->backend->steamLobbiesWatch(games, COOP_MENU_PUBLIC_GAMES_MAX, &count, why, sizeof(why));
+    if (result != 1) {
+        return;
+    }
+    Menu_SetPublicGames(m, games, count);
+    m->publicGamesError[0] = '\0';
+}
+
+// Starts a list request for the Steam tab's Public games list. keep: a refresh of the shown list (the rows stay until
+// the new list is in; the auto refresh); false: a fresh start (the rows and the error are dropped at once).
+static bool Menu_StartPublicGames(CoopMenu* m, bool keep) {
+    if ((m == NULL) || (m->phase != COOP_MENU_IDLE)) {
+        return false;
+    }
+    if (m->backend->steamLobbies == NULL) {
+        m->publicGamesLooking = false;
+        m->publicGamesSearched = true;
+        m->publicGameCount = 0;
+        memset(m->publicGames, 0, sizeof(m->publicGames));
+        snprintf(m->publicGamesError, sizeof(m->publicGamesError), "%s", "This build cannot list public games.");
+        return false;
+    }
+    if (m->publicGamesLooking) {
+        return true; // already on its way
+    }
+    if (!keep) {
+        m->publicGameCount = 0;
+        memset(m->publicGames, 0, sizeof(m->publicGames));
+    }
+    m->publicGamesError[0] = '\0';
+    m->publicGamesSearched = true;
+    m->publicGamesLooking = true;
+    Menu_PublicGamesPoll(m);
+    return true;
+}
+
+bool CoopMenu_RefreshPublicGames(CoopMenu* m) {
+    return Menu_StartPublicGames(m, false);
+}
+
+void CoopMenu_PublicGamesShown(CoopMenu* m, uint32_t nowMs) {
+    if ((m == NULL) || (m->phase != COOP_MENU_IDLE) || (m->backend->steamLobbies == NULL) ||
+        (m->steamInfo.state != COOP_MENU_STEAM_OK)) {
+        return;
+    }
+    m->nowMs = nowMs;
+    if (!m->publicGamesSearched) {
+        (void) Menu_StartPublicGames(m, false); // first load
+    } else if (!m->publicGamesLooking && ((uint32_t) (nowMs - m->publicGamesAt) >= COOP_MENU_PUBLIC_GAMES_AUTO_MS)) {
+        (void) Menu_StartPublicGames(m, true); // background refresh: the shown rows stay until the new list is in
+    }
+}
+
+void CoopMenu_SetSteamFriendsOnly(CoopMenu* m, bool on) {
+    if (m != NULL) {
+        m->steamFriendsOnly = on;
+    }
+}
+
+bool CoopMenu_IsBlockedSteamId(const CoopMenu* m, const char* id) {
+    int32_t i;
+
+    if ((m == NULL) || (id == NULL) || (id[0] == '\0')) {
+        return false;
+    }
+    for (i = 0; i < m->blockedCount; i++) {
+        if (strcmp(m->blockedIds[i], id) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool CoopMenu_BlockSteamId(CoopMenu* m, const char* id) {
+    char clean[COOP_MENU_STEAM_ID_SIZE];
+
+    if (m == NULL) {
+        return false;
+    }
+    if (!SteamId_Read(id, clean)) {
+        Menu_Say(m, "A Steam ID is 17 digits.");
+        return false;
+    }
+    if (CoopMenu_IsBlockedSteamId(m, clean)) {
+        return true; // already blocked
+    }
+    if (m->blockedCount >= COOP_MENU_BLOCKED_MAX) {
+        Menu_Say(m, "Your blocked list is full (%d players). Unblock someone to block another player.",
+                 COOP_MENU_BLOCKED_MAX);
+        return false;
+    }
+    snprintf(m->blockedIds[m->blockedCount], COOP_MENU_STEAM_ID_SIZE, "%s", clean);
+    m->blockedCount++;
+    Menu_HideBlockedGames(m);
+    return true;
+}
+
+bool CoopMenu_UnblockSteamId(CoopMenu* m, const char* id) {
+    char clean[COOP_MENU_STEAM_ID_SIZE];
+    int32_t i;
+
+    if (m == NULL) {
+        return false;
+    }
+    if (!SteamId_Read(id, clean)) {
+        return false;
+    }
+    for (i = 0; i < m->blockedCount; i++) {
+        if (strcmp(m->blockedIds[i], clean) == 0) {
+            for (; (i + 1) < m->blockedCount; i++) {
+                memcpy(m->blockedIds[i], m->blockedIds[i + 1], COOP_MENU_STEAM_ID_SIZE);
+            }
+            m->blockedCount--;
+            memset(m->blockedIds[m->blockedCount], 0, COOP_MENU_STEAM_ID_SIZE);
+            return true;
+        }
+    }
+    return false;
+}
+
+int32_t CoopMenu_BlockedCount(const CoopMenu* m) {
+    return (m != NULL) ? m->blockedCount : 0;
+}
+
+const char* CoopMenu_BlockedId(const CoopMenu* m, int32_t index) {
+    if ((m == NULL) || (index < 0) || (index >= m->blockedCount)) {
+        return "";
+    }
+    return m->blockedIds[index];
+}
+
 bool CoopMenu_CheckSteam(CoopMenu* m) {
     if (!Menu_HasSteam(m)) {
         return false;
@@ -1057,6 +1732,13 @@ bool CoopMenu_CheckSteam(CoopMenu* m) {
         m->steamInfo.state = COOP_MENU_STEAM_FAILED;
     }
     if (m->steamInfo.state == COOP_MENU_STEAM_OK) {
+        // A new Steam check drops the public games list: the Steam tab asks for it again.
+        m->publicGamesLooking = false;
+        m->publicGamesSearched = false;
+        m->publicGamesAt = 0;
+        m->publicGameCount = 0;
+        m->publicGamesError[0] = '\0';
+        memset(m->publicGames, 0, sizeof(m->publicGames));
         CoopMenu_RefreshSteamFriends(m);
     }
     return m->steamInfo.state == COOP_MENU_STEAM_OK;
@@ -1071,6 +1753,7 @@ bool CoopMenu_HostSteam(CoopMenu* m) {
         return false;
     }
     m->message[0] = '\0';
+    m->steamFind[0] = '\0';
     if (!Menu_HasSteam(m)) {
         Menu_Say(m, "This build has no Steam support.");
         return false;
@@ -1079,14 +1762,14 @@ bool CoopMenu_HostSteam(CoopMenu* m) {
     {
         CoopNetConfig cfg = Menu_HostConfig(m);
 
-        t = m->backend->steamHost(&info, &cfg);
+        t = m->backend->steamHost(&info, m->steamFriendsOnly, &cfg);
     }
     m->steamInfo = info;
     if (t == NULL) {
         if ((info.state == COOP_MENU_STEAM_UNCHECKED) || (info.state == COOP_MENU_STEAM_OK)) {
             Menu_Say(m, "Could not host over Steam.");
         } else {
-            Steam_Text(&info, text, sizeof(text));
+            CoopMenu_SteamInfoText(&info, text, sizeof(text));
             Menu_Say(m, "%s", text);
         }
         return false;
@@ -1100,26 +1783,23 @@ bool CoopMenu_HostSteam(CoopMenu* m) {
     return true;
 }
 
-bool CoopMenu_JoinSteam(CoopMenu* m, const char* hostIdText, uint32_t nowMs) {
+// Joins a host over Steam by its Steam ID, 17 digits. hostName is the host's Steam name when known, "" for none: it
+// names the host on the connecting line when Steam has no name for the ID (a host who is not a Steam friend).
+static bool Menu_JoinSteamHost(CoopMenu* m, const char* hostId, const char* hostName, uint32_t nowMs) {
     CoopTransport* t;
     CoopMenuSteamInfo info;
-    char hostId[COOP_MENU_STEAM_ID_SIZE];
     char text[COOP_MENU_LINE_SIZE];
 
-    if (m->phase != COOP_MENU_IDLE) {
-        return false;
-    }
-    m->message[0] = '\0';
     if (!Menu_HasSteam(m)) {
         Menu_Say(m, "This build has no Steam support.");
         return false;
     }
-    if (!SteamId_Read(hostIdText, hostId)) {
-        Menu_Say(m, "Enter the host's Steam ID: 17 digits.");
+    if (CoopMenu_IsBlockedSteamId(m, hostId)) {
+        Menu_Say(m, "You blocked this player. Unblock them before joining their game.");
         return false;
     }
     if ((m->steamInfo.state == COOP_MENU_STEAM_OK) && (strcmp(m->steamInfo.id, hostId) == 0)) {
-        Menu_Say(m, "That is your own Steam ID. Enter the host's Steam ID.");
+        Menu_Say(m, "That is your own Steam ID. Enter the other player's Steam name or ID.");
         return false;
     }
     memset(&info, 0, sizeof(info));
@@ -1127,11 +1807,11 @@ bool CoopMenu_JoinSteam(CoopMenu* m, const char* hostIdText, uint32_t nowMs) {
     m->steamInfo = info;
     if (t == NULL) {
         if ((info.id[0] != '\0') && (strcmp(info.id, hostId) == 0)) {
-            Menu_Say(m, "That is your own Steam ID. Enter the host's Steam ID.");
+            Menu_Say(m, "That is your own Steam ID. Enter the other player's Steam name or ID.");
         } else if ((info.state == COOP_MENU_STEAM_UNCHECKED) || (info.state == COOP_MENU_STEAM_OK)) {
             Menu_Say(m, "Could not connect over Steam.");
         } else {
-            Steam_Text(&info, text, sizeof(text));
+            CoopMenu_SteamInfoText(&info, text, sizeof(text));
             Menu_Say(m, "%s", text);
         }
         return false;
@@ -1143,8 +1823,97 @@ bool CoopMenu_JoinSteam(CoopMenu* m, const char* hostIdText, uint32_t nowMs) {
     }
     m->steam = true;
     snprintf(m->steamHostId, sizeof(m->steamHostId), "%s", hostId);
-    snprintf(m->steamHostName, sizeof(m->steamHostName), "%s", info.hostName);
+    snprintf(m->steamHostName, sizeof(m->steamHostName), "%s",
+             (info.hostName[0] != '\0') ? info.hostName : hostName);
     return true;
+}
+
+bool CoopMenu_JoinPublicGame(CoopMenu* m, int32_t index, uint32_t nowMs) {
+    const CoopMenuPublicGame* g;
+
+    if ((m == NULL) || (m->phase != COOP_MENU_IDLE) || (index < 0) || (index >= m->publicGameCount)) {
+        return false;
+    }
+    g = &m->publicGames[index];
+    if ((g->hostId[0] != '\0') && CoopMenu_IsBlockedSteamId(m, g->hostId)) {
+        Menu_Say(m, "You blocked this player. Unblock them before joining their game.");
+        return false;
+    }
+    if (g->openNet) {
+        char server[COOP_OPENNET_SERVER_MAX + 16];
+
+        if ((g->openNetServer[0] == '\0') || (g->openNetRoom[0] == '\0')) {
+            Menu_Say(m, "That Open Net room is not open any more. Refresh public games.");
+            return false;
+        }
+        if (g->openNetPort != 0) {
+            snprintf(server, sizeof(server), "%s:%u", g->openNetServer, (unsigned) g->openNetPort);
+        } else {
+            snprintf(server, sizeof(server), "%s", g->openNetServer);
+        }
+        return CoopMenu_JoinOpenNetRoom(m, server, g->openNetRoom, nowMs);
+    }
+    if (g->hostId[0] == '\0') {
+        Menu_Say(m, "That game is not open any more. Refresh public games.");
+        return false;
+    }
+    m->message[0] = '\0';
+    m->steamFind[0] = '\0';
+    return Menu_JoinSteamHost(m, g->hostId, g->hostName, nowMs);
+}
+
+// A Steam join by name: asks the backend for the host. 0 keeps looking; 1 joins the host it named; 2 says why not
+// and brings the window up for the message.
+static void Menu_SteamFind(CoopMenu* m, uint32_t nowMs) {
+    char hostId[COOP_MENU_STEAM_ID_SIZE] = "";
+    char hostName[COOP_MENU_STEAM_NAME_SIZE] = "";
+    char why[COOP_MENU_LINE_SIZE] = "";
+    int result;
+
+    result = m->backend->steamFindHost(m->steamFind, hostId, sizeof(hostId), hostName, sizeof(hostName), why,
+                                       sizeof(why));
+    if (result == 0) {
+        return;
+    }
+    m->steamFind[0] = '\0';
+    if (result == 1) {
+        Menu_JoinSteamHost(m, hostId, hostName, nowMs);
+        return;
+    }
+    Menu_Say(m, "%s", (why[0] != '\0') ? why : "Could not find that Steam name.");
+    m->eyes = true;
+}
+
+bool CoopMenu_JoinSteam(CoopMenu* m, const char* hostText, uint32_t nowMs) {
+    char hostId[COOP_MENU_STEAM_ID_SIZE];
+    char name[COOP_MENU_STEAM_NAME_SIZE];
+
+    if (m->phase != COOP_MENU_IDLE) {
+        return false;
+    }
+    m->message[0] = '\0';
+    m->steamFind[0] = '\0';
+    if (!Menu_HasSteam(m)) {
+        Menu_Say(m, "This build has no Steam support.");
+        return false;
+    }
+    if (SteamId_Read(hostText, hostId)) {
+        return Menu_JoinSteamHost(m, hostId, "", nowMs);
+    }
+    if (!SteamName_Read(hostText, name)) {
+        Menu_Say(m, "Enter the host's Steam name.");
+        return false;
+    }
+    if (m->backend->steamFindHost == NULL) {
+        Menu_Say(m, "This build cannot join by Steam name.");
+        return false;
+    }
+    snprintf(m->steamFind, sizeof(m->steamFind), "%s", name);
+    Menu_SteamFind(m, nowMs);
+    if (m->steamFind[0] != '\0') {
+        return true; // Steam is still looking for the host
+    }
+    return m->phase == COOP_MENU_CONNECTING;
 }
 
 bool CoopMenu_JoinSteamLobby(CoopMenu* m, const char* lobbyId) {
@@ -1239,6 +2008,7 @@ bool CoopMenu_PickSeat(CoopMenu* m, int32_t local, uint8_t character) {
 bool CoopMenu_Pick(CoopMenu* m, uint8_t character) {
     return CoopMenu_PickSeat(m, 0, character);
 }
+
 
 // Follow-up item 9: every player in the room has to be ready when the host's ready check is on.
 static bool Menu_AllReady(const CoopMenu* m) {
@@ -1414,6 +2184,7 @@ static void Menu_OnEvent(CoopMenu* m, const CoopSessionEvent* ev) {
                     m->recovering = false;
                     m->rejoining = false;
                 }
+                Menu_TryPreferredPicks(m);
             } else if (ev->rejoined && ev->resume && (m->backend->resume != NULL)) {
                 Menu_Say(m, "Player %d is back.", ev->playerIndex + 1);
                 if (!m->backend->resume(ev->peer)) {
@@ -1476,7 +2247,7 @@ static void Menu_OnEvent(CoopMenu* m, const CoopSessionEvent* ev) {
                 } else if (m->steam && (m->steamInfo.state != COOP_MENU_STEAM_OK)) {
                     char steamText[COOP_MENU_LINE_SIZE];
 
-                    Steam_Text(&m->steamInfo, steamText, sizeof(steamText));
+                    CoopMenu_SteamInfoText(&m->steamInfo, steamText, sizeof(steamText));
                     Menu_Say(m, "Could not come back to the session over Steam. %s", steamText);
                 } else {
                     Menu_Say(m, "Could not come back to the session. %s", CoopSession_EndText(why));
@@ -1533,6 +2304,7 @@ static void Menu_OnEvent(CoopMenu* m, const CoopSessionEvent* ev) {
                     m->pendingPick2 = 0;
                 }
             }
+            Menu_TryPreferredPicks(m);
             break;
         case COOP_SESSION_EV_PICK_REFUSED:
             if (m->phase == COOP_MENU_HOSTING) {
@@ -1912,9 +2684,7 @@ void CoopMenu_Tick(CoopMenu* m, uint32_t nowMs) {
     if (m->session != NULL) {
         Menu_CheckOpenNet(m);
     }
-    if (m->session != NULL) {
-        Menu_Names(m);
-    }
+    Menu_Names(m);
     Menu_TrackActivity(m, nowMs);
     if (m->steam && (m->backend->steamPresence != NULL)) {
         bool hosting = m->phase == COOP_MENU_HOSTING;
@@ -1924,14 +2694,22 @@ void CoopMenu_Tick(CoopMenu* m, uint32_t nowMs) {
     }
     if (m->backend->steamOpenNetPresence != NULL) {
         if (m->openNet && m->openNetPublic && (m->phase == COOP_MENU_HOSTING) && (m->openNetRoom[0] != '\0')) {
-            m->backend->steamOpenNetPresence(m->openNetServer, m->openNetPort, m->openNetRoom);
+            m->backend->steamOpenNetPresence(m->openNetServer, m->openNetPort, m->openNetRoom, Menu_Players(m));
         } else {
-            m->backend->steamOpenNetPresence(NULL, 0, "");
+            m->backend->steamOpenNetPresence(NULL, 0, "", 0);
         }
     }
     if ((m->backend->steamFriends != NULL) && (m->steamInfo.state == COOP_MENU_STEAM_OK) &&
         ((m->steamFriendsAt == 0) || ((uint32_t) (nowMs - m->steamFriendsAt) >= 1000))) {
         CoopMenu_RefreshSteamFriends(m);
+    }
+    if ((m->phase == COOP_MENU_IDLE) && m->publicGamesLooking && (m->backend->steamLobbies != NULL)) {
+        Menu_PublicGamesPoll(m);
+    }
+    // The Public games list is watched while it is shown: the backend hands it out again when a listed lobby changed.
+    if ((m->phase == COOP_MENU_IDLE) && m->publicGamesSearched && !m->publicGamesLooking &&
+        (m->backend->steamLobbiesWatch != NULL) && (m->steamInfo.state == COOP_MENU_STEAM_OK)) {
+        Menu_PublicGamesWatch(m);
     }
     // A friend asked through Steam to play (the friends list's "Join game", or an accepted Steam invite), or Steam
     // started this game with +connect_lobby (a friend's "Join game" while the game was not running): the Steam
@@ -1940,7 +2718,12 @@ void CoopMenu_Tick(CoopMenu* m, uint32_t nowMs) {
     // asks); an answer other than OK is not asked again here, the player asks in the window. A request brings the
     // window up by itself (CoopMenu_WantsEyes), whether the join works or fails; a pending +connect_lobby lobby with
     // Steam not OK brings the window up once to show why, and stays pending.
-    if ((m->phase == COOP_MENU_IDLE) && ((m->backend->steamJoinRequest != NULL) || (m->steamLobby[0] != '\0'))) {
+    // A Steam join by name that is still looking polls the backend while idle; a friend's request waits for it.
+    if ((m->phase == COOP_MENU_IDLE) && (m->steamFind[0] != '\0') && (m->backend->steamFindHost != NULL)) {
+        Menu_SteamFind(m, nowMs);
+    }
+    if ((m->phase == COOP_MENU_IDLE) && (m->steamFind[0] == '\0') &&
+        ((m->backend->steamJoinRequest != NULL) || (m->steamLobby[0] != '\0'))) {
         if (Menu_HasSteam(m) && (m->steamInfo.state == COOP_MENU_STEAM_UNCHECKED)) {
             CoopMenu_CheckSteam(m);
         }
@@ -1969,7 +2752,7 @@ static void View_Player(const CoopMenu* m, const CoopRoster* roster, int player,
     const char* you = ((player == m->self) || (partner == m->self)) ? " (you)" : "";
     char who[64];
     char ping[32] = "";
-    char ship[32] = "";
+    char ship[64] = "";
     char ready[32] = "";
     int peer = View_PingPeer(m, player);
 
@@ -1992,8 +2775,32 @@ static void View_Player(const CoopMenu* m, const CoopRoster* roster, int player,
         snprintf(ready, sizeof(ready), ", %s", out->ready ? "ready" : "not ready");
     }
     out->ship = CoopSession_Ships(m->session)->scheme[player];
-    if (out->ship != COOP_SHIP_SCHEME_DEFAULT && out->ship < COOP_SHIP_SCHEME_COUNT) {
+    out->model = CoopSession_Ships(m->session)->model[player];
+    out->accent = CoopSession_Ships(m->session)->accent[player];
+    memcpy(out->custom, CoopSession_Ships(m->session)->custom[player], 3);
+    memcpy(out->accentCustom, CoopSession_Ships(m->session)->accentCustom[player], 3);
+    if ((out->accent >= COOP_SHIP_ACCENT_COUNT) || (out->ship >= COOP_SHIP_SCHEME_COUNT)) {
+        out->ship = COOP_SHIP_SCHEME_DEFAULT;
+        out->accent = COOP_SHIP_ACCENT_MATCH;
+    }
+    if (out->model >= COOP_SHIP_MODEL_COUNT) {
+        out->model = COOP_SHIP_MODEL_ARWING;
+    }
+    CoopShipColor_ResolveTarget(player, out->ship, out->accent, false, out->rgb);
+    if ((out->ship != COOP_SHIP_SCHEME_DEFAULT && out->ship < COOP_SHIP_SCHEME_COUNT) ||
+        (out->accent != COOP_SHIP_ACCENT_MATCH)) {
         snprintf(ship, sizeof(ship), " - %s", CoopShipColor_Name(out->ship));
+        if (out->accent != COOP_SHIP_ACCENT_MATCH) {
+            size_t n = strlen(ship);
+
+            snprintf(ship + n, sizeof(ship) - n, "/%s", CoopShipAccent_Name(out->accent));
+        }
+    }
+    // The chosen ship model follows the colors when it is not the Arwing (the Arwing line stays as it was).
+    if ((out->model != COOP_SHIP_MODEL_ARWING) && (out->model < COOP_SHIP_MODEL_COUNT)) {
+        size_t n = strlen(ship);
+
+        snprintf(ship + n, sizeof(ship) - n, " - %s", CoopShipModel_Name(out->model));
     }
     snprintf(out->name, sizeof(out->name), "%s", typed);
     name = out->character == COOP_CHARACTER_UNPICKED ? "no character yet" : CoopSession_CharacterName(out->character);
@@ -2049,7 +2856,16 @@ void CoopMenu_View(const CoopMenu* m, CoopMenuView* out) {
     out->self2 = (uint8_t) ((m->session != NULL) ? CoopSession_SelfSeat(m->session, 1) : -1);
     out->splitJoin = m->splitJoin;
     out->shipScheme = (m->shipScheme < COOP_SHIP_SCHEME_COUNT) ? m->shipScheme : COOP_SHIP_SCHEME_DEFAULT;
+    out->shipAccent = (m->shipAccent < COOP_SHIP_ACCENT_COUNT) ? m->shipAccent : COOP_SHIP_ACCENT_MATCH;
     out->shipScheme2 = (m->shipScheme2 < COOP_SHIP_SCHEME_COUNT) ? m->shipScheme2 : COOP_SHIP_SCHEME_DEFAULT;
+    out->shipAccent2 = (m->shipAccent2 < COOP_SHIP_ACCENT_COUNT) ? m->shipAccent2 : COOP_SHIP_ACCENT_MATCH;
+    out->shipModel = (m->shipModel < COOP_SHIP_MODEL_COUNT) ? m->shipModel : COOP_SHIP_MODEL_ARWING;
+    out->shipModel2 = (m->shipModel2 < COOP_SHIP_MODEL_COUNT) ? m->shipModel2 : COOP_SHIP_MODEL_ARWING;
+    memcpy(out->shipCustom, m->shipCustom[0], 3);
+    memcpy(out->shipAccentCustom, m->shipAccentCustom[0], 3);
+    memcpy(out->shipCustom2, m->shipCustom[1], 3);
+    memcpy(out->shipAccentCustom2, m->shipAccentCustom[1], 3);
+    out->preferredPick = m->preferredPick;
     snprintf(out->joinCode, sizeof(out->joinCode), "%s", m->joinCode);
     out->spectatorJoin = m->spectatorJoin;
     out->canRehost = (m->phase == COOP_MENU_IDLE) && (m->lastRelayRoom[0] != '\0');
@@ -2101,12 +2917,31 @@ void CoopMenu_View(const CoopMenu* m, CoopMenuView* out) {
             snprintf(out->steamId, sizeof(out->steamId), "%s", m->steamInfo.id);
             snprintf(out->steamName, sizeof(out->steamName), "%s", m->steamInfo.name);
         }
-        Steam_Text(&m->steamInfo, out->steamText, sizeof(out->steamText));
+        CoopMenu_SteamInfoText(&m->steamInfo, out->steamText, sizeof(out->steamText));
     } else {
         snprintf(out->steamText, sizeof(out->steamText), "This build has no Steam support.");
     }
     out->readyCheck = CoopMenu_ReadyCheck(m);
     out->selfReady = CoopMenu_IsReady(m);
+    if ((m->session != NULL) && (m->phase == COOP_MENU_JOINED) && !m->levelStarted) {
+        CoopRoomInfo room;
+
+        if (CoopSession_RoomInfo(m->session, &room)) {
+            out->hostRoom = true;
+            out->hostBalanceCoop = room.balance;
+            out->hostSharedLives = room.sharedLives;
+            out->hostLives = room.lives;
+            out->hostFriendlyFire = room.friendlyFire;
+            out->hostMaxPlayers = room.maxPlayers;
+            out->hostLateJoin = room.lateJoin;
+            out->hostReadyCheck = room.readyCheck;
+            out->hostMode = room.mode;
+            snprintf(out->hostModeName, sizeof(out->hostModeName), "%s", room.modeName);
+            out->hostLevel = room.level;
+            snprintf(out->hostLevelName, sizeof(out->hostLevelName), "%s", room.levelName);
+            out->hostCountdown = room.countdown;
+        }
+    }
     if (roster != NULL) {
         uint32_t speaking = (m->backend->voiceSpeaking != NULL) ? m->backend->voiceSpeaking() : 0;
 
@@ -2148,6 +2983,9 @@ void CoopMenu_View(const CoopMenu* m, CoopMenuView* out) {
         }
     }
     out->balanceCoop = m->balanceCoop;
+    out->sharedLives = m->sharedLives;
+    out->lives = m->lives;
+    out->friendlyFire = m->friendlyFire;
     out->maxPlayers = m->maxPlayers;
     out->lateJoin = m->lateJoin;
     out->roomClosed = m->roomClosed;
@@ -2155,6 +2993,19 @@ void CoopMenu_View(const CoopMenu* m, CoopMenuView* out) {
     out->steamFriendCount = m->steamFriendCount;
     if (m->steamFriendCount > 0) {
         memcpy(out->steamFriendList, m->steamFriends, sizeof(out->steamFriendList));
+    }
+    out->steamLobbies = m->backend->steamLobbies != NULL;
+    out->steamFriendsOnly = m->steamFriendsOnly;
+    out->blockedCount = m->blockedCount;
+    if (m->blockedCount > 0) {
+        memcpy(out->blockedIds, m->blockedIds, sizeof(out->blockedIds));
+    }
+    out->publicGameCount = m->publicGameCount;
+    out->publicGamesLooking = m->publicGamesLooking;
+    out->publicGamesSearched = m->publicGamesSearched;
+    snprintf(out->publicGamesError, sizeof(out->publicGamesError), "%s", m->publicGamesError);
+    if (m->publicGameCount > 0) {
+        memcpy(out->publicGameList, m->publicGames, sizeof(out->publicGameList));
     }
     if (m->phase == COOP_MENU_JOINED && !m->levelStarted && roster != NULL &&
         !CoopSession_IsSpectator(m->session)) {
@@ -2213,7 +3064,11 @@ void CoopMenu_View(const CoopMenu* m, CoopMenuView* out) {
 
     switch (m->phase) {
         case COOP_MENU_IDLE:
-            snprintf(out->status, sizeof(out->status), "Not in a session.");
+            if (m->steamFind[0] != '\0') {
+                snprintf(out->status, sizeof(out->status), "Looking for %s on Steam...", m->steamFind);
+            } else {
+                snprintf(out->status, sizeof(out->status), "Not in a session.");
+            }
             break;
         case COOP_MENU_HOSTING:
             if (m->relay) {

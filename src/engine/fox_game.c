@@ -57,6 +57,15 @@ s32 sLevelSceneIds[] = {
     /* LEVEL_VERSUS */ SCENE_VERSUS,
 };
 
+// COOP: the logo's 1-second timer ends the logo wait (GSTATE_LOGO_WAIT -> GSTATE_START) and does nothing else. A
+// level that starts meanwhile (the Co-op window's Start, the Split tab) leaves the logo state first; a blind
+// gGameState++ then turned GSTATE_PLAY into GSTATE_ENDING and crashed or ended the level at once.
+static void Game_LogoWaitDone(s32* address, s32 value) {
+    if (gGameState == GSTATE_LOGO_WAIT) {
+        *address += value;
+    }
+}
+
 void Game_Initialize(void) {
     Memory_FreeAll();
     Rand_Init();
@@ -277,21 +286,41 @@ void Game_InitViewport(Gfx** dList, u8 camCount, u8 camIndex) {
 // with its scissor. Not overlay: the 3D view of WP-13, whose projection is Lib_InitPerspectiveAspect with
 // SCREEN_WIDTH / (SCREEN_HEIGHT / 2). Overlay: the 2D HUD and radio of WP-15 at 1:1 inside that half: mesh HUD goes
 // through it under Lib_InitOrtho; the top view uses the full screen, cut to its half by the scissor, and the bottom
-// view is moved down by half a screen (vtrans 960). Texture rectangles bypass the viewport, so
-// CoopSplit_SetTextureYOffset moves them down for the bottom view instead.
+// view is moved down by half a screen (vtrans 960). Texture rectangles bypass the viewport, so they map their
+// position through CoopSplit_TextureX/Y instead.
 static void Game_InitSplitViewport(Gfx** dList, s32 view, bool overlay) {
-    s32 yScissor = (view == 0) ? 0 : (SCREEN_HEIGHT / 2);
+    if (CoopSplit_Layout() == 1) {
+        // Side by side: each view is half the width and full height. Overlay: the 320x240 HUD at half size (160x120)
+        // in the middle of the view; the 3D view has the aspect of the half-width view.
+        const s32 xScissor = (view == 0) ? 0 : (SCREEN_WIDTH / 2);
 
-    gViewport->vp.vscale[0] = SCREEN_WIDTH * 2;
-    gViewport->vp.vscale[1] = overlay ? (SCREEN_HEIGHT * 2) : SCREEN_HEIGHT;
-    gViewport->vp.vscale[2] = G_MAXZ / 2;
-    gViewport->vp.vscale[3] = 0;
-    gViewport->vp.vtrans[0] = SCREEN_WIDTH * 2;
-    gViewport->vp.vtrans[1] = SCREEN_HEIGHT * ((view == 0) ? 1 : 3) + (overlay ? SCREEN_HEIGHT : 0);
-    gViewport->vp.vtrans[2] = G_MAXZ / 2;
-    gViewport->vp.vtrans[3] = 0;
-    gSPViewport((*dList)++, gViewport++);
-    gDPSetScissor((*dList)++, G_SC_NON_INTERLACE, 0, yScissor, SCREEN_WIDTH, yScissor + (SCREEN_HEIGHT / 2));
+        gViewport->vp.vscale[0] = SCREEN_WIDTH;
+        gViewport->vp.vscale[1] = overlay ? SCREEN_HEIGHT : (SCREEN_HEIGHT * 2);
+        gViewport->vp.vscale[2] = G_MAXZ / 2;
+        gViewport->vp.vscale[3] = 0;
+        gViewport->vp.vtrans[0] = SCREEN_WIDTH * ((view == 0) ? 1 : 3);
+        gViewport->vp.vtrans[1] = SCREEN_HEIGHT * 2;
+        gViewport->vp.vtrans[2] = G_MAXZ / 2;
+        gViewport->vp.vtrans[3] = 0;
+        gSPViewport((*dList)++, gViewport++);
+        gDPSetScissor((*dList)++, G_SC_NON_INTERLACE, xScissor, 0, xScissor + (SCREEN_WIDTH / 2), SCREEN_HEIGHT);
+        return;
+    }
+
+    {
+        s32 yScissor = (view == 0) ? 0 : (SCREEN_HEIGHT / 2);
+
+        gViewport->vp.vscale[0] = SCREEN_WIDTH * 2;
+        gViewport->vp.vscale[1] = overlay ? (SCREEN_HEIGHT * 2) : SCREEN_HEIGHT;
+        gViewport->vp.vscale[2] = G_MAXZ / 2;
+        gViewport->vp.vscale[3] = 0;
+        gViewport->vp.vtrans[0] = SCREEN_WIDTH * 2;
+        gViewport->vp.vtrans[1] = SCREEN_HEIGHT * ((view == 0) ? 1 : 3) + (overlay ? SCREEN_HEIGHT : 0);
+        gViewport->vp.vtrans[2] = G_MAXZ / 2;
+        gViewport->vp.vtrans[3] = 0;
+        gSPViewport((*dList)++, gViewport++);
+        gDPSetScissor((*dList)++, G_SC_NON_INTERLACE, 0, yScissor, SCREEN_WIDTH, yScissor + (SCREEN_HEIGHT / 2));
+    }
 }
 
 void Game_Draw(s32 playerNum) {
@@ -426,7 +455,7 @@ void Game_Update(void) {
                     Save_Write();
                 }
                 gGameState++;
-                Timer_CreateTask(MSEC_TO_CYCLES(1000), Timer_Increment, (s32*) &gGameState, 1);
+                Timer_CreateTask(MSEC_TO_CYCLES(1000), Game_LogoWaitDone, (s32*) &gGameState, 1);
                 /* fallthrough */
             case GSTATE_LOGO_WAIT:
                 RCP_SetupDL(&gMasterDisp, SETUPDL_76_OPTIONAL);
@@ -547,20 +576,23 @@ void Game_Update(void) {
             coopSplitDrawn = true;
             FrameInterpolation_StartRecord(); // COOP: one recording around both views, as Game_Draw has for one
             CoopView_BeginDraw();             // COOP
+            const s32 coopSideBySide = CoopSplit_Layout() == 1;
+
             for (i = 0; i < COOP_SPLIT_VIEWS; i++) {
                 s32 coopViewPlayer = CoopSplit_ViewPlayer(i);
-                s32 coopTop = (i == 0) ? 0 : (SCREEN_HEIGHT / 2);
+                const f32 coopAspect = coopSideBySide ? ((SCREEN_WIDTH / 2.0f) / SCREEN_HEIGHT)
+                                                      : ((f32) SCREEN_WIDTH / (SCREEN_HEIGHT / 2.0f));
 
                 CoopSplit_SetView(i);
+                CoopSplit_SetTextureView(i); // COOP: texture rectangles bypass the viewport
                 gPlayerNum = coopViewPlayer;
-                Lib_InitPerspectiveAspect(&gMasterDisp, (f32) SCREEN_WIDTH / (SCREEN_HEIGHT / 2.0f)); // COOP
+                Lib_InitPerspectiveAspect(&gMasterDisp, coopAspect); // COOP
                 Game_InitSplitViewport(&gMasterDisp, i, false);
                 Display_Update();
-                Game_InitSplitViewport(&gMasterDisp, i, true); // COOP: 2D overlay at 1:1 inside this half
-                CoopSplit_SetTextureYOffset(coopTop); // COOP: texture rectangles bypass the viewport
+                Game_InitSplitViewport(&gMasterDisp, i, true); // COOP: 2D overlay inside this view
                 if (gPlayerGlareAlphas[coopViewPlayer] != 0) {
-                    Graphics_FillRectangle(&gMasterDisp, OTRGetRectDimensionFromLeftEdge(0), coopTop,
-                                           OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH), coopTop + (SCREEN_HEIGHT / 2),
+                    // COOP: a full logical HUD rectangle; the split HUD transform puts it over this view.
+                    Graphics_FillRectangle(&gMasterDisp, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT,
                                            gPlayerGlareReds[coopViewPlayer], gPlayerGlareGreens[coopViewPlayer],
                                            gPlayerGlareBlues[coopViewPlayer], gPlayerGlareAlphas[coopViewPlayer]);
                 }
@@ -589,8 +621,17 @@ void Game_Update(void) {
             Game_InitViewport(&gMasterDisp, 1, 0);
             gDPSetScissor(gMasterDisp++, G_SC_NON_INTERLACE, SCREEN_MARGIN, SCREEN_MARGIN, SCREEN_WIDTH - SCREEN_MARGIN,
                           SCREEN_HEIGHT - SCREEN_MARGIN);
-            Graphics_FillRectangle(&gMasterDisp, OTRGetRectDimensionFromLeftEdge(0), SCREEN_HEIGHT / 2 - 1,
-                                   OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH), SCREEN_HEIGHT / 2 + 1, 0, 0, 0, 255);
+            if (coopSideBySide) {
+                // COOP: vertical divider between the left and right views.
+                Graphics_FillRectangle(&gMasterDisp, OTRGetRectDimensionFromLeftEdge(SCREEN_WIDTH / 2 - 1), 0,
+                                       OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH / 2 + 1), SCREEN_HEIGHT, 0, 0, 0,
+                                       255);
+            } else {
+                // COOP: horizontal divider between the top and bottom views.
+                Graphics_FillRectangle(&gMasterDisp, OTRGetRectDimensionFromLeftEdge(0), SCREEN_HEIGHT / 2 - 1,
+                                       OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH), SCREEN_HEIGHT / 2 + 1, 0, 0, 0,
+                                       255);
+            }
             FrameInterpolation_StopRecord();
             if ((gPlayState == PLAY_PAUSE) && gShowHud) { // COOP: one full-screen pause screen over both views
                 HUD_Draw();
