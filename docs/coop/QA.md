@@ -4191,3 +4191,36 @@ gamepad connected on this PC at test time (no present PnP device with VID_3537; 
   clicks of `leave` and `menu` suggest a lost click at max speed that the retry does not recover; the two menu
   failures of this run are other lost inputs); two PCs; a real Steam account, webcam, microphone and a relay to the
   internet; a person playing.
+## 2026-12-23: second co-op gate re-run, on 6b170d60 (Windows short-path clone)
+
+- **What changed.** `6b170d60` and libultraship `052813f7`: `GfxWindowBackendDXGI::IsFrameReady` now lets every frame
+  through above 1000 frames a second (a test speed only gives such a rate). At `SF64_COOP_TEST_SPEED=max` the DXGI
+  target rate is fps * 100000 (3,000,000); the frame time stamp counted one target interval per call and the game
+  loop calls about 2,200 times a second, so every frame was dropped and a frame was drawn only when it was 66 ms
+  late (about one in 25 s): the `menu` and `leave` scenarios of `lockstep` had no frame to read their clicks. With
+  the fix frames flow at about 1000 a second. `lockstep_test.py` `menu_level` now clicks `ready` on the client (the
+  game's Require ready check defaults on, and all three menu scenarios had stopped at the Start button);
+  `menu_test.py` `toggle_window` retry cut from 4 tries to 2.
+- **Command.** `python -u tools/coop/test_all.py --mixed --base-exe C:/Users/jamir/AppData/Local/Temp/sc-base-exe/Starship.exe`
+  (base `b807e085`, Debug) in the short-path clone `C:\Users\jamir\AppData\Local\Temp\sc-gate` at `6b170d60` (its
+  libultraship at `052813f7`), Windows 11, MSVC 19.44, 4 lanes, 16:02:22 to 17:17. **RESULT: FAILED, 62/63 steps
+  ok, 75m01s** (logs `local/test-all-20261223-160222` in the clone; copy in
+  `C:\Users\jamir\AppData\Local\Temp\gate-run4-logs-20261223`).
+- **Steps ok (62):** every step except `lockstep`. The ones with work to name: build (200 s), build-release (56 s),
+  checks (ALL OK, 160 s), coop-off (108 s, PASS), builds (1118 s, PASS), menu (671 s, 47/47 scenarios:
+  `game_customization`, `game_ship_model`, `game_leave` and `game_names` all pass), input (6/6), join (264 s),
+  lockstep-full (154 s), session-mutants (1289 s, all 533 breaks caught, 554 pairs), net-mutants (342 s, all 20),
+  lockstep-mutants (68 s, all 23), desync-mutants (64 s, all 29), steam-mutants (375 s, all 38 breaks caught, 47
+  pairs), tree (no tracked file changed). Longest step: session-mutants, 21m29s.
+- **FAILED `lockstep` (413 s): 72/88 scenarios.** Passed now: `menu` (2700 equal frames), `leave`,
+  `save_kept_window`, `pool_start`. Failed (16): `frozen`, `resume`, `resume_three`, `resume_early`, `resume_gone`,
+  `resume_refused`, `resume_silent`, `resume_repair` (all "needs SIGSTOP": Linux only); `ma_turret_four`,
+  `macbeth_bombs_four` (probes); `bot` ("host: no widget start after 60 s": the bot joins through the join driver,
+  which cannot click Ready, and the host requires it; not changed); `log` ("host's log of player 1 never shows the
+  home folder as ~ (11 s)"); `player_names` ("player 1 marked on 1087 of 2761 frames, other marks ['FALCO'], its
+  own player on 0 (13 s)"); `survive_desync`, `survive_checkpoint`, `survive_checkpoint_allrange` ("the first level
+  start carries a checkpoint: [0, 0, 1, 0, ...]").
+- **Not checked.** Linux; the 9 Linux-only steps; the 16 `lockstep` scenarios above; why `log`, `player_names`,
+  `survive_desync`, `survive_checkpoint`, `survive_checkpoint_allrange`, `ma_turret_four` and `macbeth_bombs_four`
+  fail on Windows (the same failures as the first re-run); two PCs; a real Steam account, webcam, microphone and a
+  relay to the internet; a person playing.
