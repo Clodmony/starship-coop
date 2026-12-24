@@ -96,7 +96,9 @@ pass: a client's input reaches the host only through lockstep, and `control` sho
   menu      the whole way through the real menu, with real widgets.
   bot       play_with_bot.py (#370): a stand-in for a person hosts from the real window at real time, the tool's bot
             first tries before anyone hosts and starts again, is refused for a setting the host's config holds, then
-            joins with --settings-from that config; its pilot flies player 2. Same hash and input log on every frame.
+            joins with --settings-from that config and marks itself ready, as the client's Ready click in the menu
+            scenarios does (the host's Require ready check is on by default); its pilot flies player 2. Same hash and
+            input log on every frame.
   full      all of Corneria: pilots fly it live, one on each client, then plain runs repeat what they flew. Takes a while.
   player_hits Corneria with pilots (#252): each human's own hits count, add up to at most the team's, same on both.
   results   the level clear status screen out of Corneria (#252): the scene holds until both pressed A, a press
@@ -5217,6 +5219,9 @@ def sc_bot(args, folder):
         thread, result = bot_watch(bot, said, stop, args.level_seconds)
         threads.append(thread)
         host.wait_text("player2", r"^Player 2: BOT, Falco", 300)
+        # The bot marks itself ready through the join flow, as the client's Ready click in the menu scenarios does;
+        # the host requires it by default (gCoopReadyCheck).
+        host.wait_text("player2", r"^Player 2: BOT, Falco, ping \d+ ms, ready$", 60)
         host.wait_item("start", enabled=True)
         host.click("start")
         deadline = time.monotonic() + 600
@@ -5245,8 +5250,9 @@ def sc_bot(args, folder):
     if None not in (cpu0, cpu1, host0, host1) and wall1 > wall0:
         cpu = (f"; in the level the bot took {100 * (cpu1 - cpu0) / (wall1 - wall0):.0f}% of a core, the stand-in "
                f"host {100 * (host1 - host0) / (wall1 - wall0):.0f}% ({wall1 - wall0:.0f} s)")
-    return (f"refused without the host's settings ({refused[0][1][:60]}...), then joined from the real window after "
-            f"{bot.tries} try: same hash on {equal} frames, player 2 flew {moved[1]:.0f} across the path, "
+    return (f"refused without the host's settings ({refused[0][1][:60]}...), then joined from the real window and "
+            f"marked itself ready after {bot.tries} try: same hash on {equal} frames, player 2 flew {moved[1]:.0f} "
+            f"across the path, "
             f"{len(pressed)} frames with its buttons{cpu}")
 
 

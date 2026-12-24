@@ -8,7 +8,9 @@
 The bot is a second Starship process with its own folder under local/test-bot-<stamp>/ (its own SHIP_HOME, config,
 save and logs), niced, silent, and with no window unless --window. It joins through the scripted join flow
 (src/port/coop/test/join_driver.h): the same session messages the co-op window's Join sends, so the person's game
-cannot tell the two apart. In a level the test pilot flies its player (SF64_COOP_LOCKSTEP_PILOT,
+cannot tell the two apart. Once it joined it marks itself ready (SF64_COOP_JOIN_READY), as Ready in the co-op
+window does, so a host with the default Require ready check can start the level. In a level the test pilot flies its
+player (SF64_COOP_LOCKSTEP_PILOT,
 src/port/coop/test/lockstep_driver.h and pilot.h). It plays a replay with no input, so no controller of this PC reaches
 it. It never reads or writes the person's own config, saves or mods: --settings-from only reads the file it is given,
 and only the settings the handshake compares (src/port/coop/session/sim_cvars.c).
@@ -130,6 +132,7 @@ class Bot(join_test.LevelLog):
             "SF64_COOP_JOIN_REPORT": str(self.report_path),
             "SF64_COOP_JOIN_CONNECT_FRAME": str(replay_tool.CLIENT_JOIN_FRAME),
             "SF64_COOP_JOIN_NAME": NAME,
+            "SF64_COOP_JOIN_READY": "1",  # as Ready in the co-op window: the host's ready check lets it start
             "SF64_COOP_JOIN_TIMEOUT_MS": str(JOIN_TIMEOUT_MS),
             "SF64_COOP_LOCKSTEP_PILOT": "1",
             "SF64_COOP_LOCKSTEP_REPORT": str(self.sync_report),
@@ -192,7 +195,7 @@ def steps(address, port, window):
 In your own game ({where}), the same build as the bot:
   1. Press F1 for the menu bar, then Co-op > Co-op window.
   2. Port: {port}. Click "Host a game". The status line says "Hosting on port {port}, 1 of 2 players."
-  3. Wait: the bot joins by itself within a few seconds and picks a character.
+  3. Wait: the bot joins by itself within a few seconds, picks a character and marks itself ready.
      Your window then lists "Player 2: {NAME}, Falco" (Slippy or Peppy if Falco is taken).
   4. "Start at": the level you want (Corneria is the one the pilot knows best). Click "Start the level".
   5. Fly. The bot flies player 2 {'in its own window' if window else 'with no window'}. It presses nothing in menus,
@@ -211,6 +214,8 @@ def describe(word, values, line):
         return f"The bot picked {values.get('character', '?')}."
     if word == "pick_refused":
         return f"{values.get('character', '?')} is taken; the bot asks for the next one."
+    if word == "ready":
+        return "The bot is ready."
     if word == "level_start":
         return "The level starts."
     if word == "level_running":

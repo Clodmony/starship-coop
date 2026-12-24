@@ -9,6 +9,34 @@ Private notes (your paths, your PC, your logs) go in `local/`, not here.
 
 ## Build and run
 
+### 2026-12-23, Bot marks itself ready for the host's ready check
+
+Observed:
+- The host's Require ready check is on by default (`gCoopReadyCheck`). The lockstep menu scenarios click Ready for
+  the client since `6b170d60`, but the bot has no window and cannot click it. In the gate re-run on `6b170d60`,
+  `lockstep` failed at `bot`: the host window waited for player 2 to be ready and Start stayed disabled.
+- New env `SF64_COOP_JOIN_READY=1` (`src/port/coop/test/join_driver.c`): a join-driver client sets `sReady` in
+  `CoopJoinDriver_Init` when `sPortFile == NULL`; after it joins and takes its last pick, it calls
+  `CoopSession_SetReady(sSession, true)`, the same call the window's Ready row makes through `CoopMenu_SetReady`, and
+  writes `ready` to its join report (`join_driver.h`).
+- `tools/coop/play_with_bot.py` sets `SF64_COOP_JOIN_READY=1` for the bot always, prints `ready` as "The bot is
+  ready." and says in its docstring and `steps()` that the bot marks itself ready. `tools/coop/lockstep_test.py`
+  `sc_bot` waits up to 60 s for the host line `Player 2: BOT, Falco, ping N ms, ready` before Start. `README.md`
+  and `tools/coop/README.md` say the bot marks itself ready.
+- Checked on Windows (short-path clone `/tmp/sc-gate`, the fix on top of `6b170d60`, Release and Debug `Starship.exe`
+  rebuilt): `lockstep_test.py --only bot --exe build/x64/Release/Starship.exe` passed 1/1 (113 s): equal state hash
+  on 2700 frames, player 2 flew 653 across the path, 253 frames with its buttons; the bot report shows
+  `pick character=Falco`, `ready`, `level_start ... roster=Fox,Falco,-,-`. `python tools/coop/check.py` ALL OK.
+
+Derived:
+- The env is off by default, so the other join and lockstep tests (hosts with the ready check off) keep their
+  behavior. A join-driver client marks itself ready once, on its first join (not on a rejoin), right after its last
+  pick; picks do not clear ready in the session, so no later step is needed.
+
+Unknown:
+- A hand-play run of the bot against a person's host window; a host where Falco is taken (the bot picks Slippy or
+  Peppy, and the `sc_bot` line pattern names Falco); Linux; the Debug exe and the full gate were not run with the fix.
+
 ### 2026-12-23, Steam Public games list: filtered searches, privacy and live updates
 
 Observed:

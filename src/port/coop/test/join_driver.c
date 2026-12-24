@@ -57,6 +57,7 @@ static u32 sFrame = 0;
 static u8 sPicks[JOIN_MAX_PICKS];
 static s32 sPickCount = 0;
 static s32 sNextPick = 0;
+static bool sReady = false; // SF64_COOP_JOIN_READY: marks the client ready once it joined, as Ready in the menu
 static s32 sClients = 1;
 static s32 sJoined = 0;
 static s32 sLevel = 0;
@@ -440,6 +441,10 @@ static void Session_Event(const CoopSessionEvent* ev) {
                 }
                 if (!ev->rejoined) {
                     Pick_Next();
+                    if (sReady) {
+                        CoopSession_SetReady(sSession, true); // as Ready in the co-op window does (menu.c)
+                        Report("ready");
+                    }
                 }
             }
             break;
@@ -675,6 +680,7 @@ void CoopJoinDriver_Init(void) {
     sKeepOwnSave = Env_Text("SF64_COOP_JOIN_KEEP_OWN_SAVE") != NULL;
     sLeaveFile = Env_Text("SF64_COOP_JOIN_LEAVE_FILE");
     sName = Env_Text("SF64_COOP_JOIN_NAME");
+    sReady = (sPortFile == NULL) && (Env_Text("SF64_COOP_JOIN_READY") != NULL);
     if (sName != NULL) {
         strcpy(sNamesSaid, "-,-,-,-");
     }
