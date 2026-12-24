@@ -4151,9 +4151,9 @@ gamepad connected on this PC at test time (no present PnP device with VID_3537; 
   - `toggle_window` against a fake game that loses the first or second click (0, 1 or 2 menu-bar clicks lost; 0, 1
     or 2 entry clicks lost): always opens; 9 lost entry clicks end in its Fail after 4 attempts.
   - Full gate: `python -u tools/coop/test_all.py --mixed --base-exe <Debug build of b807e085>` in a short-path
-    clone (`C:\Users\jamir\AppData\Local\Temp\sc-gate`; the workspace path is over Windows' 260-character limit),
+    clone (`%TEMP%\sc-gate`; the workspace path is over Windows' 260-character limit),
     Windows 11, MSVC 19.44, 4 lanes, 13:38:28 to 14:51. **RESULT: FAILED, 61/63 steps ok, 72m55s** (logs
-    `local/test-all-20261223-133828` in the clone; copy in `C:\Users\jamir\AppData\Local\Temp\gate-run3-logs-20261223`).
+    `local/test-all-20261223-133828` in the clone; copy in `%TEMP%\gate-run3-logs-20261223`).
   - Steps ok (61): build (175 s), build-release (46 s), programs, checks (ALL OK, 174 s), package, injection-scan,
     release-check, release-bundle, update, update-center, math, rand_order, handover, desync_dump, save-merge,
     voice-test, webcam-test, picture-talk, accounts-server, account-test, mouse-aim, radio-text, net, session,
@@ -4201,11 +4201,11 @@ gamepad connected on this PC at test time (no present PnP device with VID_3537; 
   the fix frames flow at about 1000 a second. `lockstep_test.py` `menu_level` now clicks `ready` on the client (the
   game's Require ready check defaults on, and all three menu scenarios had stopped at the Start button);
   `menu_test.py` `toggle_window` retry cut from 4 tries to 2.
-- **Command.** `python -u tools/coop/test_all.py --mixed --base-exe C:/Users/jamir/AppData/Local/Temp/sc-base-exe/Starship.exe`
-  (base `b807e085`, Debug) in the short-path clone `C:\Users\jamir\AppData\Local\Temp\sc-gate` at `6b170d60` (its
+- **Command.** `python -u tools/coop/test_all.py --mixed --base-exe %TEMP%\sc-base-exe\Starship.exe`
+  (base `b807e085`, Debug) in the short-path clone `%TEMP%\sc-gate` at `6b170d60` (its
   libultraship at `052813f7`), Windows 11, MSVC 19.44, 4 lanes, 16:02:22 to 17:17. **RESULT: FAILED, 62/63 steps
   ok, 75m01s** (logs `local/test-all-20261223-160222` in the clone; copy in
-  `C:\Users\jamir\AppData\Local\Temp\gate-run4-logs-20261223`).
+  `%TEMP%\gate-run4-logs-20261223`).
 - **Steps ok (62):** every step except `lockstep`. The ones with work to name: build (200 s), build-release (56 s),
   checks (ALL OK, 160 s), coop-off (108 s, PASS), builds (1118 s, PASS), menu (671 s, 47/47 scenarios:
   `game_customization`, `game_ship_model`, `game_leave` and `game_names` all pass), input (6/6), join (264 s),
