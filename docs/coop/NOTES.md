@@ -16186,3 +16186,10 @@ audio, full `test_all.py`, Linux, Debug build, `check.py` or the older `menu_tes
   `86a31a51a8cb4fbd31b2fe4da3bb1917e99e40813f483b25f050f392f8d9d8a4`; zip 5,994,453 bytes, SHA-256
   `44e3ba539f0bc44e9c5da29ef8437422d6493f482a47e711cdda4ba02959ca21`, fixed dates and modes. Not checked: visuals on
   screen, two PCs, Linux and hand-play; the pre-existing `check.py` lockstep mismatch remains.
+### 2026-12-24: Lockstep fixes after the 6b170d60 gate
+
+- `app_folder.cpp`: `SHIP_HOME` first in `CoopAppFolder_Path`; the log header's scrubbed path needs an absolute folder.
+- Windows stop: `CoopStopSignal_Requested` checks `SF64_COOP_TEST_STOP_FILE`; `lockstep_test.py` `Client.stop` makes it and waits before `terminate()`; the exit handler `CoopLogGame_AtExit` writes `log closed`.
+- `join_driver.c`: names listener on `PlayUpdateEvent` (HIGH): `Menu_Names` at `GamePreUpdateEvent` (HIGH) writes empty names every frame for a join-driver game, and the view trace writes tags at `GamePostUpdateEvent`; the list of priorities has LOW first, HIGH last, so a later listener cannot use HIGH at pre-update.
+- `SURVIVE_CHECKPOINT_FLAG` 171 -> 176 (`CHECKPOINT_FLAG`, `level_start.c`).
+- Open: `ma_turret_four`, `macbeth_bombs_four`: walls at world x = +-700 bump a tank held against them; structures bump a tank at x 220..650 for path 33700..39600 and x 500..650 for path 52400..55400; a tank's bump offset (336 per bump, never reset) fails the mabomb probe's `front` (target world z = -197 + bump must stay below 100). Soft pushes move stick-0 tanks at world x 16..53 to 228..462 around path 26000..33000. A new steering script is needed; the current ones still fail.

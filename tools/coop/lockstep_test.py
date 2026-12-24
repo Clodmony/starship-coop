@@ -407,6 +407,7 @@ class Client(join_test.LevelLog):
             "SF64_COOP_LOCKSTEP_REPORT": str(self.sync_report),
             "SF64_COOP_LOCKSTEP_LOG": str(self.sync_log),
             "SF64_COOP_TRACE": str(self.run / "trace.txt"),
+            "SF64_COOP_TEST_STOP_FILE": str(self.run / "stop"),
         })
         self.env.update(env)
         self.log = open(folder / f"{name}.log", "wb")
@@ -427,6 +428,14 @@ class Client(join_test.LevelLog):
             # Only the process this script started.
             if kill:
                 self.proc.kill()
+            elif os.name == "nt":
+                # Windows has no SIGTERM: make the stop file and let the game end its loop and its exit handlers run
+                # (src/port/coop/test/stop_signal.c), so the co-op log gets its closing line ("log closed").
+                try:
+                    (self.run / "stop").write_text("stop", encoding="utf-8")
+                    self.proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.proc.terminate()
             else:
                 self.proc.terminate()
             try:
@@ -6663,7 +6672,9 @@ def sc_survive_three(args, folder):
 
 
 
-SURVIVE_CHECKPOINT_FLAG = 171  # the level start value that says the level starts at a checkpoint (level_start.c)
+# The level start value that says the level starts at a checkpoint: CHECKPOINT_FLAG in level_start.c, the value
+# COOP_LEVEL_START_VALUES (187, level_start.h) less CHECKPOINT_VALUES (10) less 1. The checkpoint's slot follows it.
+SURVIVE_CHECKPOINT_FLAG = 176
 SURVIVE_ITEM_CHECKPOINT = 3  # SF64_COOP_LOCKSTEP_ITEM kind: the ring a rails level saves its checkpoint at
 SURVIVE_FORTUNA = 14  # LEVEL_FORTUNA: its checkpoint is Star Wolf's arrival (src/overlays/ovl_i4/fox_fo.c:300)
 

@@ -614,6 +614,16 @@ static void Session_Pump(void) {
     }
 }
 
+// The menu (GamePreUpdateEvent, HIGH) writes its own names every frame, and a join-driver game has no session in the
+// menu: it would show FALCO for the other seat. Write the session's names again during the level's update
+// (PlayUpdateEvent, after the menu and before the view trace, which writes the tags on GamePostUpdateEvent).
+static void CoopJoinDriver_OnPlayUpdateNames(IEvent* event) {
+    (void) event;
+    if ((sSession != NULL) && (sName != NULL)) {
+        Names_Pump();
+    }
+}
+
 static void CoopJoinDriver_OnGamePreUpdate(IEvent* event) {
     (void) event;
     if (!sFrameStarted) {
@@ -686,6 +696,7 @@ void CoopJoinDriver_Init(void) {
     }
     // After the state hash (EVENT_PRIORITY_NORMAL): a frame's hash shows what came before this frame's session.
     REGISTER_LISTENER(GamePreUpdateEvent, CoopJoinDriver_OnGamePreUpdate, EVENT_PRIORITY_HIGH);
+    REGISTER_LISTENER(PlayUpdateEvent, CoopJoinDriver_OnPlayUpdateNames, EVENT_PRIORITY_HIGH);
 }
 
 #else
