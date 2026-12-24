@@ -195,9 +195,12 @@ def steps(address, port, window):
 In your own game ({where}), the same build as the bot:
   1. Press F1 for the menu bar, then Co-op > Co-op window.
   2. Port: {port}. Click "Host a game". The status line says "Hosting on port {port}, 1 of 2 players."
-  3. Wait: the bot joins by itself within a few seconds, picks a character and marks itself ready.
-     Your window then lists "Player 2: {NAME}, Falco" (Slippy or Peppy if Falco is taken).
-  4. "Start at": the level you want (Corneria is the one the pilot knows best). Click "Start the level".
+  3. Right away, choose "Start at": the level you want (Corneria is the one the pilot knows best). The bot joins within
+     a few seconds, picks a character and marks itself ready; your window then lists "Player 2: {NAME}, Falco" (Slippy
+     or Peppy if Falco is taken).
+  4. With the default Require ready check, the level starts by itself about 3 s after the bot is ready. To choose the
+     level and start it yourself, turn "Require ready check" off in step 3, wait for the bot, then click "Start the
+     level".
   5. Fly. The bot flies player 2 {'in its own window' if window else 'with no window'}. It presses nothing in menus,
      on the map or in cutscenes: those are yours. At a level's results screen it never presses A, so the game goes
      on 30 s after you do. It is not invincible: when it goes down, it spends a life of the team's pool.

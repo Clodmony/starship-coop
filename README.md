@@ -301,11 +301,13 @@ mouse and gamepad mappings and turns **Menubar Controller Navigation** off.
 
 `python tools/coop/play_with_bot.py` starts a second game, the bot, with no window and its own folder under
 `local/test-bot-<stamp>/`, and prints what to click: host from your own game's Co-op window (port 46464), the bot joins
-as player 2 (`BOT`, Falco) and marks itself ready (the host's Require ready check is on by default), you click
-**Start the level**. In a level the test pilot flies it; in menus, on the map and
-in cutscenes it presses nothing. Run the bot from the same build as your game; if your game's settings differ from a fresh
-config, the handshake refuses the bot and names the setting: pass `--settings-from <the starship.cfg.json your game
-uses>` (read only). The pilot knows Corneria best and does not beat every boss. See `tools/coop/README.md` (#370).
+as player 2 (`BOT`, Falco) and marks itself ready. With the host's Require ready check on by default, the level starts
+by itself about 3 s after the bot is ready, so choose **Start at** right after you click **Host a game**. To choose the
+level and start it yourself, turn **Require ready check** off first, then click **Start the level** when the bot is
+ready. In a level the test pilot flies it; in menus, on the map and in cutscenes it presses nothing. Run the bot from
+the same build as your game; if your game's settings differ from a fresh config, the handshake refuses the bot and
+names the setting: pass `--settings-from <the starship.cfg.json your game uses>` (read only). The pilot knows Corneria
+best and does not beat every boss. See `tools/coop/README.md` (#370).
 
 
 | What | Rule | Where it stands |

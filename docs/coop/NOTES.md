@@ -21,21 +21,34 @@ Observed:
   writes `ready` to its join report (`join_driver.h`).
 - `tools/coop/play_with_bot.py` sets `SF64_COOP_JOIN_READY=1` for the bot always, prints `ready` as "The bot is
   ready." and says in its docstring and `steps()` that the bot marks itself ready. `tools/coop/lockstep_test.py`
-  `sc_bot` waits up to 60 s for the host line `Player 2: BOT, Falco, ping N ms, ready` before Start. `README.md`
-  and `tools/coop/README.md` say the bot marks itself ready.
+  `sc_bot` waits up to 300 s for one host line, `Player 2: BOT, Falco, ping N ms, ready`, before Start; on a
+  time-out the failure prints the host's texts. `README.md` and `tools/coop/README.md` say the bot marks itself
+  ready.
+- With the default Require ready check, the host lobby starts the level by itself about 3 s after the bot is ready
+  (`lobby_game.c`, `autoOk`). `steps()` and the two READMEs now tell the person to choose "Start at" right after
+  clicking "Host a game" (the window shows "Start at" and "Require ready check" only while hosting), or to turn
+  "Require ready check" off first to choose the level and click "Start the level". The scripted stand-in host clicks
+  Start at once, before the 3 s countdown ends.
 - Checked on Windows (short-path clone `/tmp/sc-gate`, the fix on top of `6b170d60`, Release and Debug `Starship.exe`
-  rebuilt): `lockstep_test.py --only bot --exe build/x64/Release/Starship.exe` passed 1/1 (113 s): equal state hash
-  on 2700 frames, player 2 flew 653 across the path, 253 frames with its buttons; the bot report shows
-  `pick character=Falco`, `ready`, `level_start ... roster=Fox,Falco,-,-`. `python tools/coop/check.py` ALL OK.
+  rebuilt): `lockstep_test.py --only bot --exe build/x64/Release/Starship.exe` passed 1/1 (113 s, then 114 s after
+  the one-wait change): equal state hash on 2700 frames, player 2 flew 653 across the path, 253 then 255 frames with
+  its buttons; the bot report shows `pick character=Falco`, `ready`, `level_start ... roster=Fox,Falco,-,-`.
+  `python tools/coop/check.py` ALL OK.
 
 Derived:
 - The env is off by default, so the other join and lockstep tests (hosts with the ready check off) keep their
   behavior. A join-driver client marks itself ready once, on its first join (not on a rejoin), right after its last
   pick; picks do not clear ready in the session, so no later step is needed.
+- The two back-to-back waits in `sc_bot` had nothing between them; one wait for the ready line covers the join
+  line too, and a time-out still shows `Player 2: BOT, Falco` without `ready` in the host's texts.
+- A hand-play game with the default ready check cannot wait for the person to press Start: the lobby countdown
+  ends 3 s after the bot is ready. So the person chooses "Start at" first (before the bot joins) or turns the
+  check off.
 
 Unknown:
 - A hand-play run of the bot against a person's host window; a host where Falco is taken (the bot picks Slippy or
-  Peppy, and the `sc_bot` line pattern names Falco); Linux; the Debug exe and the full gate were not run with the fix.
+  Peppy, and the `sc_bot` line pattern names Falco); a `sc_bot` time-out (the text dump was not seen); Linux; the
+  Debug exe and the full gate were not run with the fix.
 
 ### 2026-12-23, Steam Public games list: filtered searches, privacy and live updates
 

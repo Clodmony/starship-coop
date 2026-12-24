@@ -5218,10 +5218,9 @@ def sc_bot(args, folder):
         bot = bots[-1]
         thread, result = bot_watch(bot, said, stop, args.level_seconds)
         threads.append(thread)
-        host.wait_text("player2", r"^Player 2: BOT, Falco", 300)
         # The bot marks itself ready through the join flow, as the client's Ready click in the menu scenarios does;
-        # the host requires it by default (gCoopReadyCheck).
-        host.wait_text("player2", r"^Player 2: BOT, Falco, ping \d+ ms, ready$", 60)
+        # the host requires it by default (gCoopReadyCheck). On a time-out the failure prints the host's texts.
+        host.wait_text("player2", r"^Player 2: BOT, Falco, ping \d+ ms, ready$", 300)
         host.wait_item("start", enabled=True)
         host.click("start")
         deadline = time.monotonic() + 600
