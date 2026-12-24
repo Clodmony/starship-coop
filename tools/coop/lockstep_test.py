@@ -745,11 +745,149 @@ def sc_unlimited(args, folder):
     return f"no frame limit: same hash on {frames} frames, moved {moved[0]:.0f} and {moved[1]:.0f}; {played(host)}"
 
 
+# #329, #345: four Landmasters kept in lanes inside the track. The stick held against the wall at x = +-700 bumps a
+# tank (336 on its bump offset, never reset, which moves its world z out of a turret's window and makes the mabomb
+# probe's `front` 0 for good), and the structures on the right bump and push a tank at x 220..650 on path 33700..39600
+# and at x 500..650 on path 52400..55400; a soft push moves a tank at x 16..53 to 228..462 on path 26000..33000. The
+# four lanes are 250 apart and inside x -600..150, clear of all these. The first three lanes hold the three tanks of
+# the intro from x 0, 250 and 500, which all have to move -600; the fourth moves -505 from 655.
+FOUR_TANK_LANES = (-600, -350, -100, 150)
+FOUR_TANK_PERIOD = 240
+
+
+FOUR_TANK_INTRO = 270  # the first lockstep frame the Landmasters drive (state 3); sticks before it do nothing
+
+
+def four_tank_pulse(delta):
+    """(frames of full stick, stick) that move a tank `delta` across the track: about 10.3 a frame for each frame the
+    stick is held, plus 13, which the coast after the release adds (from traces: 0 to 57 frames of stick)."""
+    size = abs(int(delta))
+    if size == 0:
+        return 0, 0
+    return max(4, int(round((size - 13) / 10.3))), (60 if delta > 0 else -60)
+
+
+def four_tank_script(players, intro=False, initial=None, start=JOIN_FRAME, period=FOUR_TANK_PERIOD,
+                     lanes=FOUR_TANK_LANES):
+    """Four tanks in FOUR_TANK_LANES (#329, #345). `intro`: steer from frame 0 into the lanes (the probe run's intro
+    would bump a tank left at x 10 on path 11300..12000). `initial`: the x each tank is at on `start` (None: already in
+    its lane). From `start` the lane order turns by one every `period` frames (player k leftmost in turn, and the
+    rightmost the turn before), so each tank is an edge tank for two turns in four, the only ones the mabomb probe's
+    blast case can use (the others 250 or more away; the blast 700 across is 950 from the nearest)."""
+    pulses = [[] for _ in range(players)]
+    lanes = tuple(lanes)
+
+    def add(player, frame, delta):
+        frames, stick = four_tank_pulse(delta)
+        if frames > 0:
+            pulses[player].append((frame, frame + frames, stick))
+
+    if intro:
+        for player in range(players):
+            add(player, FOUR_TANK_INTRO, lanes[player] - (0, 250, 500, 700)[player])
+    if initial is not None:
+        for player in range(players):
+            add(player, start, lanes[player] - initial[player])
+    k = 1
+    while True:
+        first = start + k * period
+        if first > 9500:
+            break
+        for player in range(players):
+            before = (player - (k - 1)) % players
+            now = (player - k) % players
+            if before < len(lanes) and now < len(lanes):
+                add(player, first, lanes[now] - lanes[before])
+        k += 1
+
+    def script(frame, player):
+        for first, end, stick in pulses[player]:
+            if first <= frame < end:
+                return 0, stick, 0
+        return 0, 0, 0
+    return script
+
+
+# #329: the four-tank mabomb run. The probe places a bomb, beam, shot, roll or blast on each tank in turn; a target
+# needs every other tank 250 or more away (strictly), the blast also one side of it. The walls at x = +-700 and the
+# scenery bump a tank and add to its bump offset for good, which makes the probe's `front` 0 for that tank; so no tank
+# is held at an edge where the bump zone is, and no tank is bumped during the probe's 40 cases. One tank is sent out
+# at a time (one probe case per turn of 58 frames, the target order of the probe) while the other three wait against
+# the left clamp at -700 (clear of walls and structures until path 45650, and the left clamp bends a knocked tank back).
+# The intro lanes keep all four tanks clear of the intro bumps (x -20..30 near path 11350, 680..700 near 12450 and
+# 18150, -700..-660 near 13100 and 18950). For path 45650..50600 the left clamp is blocked, so from path about 45200
+# the next target waits at +135 and the others at -170, both clear there; all drive back to -700 for path about 52000.
+# The turn at path about 59300..59500 stays pinned, where the scenery reaches to -380.
+FOUR_TANK_BOMBS_INTRO = 270
+FOUR_TANK_BOMBS_LANES = (-110, 160, 430, 700)
+FOUR_TANK_BOMBS_JOIN = 1700
+FOUR_TANK_BOMBS_ROT = 1860          # all at -700 by now, wherever the intro left them
+FOUR_TANK_BOMBS_TURN = 58           # one probe case (40 frames after the hit) per turn
+FOUR_TANK_BOMBS_OUT_LONG = 44       # out tank ends near -374, 326 from the stack
+FOUR_TANK_BOMBS_PARK = 3310         # 1860 + 58 * 25: start of turn 25, before path 45650
+FOUR_TANK_BOMBS_PARK_OUT_L = 93     # the next target to +135
+FOUR_TANK_BOMBS_PARK_STAY_L = 64    # the three stack tanks to -170
+FOUR_TANK_BOMBS_PARK_BACK_L = 32    # the tank still out (near -374) to -170
+FOUR_TANK_BOMBS_PARK_END = 3720     # path about 51400: the left clamp is clear again
+FOUR_TANK_BOMBS_RESUME = 3860       # all at -700 again
+FOUR_TANK_BOMBS_FREEZE = (4382,)    # turn start frames held at -700 (scenery at path 59300..59500)
+
+
+def four_tank_bombs(players=4):
+    """For `players` tanks in the mabomb probe: see the block above."""
+    pulses = [[] for _ in range(players)]
+
+    def hold(player, first, last, stick):
+        if last > first:
+            pulses[player].append((first, last, stick))
+
+    def add_turns(start, stop):
+        k = 0
+        while start + k * FOUR_TANK_BOMBS_TURN < stop:
+            first = start + k * FOUR_TANK_BOMBS_TURN
+            last = min(first + FOUR_TANK_BOMBS_TURN, stop)
+            for player in range(players):
+                if player == k % players and first not in FOUR_TANK_BOMBS_FREEZE:
+                    hold(player, first, first + FOUR_TANK_BOMBS_OUT_LONG, 60)
+                else:
+                    hold(player, first, last, -60)
+            k += 1
+
+    for player in range(players):
+        frames, stick = four_tank_pulse(FOUR_TANK_BOMBS_LANES[player] - (0, 250, 500, 700)[player])
+        hold(player, FOUR_TANK_BOMBS_INTRO, FOUR_TANK_BOMBS_INTRO + frames, stick)
+        hold(player, FOUR_TANK_BOMBS_JOIN, FOUR_TANK_BOMBS_ROT, -60)
+    add_turns(FOUR_TANK_BOMBS_ROT, FOUR_TANK_BOMBS_PARK)
+    last_out = ((FOUR_TANK_BOMBS_PARK - FOUR_TANK_BOMBS_ROT) // FOUR_TANK_BOMBS_TURN - 1) % players
+    next_out = (last_out + 1) % players
+    for player in range(players):
+        if player == next_out:
+            length, stick = FOUR_TANK_BOMBS_PARK_OUT_L, 60
+        elif player == last_out:
+            length, stick = FOUR_TANK_BOMBS_PARK_BACK_L, 60
+        else:
+            length, stick = FOUR_TANK_BOMBS_PARK_STAY_L, 60
+        hold(player, FOUR_TANK_BOMBS_PARK, FOUR_TANK_BOMBS_PARK + length, stick)
+        hold(player, FOUR_TANK_BOMBS_PARK_END, FOUR_TANK_BOMBS_RESUME, -60)
+    add_turns(FOUR_TANK_BOMBS_RESUME, 9500)
+
+    def script(frame, player):
+        for first, end, stick in pulses[player]:
+            if first <= frame < end:
+                return 0, stick, 0
+        return 0, 0, 0
+    return script
+
+
 def apart_in_turn(players, period=150):
     """For `players` Landmasters (#329): for `period` frames at a time one tank steers to the left edge of the track
     and every other to the right, each tank in its turn, so that each is far across the track from all the others for
     a part of every round. sway and sway_apart do not part three or four tanks by 250 (macbeth_bombs_three placed 11
-    of its 30 cases with sway_apart)."""
+    of its 30 cases with sway_apart). Four tanks use four_tank_bombs, in lanes clear of the walls and the structures
+    (the edges bump a tank, and a bump moves its world z, which the mabomb probe's `front` refuses)."""
+    if players == 4:
+        return four_tank_bombs(players)
+
     def script(frame, player):
         if frame < JOIN_FRAME:
             return 0, 0, 0
@@ -7235,9 +7373,150 @@ W14_TURRET_TURN = 300
 W14_TURRET_FRAMES_MANY = 9000
 
 
+# #345: four tanks in ma_turret. The walls at x = +-700 and the scenery bump a tank (a bump moves its world z, which
+# takes it out of every turret's window); so the tanks stay clear of them. The intro lanes keep all four tanks clear of
+# the intro bumps. From JOIN_FRAME all four hold the same stick, so they stay side by side in x and share the path.
+# They keep to the left clamp at -700 where it is clear of the scenery and out of the turrets' reach (no tank is hit
+# there by the trains that pass). Where the structures reach past the clamp they leave it for a lane clear of the
+# scenery and, so far as the trains in range reach, outside the windows (|dx| <= 300): the tank stays within 300 of the
+# car on its left, so the car does not pick it, and no shot knocks it out of the lane into the scenery. The stretch at
+# path 45650..50600 has a lane along the left edge of the clear track (x about -402 there, drifting right to about -170
+# as the structures clear); path 53000..56450 a lane at x about -210 (out of car 8's reach); path 59950..60400 a lane at
+# x about -300; path 68750..74100 a lane at x about -115 (inside the right-hand channel); path 87050..87450 a lane at
+# x about -430. The frame numbers below come from a run of this script: the path advances 11.55 to 15 a frame with the
+# stick, so the lane changes are timed by frame once the run fixes the path at each frame. A soft 13 stick drifts the
+# tanks right along the rising left edge at path 48700..50550.
+FOUR_TANK_TURRET_LANES = (-110, 160, 430, 700)  # the intro lanes for the four-tank turret run (see FOUR_TANK_INTRO)
+FOUR_TANK_TURRET_JOIN = 1700
+# (first frame, end frame, stick) from the join on: the same for all four tanks
+FOUR_TANK_TURRET_STICKS = (
+    (1700, 3386, -60),  # left clamp
+    (3386, 3426, 60),   # out to the left edge of the clear track for path 45650..50600
+    (3426, 3662, 0),
+    (3662, 3783, 13),   # drift with the rising left edge
+    (3783, 3908, -60),  # back to the clamp
+    (3908, 3967, 60),   # out to about -210 for path 53000..56450
+    (3967, 4212, 0),
+    (4212, 4476, -60),  # back to the clamp
+    (4476, 4526, 60),   # out to about -300 for path 59950..60400
+    (4526, 4544, 0),
+    (4544, 5088, -60),  # back to the clamp
+    (5088, 5157, 60),   # out to about -115 for path 68700..74100
+    (5157, 5587, 0),
+    (5587, 6561, -60),  # back to the clamp
+    (6561, 6599, 60),   # out to about -430 for path 87050..87450
+    (6599, 6706, 0),
+    (6706, 9001, -60),  # back to the clamp
+)
+# #345: four tanks steered apart for ma_turret_four, in the lanes planned for the turret checks. The path is the
+# same for all four (player 0 holds the intro lane and its stick sets it); the others follow the path triggers
+# as frames. Each tank is kept clear of the walls and scenery (the corridor of clear lanes along the path), out
+# of the firing windows where it must not be picked, and in the lanes the checks ask for: player 3 alone as
+# car 14's first pick, player 0 nearest to car 10, player 1 alone in car 8's window early (yaw steps, not a pick) and
+# alone in car 4's window for its picks, player 2 alone in car 4's window at its first shot (the hill) and again for
+# the late shots after player 1 leaves, and each of players 1 to 3 the nearest to a car at times. All four share the left clamp at path 80550 onward, before the exit ramp.
+FOUR_TANK_TURRET_TURNS = (
+    (  # player 0: sets the path with its own sticks; first pick of car 10, then the clamp and the rail
+        (1700, 3360, -60),   # left clamp through car 14's salvos
+        (3360, 3399, 60),    # out to about -405 for the structure at path 45650..48700
+        (3399, 3651, 0),
+        (3651, 3671, 60),    # the lane at about -180 through path 48700..50800
+        (3671, 3790, 0),
+        (3790, 3795, 60),    # about -135: apart from player 1, out of car 8's window
+        (3795, 4265, 0),
+        (4265, 4396, -60),   # back to the clamp before the wall closes at path 58500
+        (4396, 4445, 60),    # out to about -300 for path 59950..60400
+        (4445, 4474, 0),
+        (4474, 6544, -60),   # pressed to the left rail, then the clamp
+        (6544, 6586, 60),    # about -380: right of player 2, the nearest to car 4
+        (6586, 9001, 0),
+    ),
+    (  # player 1: alone in car 8's window early, the right rail, then alone in car 4's window and back to the clamp
+        (1700, 3005, -60),   # left clamp through car 14's salvos
+        (3005, 3060, 60),    # about -240: out of car 10's late window
+        (3060, 3380, 0),
+        (3380, 3392, 60),    # about -110 as the left edge rises at path 50550
+        (3392, 3651, 0),
+        (3651, 3658, -60),   # the lane at about -180 through path 48700..50800
+        (3658, 3800, 0),
+        (3800, 3818, -60),   # about -380: left of car 8's window wherever the train stops
+        (3818, 4125, 0),
+        (4125, 4136, -60),   # left to about -475: well inside car 8's window wherever it stops, apart
+        (4136, 4330, 0),
+        (4330, 4396, -60),   # back to the clamp before the wall closes
+        (4396, 4445, 60),    # out to about -300 for path 59950..60400
+        (4445, 4474, 0),
+        (4474, 4481, 60),    # about -225, the right rail: nearest to car 8
+        (4481, 5556, 0),
+        (5556, 5700, -60),   # left clamp
+        (5700, 5745, 60),    # about -345: alone in car 4's window, apart from the clamp
+        (5745, 5900, 0),     # holds -345 through car 4's first shot while player 2 is at the clamp
+        (5900, 6544, -60),   # back to the left clamp, holding -60 like player 0 through the exit ramp
+        (6544, 6586, 60),
+        (6586, 9001, 0),
+    ),
+    (  # player 2: apart at car 10's fire, the right rail and the hill, then alone in car 4's window for its late shots
+        (1700, 2250, -60),   # left clamp
+        (2250, 2309, 60),    # about -200: apart from player 0 at car 10's fire
+        (2309, 3380, 0),
+        (3380, 3389, 60),    # about -110 as the left edge rises at path 50550
+        (3389, 3651, 0),
+        (3651, 3658, -60),   # the lane at about -180 through path 48700..50800
+        (3658, 3790, 0),
+        (3790, 3795, 60),    # about -130: apart from player 1, out of car 8's window
+        (3795, 4265, 0),
+        (4265, 4396, -60),   # back to the clamp before the wall closes
+        (4396, 4445, 60),    # out to about -300 for path 59950..60400
+        (4445, 4474, 0),
+        (4474, 4481, 60),    # about -225, the right rail like player 1: inside the channel
+        (4481, 5540, 0),     # the right rail at about -284
+        (5540, 5725, 60),    # the hill carries it to about -125: alone in car 4's window
+        (5725, 5927, -60),   # back to the left clamp
+        (5927, 5982, 60),    # out to about -240: alone in car 4's window, apart from the clamp
+        (5982, 6130, 0),
+        (6130, 6544, -60),   # back to the left clamp, holding -60 like the others through the exit ramp
+        (6544, 6586, 60),
+        (6586, 9001, 0),
+    ),
+    (  # player 3: alone in car 14's window, apart at car 8's fire, then the nearest to car 8
+        (1700, 1778, -60),   # about -250: alone in car 14's window for its first shot
+        (1778, 1870, 0),
+        (1870, 3005, -60),   # left clamp, away from car 14's later salvos
+        (3005, 3059, 60),    # about -250: out of car 10's late window
+        (3059, 3380, 0),
+        (3380, 3393, 60),    # about -110: the nearest to car 8, apart from player 1
+        (3393, 3651, 0),
+        (3651, 3659, -60),   # the lane at about -180 through path 48700..50800
+        (3659, 3790, 0),
+        (3790, 3796, 60),    # about -125: the nearest to car 8, apart from player 1
+        (3796, 4265, 0),
+        (4265, 4396, -60),   # back to the clamp before the wall closes
+        (4396, 4445, 60),    # out to about -300 for path 59950..60400
+        (4445, 4474, 0),
+        (4474, 6544, -60),   # pressed to the left rail, then the clamp
+        (6544, 6586, 60),    # about -300: the nearest to car 8, apart from player 2 at car 4
+        (6586, 9001, 0),
+    ),
+)
+
 def w14_turret_script_turns(players, period=W14_TURRET_TURN):
-    """For `players` tanks (#345): from JOIN_FRAME the tanks take turns of `period` frames at the left edge of the
-    track, the others at the right edge, player 0 first. Nobody fires or boosts."""
+    """For `players` tanks (#345) in ma_turret: four tanks stay in lanes clear of the walls and the scenery bumps (see
+    the block above); with two or three they take turns of `period` frames at the left edge, the others at the right
+    edge, player 0 first. Nobody fires or boosts."""
+    if players == 4:
+        def script(frame, player):
+            if frame < FOUR_TANK_TURRET_JOIN:
+                if frame >= FOUR_TANK_INTRO:
+                    frames, stick = four_tank_pulse(FOUR_TANK_TURRET_LANES[player] - (0, 250, 500, 700)[player])
+                    if frame < FOUR_TANK_INTRO + frames:
+                        return 0, stick, 0
+                return 0, 0, 0
+            for first, end, stick in FOUR_TANK_TURRET_TURNS[player]:
+                if first <= frame < end:
+                    return 0, stick, 0
+            return 0, 0, 0
+        return script
+
     def script(frame, player):
         if frame < JOIN_FRAME:
             return 0, 0, 0
@@ -7311,6 +7590,13 @@ def sc_ma_turret(args, folder, players=2):
     n = len(same_trace(games, lambda game: [r["line"] for r in w10_turret_rows(traces[game.name])], "turret lines"))
     expect(n > 0, "no turret line in the aim trace (a build without the turret line of aim_trace.h writes none, or no "
                   "turret ran)")
+    if players == 4:
+        # #345: a bump (wall or scenery) adds to one tank's bump offset and moves its world z out of the team's; the
+        # four tanks share the path, so any gap in z is a bump. The checks below would not see it.
+        bumped = next((row["frame"] for row in ours[:n]
+                       if any(abs(row[f"p{k}"][2] - row["p0"][2]) > 1.0 for k in range(1, 4))), None)
+        expect(bumped is None, f"a tank bumped into a wall or the scenery: its world z parts from the team's at frame "
+                               f"{bumped}: {w10_turret_check(w10_turret_story(ours[:n], players), players)}")
     return f"same hash on {frames} frames; {w10_turret_check(w10_turret_story(ours[:n], players), players)}"
 
 
