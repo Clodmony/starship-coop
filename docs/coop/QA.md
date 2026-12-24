@@ -4228,4 +4228,39 @@ gamepad connected on this PC at test time (no present PnP device with VID_3537; 
 
 - **Changes.** `src/port/coop/game/app_folder.cpp`: `CoopAppFolder_Path` uses `SHIP_HOME` when set, on every platform (libultraship honours it on Linux only); a Windows game's co-op log header now names its folder under the user's home as `~\...` (`log`). `src/port/coop/test/stop_signal.c` and `tools/coop/lockstep_test.py` (`Client.stop`): Windows has no SIGTERM, so a lockstep game is stopped by the file `SF64_COOP_TEST_STOP_FILE`; the game ends its loop and its exit handlers run, so the log gets `log closed`. `src/port/coop/test/join_driver.c`: the session's names are written again on `PlayUpdateEvent` (HIGH) in the level, after the menu's own names each pre-update, so a join-driver game marks the other player by their session name (`player_names`). `tools/coop/lockstep_test.py`: `SURVIVE_CHECKPOINT_FLAG = 176`, the value of `CHECKPOINT_FLAG` in `level_start.c` (`COOP_LEVEL_START_VALUES` 187 less `CHECKPOINT_VALUES` 10 less 1); it was 171.
 - **Checked** in the short-path clone `sc-gate` (Release build, `--only`): `log` ok (2700 equal frames, both folders hold both logs, 100 lines received), `player_names` ok (host marks SAM.OK!, client marks CAPTAIN, 2700 equal frames), `survive_desync` ok, `survive_checkpoint` ok (checkpoint at frame 2581, object index 41, path 32448), `survive_checkpoint_allrange` ok (checkpoint at frame 2883, object index 0, path 0, all-range 1).
-- **Not fixed:** `ma_turret_four` and `macbeth_bombs_four`. Their four-tank steering scripts (`w14_turret_script_turns`, `apart_in_turn`) hold the stick against the track walls at x = +-700 and cross structures on the right; a tank that bumps adds 336 to its bump offset, which moves its world z, so the mabomb probe's `front` stays 0 for the rest of the run, and the bumped tanks leave the turret windows. The track's soft push from about path 26000 to 33000 and the tall structures at x 220..650 on path 33700..39600 and at x 500..650 on path 52400..55400 still need a steering script that keeps all four tanks clear of them and still gives each tank turns as the leftmost or rightmost one.
+- **Not fixed at `498daaa7` (fixed at `ddbfcdbb`, next entry):** `ma_turret_four` and `macbeth_bombs_four`. Their four-tank steering scripts (`w14_turret_script_turns`, `apart_in_turn`) hold the stick against the track walls at x = +-700 and cross structures on the right; a tank that bumps adds 336 to its bump offset, which moves its world z, so the mabomb probe's `front` stays 0 for the rest of the run, and the bumped tanks leave the turret windows. The track's soft push from about path 26000 to 33000 and the tall structures at x 220..650 on path 33700..39600 and at x 500..650 on path 52400..55400 still need a steering script that keeps all four tanks clear of them and still gives each tank turns as the leftmost or rightmost one.
+
+## 2026-12-24: four-tank steering for ma_turret_four and macbeth_bombs_four (ddbfcdbb)
+
+- **Changes.** `ddbfcdbb` (`tools/coop/lockstep_test.py`, tests only, #345): the four-tank scripts keep the tanks out
+  of the bump zones: they hold the left clamp at -700 only where the scenery is clear of it, and otherwise keep to
+  lanes clear of the walls and the structures on the right. A bump adds 336 to a tank's bump offset and moves its
+  world z out of the team's (the mabomb probe's `front` then stays 0). `four_tank_pulse` turns a lane distance into
+  frames of stick (about 10.3 a frame, plus 13 of coast). `apart_in_turn` for four tanks (used by
+  `macbeth_bombs_four`) returns `four_tank_bombs`: the tanks leave the intro bumps into lanes at -110, 160, 430 and
+  700, then drive to the left clamp at -700; from frame 1860 one tank at a time goes out 44 frames for its probe case
+  (turns of 58 frames) while the other three stay at the clamp; from frame 3310 (path about 45200) to 3720 (path
+  about 51400), where the clamp is blocked, the next target waits at +135 and the others at -170; the turn that
+  starts at frame 4382 stays at -700 (scenery at path 59300..59500). `w14_turret_script_turns` for four tanks (used
+  by `ma_turret_four`): intro lanes at -110, 160, 430 and 700, then each tank follows its own schedule in
+  `FOUR_TANK_TURRET_TURNS`, at the left clamp at -700 where the scenery is clear of it and in lanes clear of the
+  scenery (x about -430 to -115) where the structures reach past the clamp; so far as the trains in range reach,
+  the lanes stay outside the turrets' windows.
+  `sc_ma_turret` with four tanks also fails when one tank's world z parts from player 0's by more than 1.0 (a bump).
+  The two- and three-tank scripts are unchanged. This fixes the `Not fixed` item of the entry above.
+- **Checked** in the short-path clone `%TEMP%\sc-gate` (Release build of `6b170d60` with the source fixes of the entry
+  above; `tools/coop/lockstep_test.py` at `ddbfcdbb`; Windows 11, MSVC 19.44, 4 game clients on one PC):
+  `python -u tools/coop/lockstep_test.py --only macbeth_bombs_four,ma_turret_four --exe build/x64/Release/Starship.exe`
+  ended `RESULT: 2/2 scenarios passed` (logs `local/test-lockstep-20261224-181537` in the clone; the same pass at
+  17:02 is in `local/test-lockstep-20261224-170238`).
+  - `macbeth_bombs_four` ok (50 s): same hash on 9500 frames; 40 cases, 0 lost; each of the four tanks hit under a
+    bomb's fire, in a beam, by a turret's shot, (its roll deflects the shot) and in a car's blast on 2 of 2; no hazard
+    hit another tank; frames to the hit [0, 1]; last case at frame 5711; car 7's flash 2 blasts on each player, 30
+    frames: its own client drew it red on 30 and white on 0, the other clients red on 0 and white on 30.
+  - `ma_turret_four` ok (50 s): same hash on 9000 frames; no bump (each tank's world z within 1.0 of player 0's); 10974 turret
+    frames, 9434 waiting; nearest human counts 5937/2351/963/183; 0 frames ready with a human in the window and no
+    shot; yaw steps with one human alone in the window: 274 to that one's direction (0/90/95/89), 0 to another's;
+    with nobody in it: 10 to the nearest one's (10/0/0/0); with several in it: to 112/15/49/0, 0 of them to one
+    outside it; 17 first shots: with one human alone in the window 0/1/3/1, 12 with several, 0 with nobody; the gun
+    on 2/1/1/1 at its first shot, 0 of them outside the window, 2/1/1/1 on the human the rule picked, 0 on another.
+- **Not checked:** Linux; the full gate on `ddbfcdbb`; a Debug build; two PCs.
