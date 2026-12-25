@@ -35,7 +35,9 @@ void CoopMenuDriver_Init(void);
 void CoopMenuDriver_Tick(uint32_t nowMs, bool inSession);
 // Once per frame, before the window is drawn.
 void CoopMenuDriver_Frame(void);
-// Before ImGui::NewFrame, after the window backend: queues the driver's mouse position so it wins over the OS cursor.
+// Before ImGui::NewFrame, after the window backend: drops the real mouse, keyboard and pad events that the backend
+// and the message pump queued and adds the driver's mouse position and viewport, so while a menu test runs the
+// driver's input is the only input ImGui sees.
 void CoopMenuDriver_PreNewFrame(void);
 // After a widget: id names it in the commands and the state, label is what the player reads.
 void CoopMenuDriver_Item(const char* id, const char* label, bool enabled);

@@ -55,6 +55,10 @@ int sWaitFrames;
 std::string sTyping;
 ImVec2 sCursor;
 bool sHasCursor;
+// ImGui event ids [sOwnEventsFrom, sOwnEventsTo) of the events this driver queued for the next frame: while a menu
+// test runs the driver owns the mouse, keyboard and pad, and real input is dropped in CoopMenuDriver_PreNewFrame.
+ImU32 sOwnEventsFrom;
+ImU32 sOwnEventsTo;
 ImGuiKey sKey;
 bool sKeyIsPad;
 bool sHasPad;
@@ -76,26 +80,32 @@ void Write_Line(const std::string& line) {
     Append(sStateFile, line);
 }
 
-// False if the file holds no whole new line.
+// False if the file holds no whole new line past the read position. The test appends to the file while the game reads
+// it, so the whole file is read each time and the read position is kept here, not asked from the stream.
 bool Read_Command(std::string* out) {
-    FILE* f = fopen(sCommandFile.c_str(), "r");
-    char line[512];
-    bool whole = false;
+    FILE* f = fopen(sCommandFile.c_str(), "rb");
+    std::string data;
+    char chunk[512];
 
     if (f == nullptr) {
         return false;
     }
-    fseek(f, sCommandOffset, SEEK_SET);
-    if (fgets(line, sizeof(line), f) != nullptr) {
-        *out = line;
-        whole = !out->empty() && out->back() == '\n';
-    }
-    if (whole) {
-        sCommandOffset = ftell(f);
-        out->pop_back();
+    for (size_t got; (got = fread(chunk, 1, sizeof(chunk), f)) > 0;) {
+        data.append(chunk, got);
     }
     fclose(f);
-    return whole;
+    if ((sCommandOffset < 0) || ((size_t) sCommandOffset >= data.size())) {
+        return false;
+    }
+    const size_t start = (size_t) sCommandOffset;
+    const size_t end = data.find('\n', start);
+    if (end == std::string::npos) {
+        return false;
+    }
+    const size_t stop = ((end > start) && (data[end - 1] == '\r')) ? end - 1 : end;
+    *out = data.substr(start, stop - start);
+    sCommandOffset = (long) (end + 1);
+    return true;
 }
 
 // The window draws after CoopMenuDriver_Frame and the menu bar before it, so what is on screen dates from this frame or
@@ -252,6 +262,16 @@ void Write_State() {
     }
 }
 
+// The input events the driver queues are kept; everything else in ImGui's queue (the real mouse, keyboard and pad that
+// the backend and the window's message pump add) is dropped in CoopMenuDriver_PreNewFrame.
+void Own_Begin() {
+    sOwnEventsFrom = GImGui->InputEventsNextEventId;
+}
+
+void Own_End() {
+    sOwnEventsTo = GImGui->InputEventsNextEventId;
+}
+
 } // namespace
 
 void CoopMenuDriver_Init(void) {
@@ -294,15 +314,21 @@ void CoopMenuDriver_Frame(void) {
             Next_Command();
             break;
         case Step::Press:
+            Own_Begin();
             io->AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+            Own_End();
             sStep = Step::Release;
             break;
         case Step::Release:
+            Own_Begin();
             io->AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+            Own_End();
             sStep = sTyping.empty() ? Step::None : Step::Type;
             break;
         case Step::Type:
+            Own_Begin();
             io->AddInputCharactersUTF8(sTyping.c_str());
+            Own_End();
             sTyping.clear();
             sWaitFrames = 2;
             sStep = Step::Wait;
@@ -316,11 +342,15 @@ void CoopMenuDriver_Frame(void) {
             if (sKeyIsPad) {
                 io->BackendFlags |= ImGuiBackendFlags_HasGamepad;
             }
+            Own_Begin();
             io->AddKeyEvent(sKey, true);
+            Own_End();
             sStep = Step::KeyUp;
             break;
         case Step::KeyUp:
+            Own_Begin();
             io->AddKeyEvent(sKey, false);
+            Own_End();
             sStep = Step::None;
             break;
         case Step::GamepadUp:
@@ -395,19 +425,42 @@ void CoopMenuDriver_Frame(void) {
     Write_State();
 }
 
-// On Windows the backend puts the real cursor back every frame while the game window has focus. Queue the driver's
-// cursor after it, so ImGui reads the driver's position when it starts the frame.
+// ImGui reads its input queue when it starts the frame. Before that, the Win32 backend and the window's message pump
+// add the real mouse, keyboard and pad: the real cursor while the game window has focus, a -FLT_MAX position when it
+// leaves the window (WM_MOUSELEAVE), and real clicks and keys. A real click or key in the same frame makes ImGui defer
+// the driver's event by a frame, so ImGui then reads a press and its release (or a key down and its up) in one frame
+// and drops it. Keep only the events this driver queued and drop the rest, then queue the driver's cursor and the main
+// viewport, so ImGui always reads the driver's position and nothing else while a menu test runs.
 void CoopMenuDriver_PreNewFrame(void) {
+    ImGuiContext& g = *GImGui;
+    ImGuiIO& io = ImGui::GetIO();
+    int keep = 0;
+
     if (!sActive) {
         return;
     }
     if (sHasPad) {
         // The Win32 backend clears this flag each frame when no real XInput pad is connected, so a pad command sets
         // it again after the backend and before ImGui reads navigation input.
-        ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     }
+    for (int n = 0; n < g.InputEventsQueue.Size; n++) {
+        const ImGuiInputEvent& e = g.InputEventsQueue[n];
+
+        if ((e.EventId < sOwnEventsFrom) || (e.EventId >= sOwnEventsTo)) {
+            continue;
+        }
+        if (keep != n) {
+            g.InputEventsQueue[keep] = e;
+        }
+        keep++;
+    }
+    g.InputEventsQueue.resize(keep);
+    sOwnEventsFrom = 0;
+    sOwnEventsTo = 0;
     if (sHasCursor) {
-        ImGui::GetIO().AddMousePosEvent(sCursor.x, sCursor.y);
+        io.AddMousePosEvent(sCursor.x, sCursor.y);
+        io.AddMouseViewportEvent(ImGui::GetMainViewport()->ID);
     }
 }
 

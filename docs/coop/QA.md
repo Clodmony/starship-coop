@@ -4442,3 +4442,55 @@ gamepad connected on this PC at test time (no present PnP device with VID_3537; 
   a relay to the internet; a real dropped connection; a macOS build; why the menu driver loses inputs now and then on
   this busy Windows machine; why `hash-probe-2` failed with `KeyError: 'parked'` in the 00:56:31 run; why the `libultraship`
   file went missing once.
+
+## 2026-12-25: fifth co-op gate run: PASS on a9e7315d with the menu fixes, 4 lanes (Windows short-path clone)
+
+- **Command.** `python -u tools/coop/test_all.py --mixed --lanes 4 --base-exe %TEMP%\sc-base-exe\Starship.exe` (base
+  `b807e085`, Debug) in `%TEMP%\sc-gate` (Windows 11 x64, MSVC 19.44, DXGI, 4 lanes), libultraship `052813f7`.
+- **Changes (same commit as this entry: `src/port/coop/test/menu_driver.cpp`, `src/port/coop/test/menu_driver.h`,
+  `tools/coop/menu_test.py`, `tools/coop/hash_check.py`).** Four causes of lost menu input and of failed menu tests
+  were fixed. (1) Driver input: the driver's events shared ImGui's queue with real input. A real `WM_MOUSELEAVE` queued
+  a -FLT_MAX mouse position, and a real click or key made ImGui defer the driver's events so its press and release (or
+  key down and up) landed in one frame and were dropped. `CoopMenuDriver_PreNewFrame` now drops every queued event
+  outside the ids the driver recorded for its own (`sOwnEventsFrom`..`sOwnEventsTo`, set around its `Add*Event` calls)
+  and adds the driver's mouse position and viewport; `menu_driver.h` says so. (2) `Read_Command`: reads the whole
+  `menu-commands.txt` in binary mode with `fread` and keeps the read position in `sCommandOffset` (no `fseek`/`ftell`),
+  one whole `\n` line per call with a trailing `\r` stripped. In the 12:30:16 run `ftell` on the text-mode stream came
+  back -415 and -432 right after the test appended to the file while the game read it; `fseek` failed, the driver
+  replayed every command from byte 0, and the second `click open` closed the Co-op window ("no widget address on
+  screen"). (3) Tests: after a character pick is confirmed the lobby layout moves (the Ready checkbox went from y
+  471..496 to y 518..543) and a Ready click sent right after the pick was pressed on the old rectangle and released on
+  the new one, so it did nothing (`game_radio_box`: player 2 "not ready, may be AFK"). `menu_test.py` now waits for
+  `pick-<char>` to become disabled ("Falco (you)") before it clicks Ready, at 14 sites. (4) `menu_test.py` keyboard
+  loops and ping waits: the Down loop of the level choice in `vehicle_ship_color` and the Tab loops of the chat focus
+  now wait for the focus to move per key before the next key is sent, and eight host-text waits take `ping [^,]+, ready`
+  instead of `ping \d+ ms, ready`. `hash_check.py` `read_probes` drops a cut last line and appends only whole probe
+  lines (the `KeyError: 'parked'` of the 00:56:31 run).
+- **On a9e7315d with these fixes (uncommitted when the gate ran): PASS.** 13:45:18 to 14:58:39, **RESULT: PASS, 63/63
+  steps ok, 73m21s** (logs `local/test-all-20261225-134518`). Steps ok (63), the ones with work to name: build (219 s),
+  build-release (54 s), checks (ALL OK, 178 s), package (38/38), update (20/20), rates-all-range (598 s, PASS),
+  rates-rails (795 s, PASS), determinism (686 s, PASS), builds (1099 s, PASS), menu (716 s, 47/47), input (6/6), join
+  (154 s), lockstep (548 s, 88/88), lockstep-full (154 s, 1/1), session-mutants (1301 s, all 533 breaks caught, 554
+  pairs), net-mutants (342 s, all 20, 24 pairs), lockstep-mutants (70 s, all 23), desync-mutants (66 s, all 29),
+  steam-mutants (77 s, all 38, 47 pairs), coop-off (121 s, PASS), draw (284 s, PASS), tree (no tracked file changed).
+  Longest step: session-mutants, 21m40s.
+- **Earlier four-lane run on a9e7315d without the fixes: FAILED in `menu`, stopped.** Started 12:30:16 (logs
+  `local/test-all-20261225-123016`): 55 of 63 steps written, 54 ok, `menu` 705 s, 44 of 47: `game_radio_box` (host: no
+  text player2 matching `^Player 2: WING, Falco, ping [^,]+, ready` after 60 s; the host showed `Player 2: WING, Falco,
+  ping 18 ms, not ready, may be AFK` and the client `Player 2 (you): WING, Falco, not ready, may be AFK`: the client's
+  Ready press was at frame 269-270 on the checkbox at y 471..496 and its release at frame 271 on the checkbox moved to
+  y 518..543), `game_ship_model` (`m68-a: the driver says: no widget address on screen`, 45.7 s) and
+  `game_friendly_fire_bomb` (`ffb-full-a: the same`, 27.6 s). Stopped once `menu` had failed: lockstep, lockstep-full,
+  session-mutants, net-mutants, lockstep-mutants, desync-mutants, steam-mutants and tree did not run and there is no
+  RESULT line.
+- **A 4-lane run at 13:17:24 (`local/test-all-20261225-131723`) failed on a full disk, not on the code.** `menu` 281 s,
+  21 of 47, then `WinError 112` / `Errno 28` on the game steps; 37 ok, 18 failed, then `test_all.py` stopped with a
+  traceback in `lane()` (line 364). The C: drive had no free bytes: `sc-gate/local` held about 24 GB, 20 GB of it old
+  `test-replay-*` game folders. They were deleted (31 GB free again) and the gate was run again.
+- **Checked before the gate.** Release build in `%TEMP%\sc-gate`: ok; `python tools/coop/menu_test_test.py`: ok, 111
+  checks; `py_compile` of `menu_test.py` and `hash_check.py`: ok; two loop runs of `game_radio_box`, `game_ship_model`,
+  `game_friendly_fire_bomb` and `game` on the fixed Release exe: all passed.
+- **Not checked.** Linux on this build (no Linux here; the 9 Linux-only steps were not run); two real PCs (#2); Windows
+  against Linux in one session (decision 0010); a person playing this build; real Steam accounts, webcam, microphone and
+  a relay to the internet; a real dropped connection; a macOS build; why `libultraship/src/public/libultra/os_time.cpp`
+  went missing in the 01:49:38 run (the `tree` step was ok here).

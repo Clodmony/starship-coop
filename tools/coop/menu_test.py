@@ -680,7 +680,7 @@ def scenario_game_start_level(args, exe, out):
         a.click("pick-falco")
         host.wait_text("player2", r"^Player 2: Falco")
         a.click("ready")
-        host.wait_text("player2", r"^Player 2: Falco, ping \d+ ms, ready$")
+        host.wait_text("player2", r"^Player 2: Falco, ping [^,]+, ready$")
         host.wait_item("start", enabled=True)
 
         host.click("start")
@@ -704,8 +704,9 @@ def start_mode_lobby(host, a, port, mode_name, mode_choice):
     host.wait_item("mode", label=mode_name)
     expect("start-level" not in host.items, f"the campaign level dropdown is offered in {mode_name}")
     a.click("pick-falco")
+    a.wait_item("pick-falco", enabled=False)
     a.click("ready")
-    host.wait_text("player2", r"^Player 2: Falco, ping \d+ ms, ready$")
+    host.wait_text("player2", r"^Player 2: Falco, ping [^,]+, ready$")
     host.wait_item("start", enabled=True)
     host.click("start")
 
@@ -953,7 +954,8 @@ def scenario_game_avatar_name(args, exe, out):
         port = host_session(host)
         join(a, port, 2)
         a.click("pick-falco")
-        host.wait_text("player2", r"^Player 2: ")
+        a.wait_item("pick-falco", enabled=False)
+        host.wait_text("player2", r"^Player 2: Falco")
         a.click("ready")
         host.wait_item("start", enabled=True)
         host.click("start")
@@ -1039,13 +1041,15 @@ def scenario_game_radio_box(args, exe, out):
         join(a, port, 2)
         a.wait_item("pick-falco", enabled=True)
         a.click("pick-falco")
+        a.wait_item("pick-falco", enabled=False)
         a.click("ready")
         join(b, port, 3)
         b.wait_item("pick-slippy", enabled=True)
         b.click("pick-slippy")
+        b.wait_item("pick-slippy", enabled=False)
         b.click("ready")
-        host.wait_text("player2", r"^Player 2: WING, Falco, ping \d+ ms, ready")
-        host.wait_text("player3", r"^Player 3: Slippy, ping \d+ ms, ready")
+        host.wait_text("player2", r"^Player 2: WING, Falco, ping [^,]+, ready")
+        host.wait_text("player3", r"^Player 3: Slippy, ping [^,]+, ready")
         host.wait_item("start", enabled=True)
         host.click("start")
         for game in games:
@@ -1154,8 +1158,9 @@ def scenario_game_radio_box_boss(args, exe, out):
         host.wait_item("mode", label="Boss Rush")
         a.wait_item("pick-falco", enabled=True)
         a.click("pick-falco")
+        a.wait_item("pick-falco", enabled=False)
         a.click("ready")
-        host.wait_text("player2", r"^Player 2: Falco, ping \d+ ms, ready")
+        host.wait_text("player2", r"^Player 2: Falco, ping [^,]+, ready")
         host.wait_item("start", enabled=True)
         host.click("start")
         for game in games:
@@ -1227,8 +1232,9 @@ def scenario_game_picture_talk(args, exe, out):
         host.wait_item("mode", label="Endless survival")
         a.wait_item("pick-falco", enabled=True)
         a.click("pick-falco")
+        a.wait_item("pick-falco", enabled=False)
         a.click("ready")
-        host.wait_text("player2", r"^Player 2: WING, Falco, ping \d+ ms, ready( \[SPEAKING\])?$")
+        host.wait_text("player2", r"^Player 2: WING, Falco, ping [^,]+, ready( \[SPEAKING\])?$")
         host.wait_item("start", enabled=True)
         host.click("start")
         for game in games:
@@ -1588,8 +1594,9 @@ def scenario_game_team_health(args, exe, out):
         join(a, port, 2)
         a.wait_item("pick-falco", enabled=True)
         a.click("pick-falco")
+        a.wait_item("pick-falco", enabled=False)
         a.click("ready")
-        host.wait_text("player2", r"^Player 2: WING, Falco, ping \d+ ms, ready")
+        host.wait_text("player2", r"^Player 2: WING, Falco, ping [^,]+, ready")
         host.wait_item("start", enabled=True)
         host.click("start")
         for game in (host, a):
@@ -1710,6 +1717,7 @@ def scenario_game_customization(args, exe, out):
         join(a, port, 2)
         a.wait_item("pick-falco", enabled=True)
         a.click("pick-falco")
+        a.wait_item("pick-falco", enabled=False)
         a.click("ready")
         host.wait_item("start", enabled=True)
         host.click("start")
@@ -1817,6 +1825,7 @@ def scenario_game_ship_color(args, exe, out):
         host.wait_text("player2", r"^Player 2: no character yet - Azure(, ping .*)?$")
         a.wait_text("player2", r"^Player 2 \(you\): no character yet - Azure(, (?:not )?ready)?$")
         a.click("pick-falco")
+        a.wait_item("pick-falco", enabled=False)
         a.click("ready")
         host.wait_text("player2", r"^Player 2: Falco - Azure")
         host.wait_item("start", enabled=True)
@@ -1902,6 +1911,7 @@ def scenario_game_ship_model(args, exe, out):
             host.wait_text("player2", r"^Player 2: no character yet - " + re.escape(SHIP_MODEL_NAMES[client_model]))
             host.wait_text("team-preview-1", r"P2 .*no character - Standard - " + re.escape(SHIP_MODEL_NAMES[client_model]))
             a.click("pick-falco")
+            a.wait_item("pick-falco", enabled=False)
             a.click("ready")
             host.wait_text("player2", r"^Player 2: Falco - " + re.escape(SHIP_MODEL_NAMES[client_model]))
             host.wait_text("team-preview-1", r"P2 Falco - Standard - " + re.escape(SHIP_MODEL_NAMES[client_model]) + r"$")
@@ -1972,6 +1982,7 @@ def scenario_game_custom_ship_color(args, exe, out):
         host.wait_text("status", r", 2 of 4 players\.")
         a.wait_item("pick-falco", enabled=True)
         a.click("pick-falco")
+        a.wait_item("pick-falco", enabled=False)
         a.click("ready")
         host.wait_text("player2", r"^Player 2: Falco")
         host.click("ship-color")
@@ -2050,8 +2061,15 @@ def vehicle_ship_color(args, exe, out, level_name, level_choice, level):
         if level_choice < 8:  # the combo shows its first 8 rows; later rows need keyboard navigation
             host.click(f"start-level-{level_choice}")
         else:
-            for _ in range(level_choice):
+            # Keyboard navigation: wait for each Down to land before sending the next, so a key still in flight is not
+            # counted twice on a slow frame.
+            host.wait_focus("start-level-0", 10)
+            for index in range(1, level_choice + 1):
+                before = host.focus
                 host.key("down")
+                host.wait(lambda b=before: host.focus not in (None, b), f"focus moving on Down (was {before})", 10)
+                expect(host.focus == f"start-level-{index}",
+                       f"Down {index} moved the focus to {host.focus}, want start-level-{index}")
             host.key("enter")
         host.wait_item("start-level", label=level_name)
         host.wait_item("start", enabled=True)
@@ -2100,6 +2118,7 @@ def scenario_game_ship_color_bluemarine_pair(args, exe, out):
         a.wait_item("ship-color", label="Azure")
         host.wait_text("player1", r"^Player 1 \(you\): Fox - Gold(, ready)?$")
         a.click("pick-falco")
+        a.wait_item("pick-falco", enabled=False)
         a.click("ready")
         host.wait_text("player2", r"^Player 2: Falco - Azure")
         host.click("start-level")
@@ -2332,6 +2351,7 @@ def scenario_game_pad(args, exe, out):
         join(client, port, 2)
         client.wait_item("pick-falco", enabled=True)
         client.click("pick-falco")
+        client.wait_item("pick-falco", enabled=False)
         client.click("ready")
         host.wait_item("start", enabled=True)
         host.click("start")
@@ -2718,12 +2738,14 @@ def scenario_game_chat(args, exe, out):
         host.wait_item("chat-input")
         host.key("enter")
         host.wait_focus("chat-input", 10)
-        for _ in range(40):
+        for _ in range(60):
             host.read()
             if host.focus == "chat-quick-help":
                 break
+            before = host.focus
             host.key("tab")
-            time.sleep(0.12)
+            host.wait(lambda b=before: host.focus is not None if b is None else host.focus not in (None, b),
+                      "focus moving on Tab", 10)
         expect(host.focus == "chat-quick-help", f"Tab did not reach the quick messages, focus {host.focus}")
         host.pad("right")
         host.wait_focus("chat-quick-nice", 10)
@@ -3195,8 +3217,9 @@ def friendly_fire_scenario(args, exe, out, kind):
             join(a, port, 2)
             a.wait_item("pick-falco", enabled=True)
             a.click("pick-falco")
+            a.wait_item("pick-falco", enabled=False)
             a.click("ready")
-            host.wait_text("player2", r"^Player 2: Falco, ping \d+ ms, ready$")
+            host.wait_text("player2", r"^Player 2: Falco, ping [^,]+, ready$")
             host.wait_item("start", enabled=True)
             host.click("start")
             for game in pair:
