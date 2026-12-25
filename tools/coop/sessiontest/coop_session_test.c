@@ -6509,7 +6509,7 @@ static void Script_HostRoom(void) {
 
     // Ready messages that cannot be read from a single-seat peer.
     {
-        const uint8_t empty[4] = { 0, 0, 0, 0 };
+        const uint8_t tooLong[COOP_SESSION_PLAYERS + 1] = { 0, 0, 0, 0, 0 };
         const uint8_t short3[3] = { 0, 0, 0 };
         const uint8_t value2[COOP_SESSION_PLAYERS] = { 0, 0, 2, 0 };
         const uint8_t hostFlag[COOP_SESSION_PLAYERS] = { 1, 0, 0, 0 };
@@ -6518,7 +6518,7 @@ static void Script_HostRoom(void) {
 
         Expect_BadReady("ready_empty", NULL, 0);
         Expect_BadReady("ready_short", short3, sizeof(short3));
-        Expect_BadReady("ready_long", empty, COOP_SESSION_PLAYERS + 1);
+        Expect_BadReady("ready_long", tooLong, sizeof(tooLong));
         Expect_BadReady("ready_value_2", value2, sizeof(value2));
         Expect_BadReady("ready_host_flag", hostFlag, sizeof(hostFlag));
         Expect_BadReady("ready_other_seat", otherSeat, sizeof(otherSeat));
