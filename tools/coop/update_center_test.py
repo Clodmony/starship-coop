@@ -397,7 +397,7 @@ class Suite:
         shutil.rmtree(temp, ignore_errors=True)
 
     def test_center_background(self):
-        install = make_install("center", tag=TAG_OLD, build_id=ID_OLD)
+        install = make_install("center", tag=TAG_OLD, build_id=ID_OLD, platform=HOST_PLATFORM)
         env = {"SF64_COOP_UPDATE_API": self.api}
         check_out = WORK / "out" / "center-check.json"
         result = run_exe(self.exe, "center-check", install, check_out, extra_env=env)
@@ -487,7 +487,7 @@ class Suite:
         slow_release = make_release(TAG_NEW, ID_NEW, "slow-center", "slow-center", body="# Slow release\n",
                                     slow=True, extra_files={"padding.bin": (os.urandom(400 * 1024), 0o644)})
         api = write_api("slow-center.json", [slow_release])
-        install = make_install("center-cancel")
+        install = make_install("center-cancel", platform=HOST_PLATFORM)
         before = snapshot(install)
         temp = WORK / "tmp" / "center-cancel"
         temp.mkdir(parents=True)
@@ -502,7 +502,7 @@ class Suite:
         shutil.rmtree(temp, ignore_errors=True)
 
     def test_center_session_guard(self):
-        install = make_install("center-guard")
+        install = make_install("center-guard", platform=HOST_PLATFORM)
         before = snapshot(install)
         result = run_exe(self.exe, "center-guard", str(install), WORK / "out" / "center-guard.json",
                          extra_env={"SF64_COOP_UPDATE_API": self.api})
