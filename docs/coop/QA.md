@@ -4302,3 +4302,68 @@ gamepad connected on this PC at test time (no present PnP device with VID_3537; 
   `/proc` reads, moved into the helpers); the full `test_all.py --mixed` gate on this port; the 8 on a Debug build (only
   Release at `--speed max`, the `--mixed` lane; Debug builds too); `resume_map` and `resume_level` on Windows (still
   Linux only, LONG); the release notes' gate lines are still PENDING.
+
+## 2026-12-24: tag layout fix for names_four (#332) on 0294b8f6, and the held-back simplification 7abcee1e
+
+- **Changes.** `src/port/coop/game/view.c`: `0294b8f6` adds `CoopView_TagPlaceFits` and a 2D candidate search in
+  `CoopView_PlaceTags`. The gate on `a4e3b41e` failed `names_four` (`lockstep` 87/88): four names bunched at the top
+  right, behind the team health bars and over the radar, left a name with no free place above or below at its own x;
+  the old search fell back to its own x and it covered a nearer name on 12 frames (host frame 472:
+  `2:274/56/298/65 3:251/56/318/65`). Now, when no free place exists at the tag's own x, the columns beside the nearer
+  tags and the HUD rects (left and right edges, gap 1) are tried in turn and the first column with a free place sets the
+  x; within a column the same preference picks y (no move or upward first, then the smallest move). `7abcee1e` (a
+  simplification, held back from this release) tries each column in turn with its own best y (the earlier loop scored
+  every candidate by a move distance but broke at the first valid column, so the x part never counted), adds the HUD
+  edge y candidates to every column, and skips the sideways columns for a tag wider than the screen margins; it leaves
+  the placement in the `names_four` frame the same.
+- **Checked.** In `%TEMP%\sc-gate` (Release build, `--speed max`): `python -u tools/coop/lockstep_test.py --only
+  player_names,names_four --no-build --config Release --exe build/x64/Release/Starship.exe` passed 2/2 at `0294b8f6`
+  and at `7abcee1e` (logs `local/test-lockstep-20261224-221737`): `names_four` ok at `7abcee1e`, same hash on 1564
+  frames in the four games; no name or bar covers another, none on a name, bar, screen edge, HUD or radar; host 1565
+  frames, two or more names on screen on 351, moved apart on 97, a bar on a name on 0 (clients 539/182, 740/169,
+  662/251). `0294b8f6` was run against the failing frame of the gate on `a4e3b41e`: names 2 and 3 at the top right (y 56)
+  behind the team health bars and over the radar had no free place above or below, so name 2 moved to a column left of
+  the nearer name and name 3 below it. Edge cases: a tag wider than the screen margins gets one column, its left edge at
+  `TAG_MARGIN`; a tag taller than the safe band keeps its top at `TAG_TOP`; a tag with no free place anywhere falls back
+  to its own x and the nearest y in the band; at most 3 placed tags are in the `placed` list.
+- **Not checked.** Linux; a hand view of the layout on screen (scripts only); the full gate on `7abcee1e` (stopped in
+  `menu`, see the gate entry below).
+
+## 2026-12-24: third co-op gate re-run: FAILED on a4e3b41e and 7abcee1e, PASS on 0294b8f6 (Windows short-path clone)
+
+- **Command.** `python -u tools/coop/test_all.py --mixed --base-exe %TEMP%\sc-base-exe\Starship.exe` (base `b807e085`,
+  Debug) in `%TEMP%\sc-gate` (Windows 11 x64, MSVC 19.44, DXGI, 4 lanes), libultraship `052813f7`.
+- **On 0294b8f6 (the gated commit): PASS.** 20:49:11 to 22:14, **RESULT: PASS, 63/63 steps ok, 84m51s** (logs
+  `local/test-all-20261224-204910`). Steps ok (63), the ones with work to name: build (214 s), build-release (57 s),
+  checks (ALL OK, 195 s), package (38/38), update (20/20), rates-all-range (547 s, PASS), rates-rails (635 s, PASS),
+  determinism (646 s, PASS), builds (1178 s, PASS: two Release runs equal on all 8000 frames; Debug and Release equal on
+  all 8000), menu (686 s, 47/47), input (6/6), join (5/5), lockstep (611 s, 88/88), lockstep-full (154 s, 1/1: 11501
+  frames of Corneria to the map, equal), session-mutants (1495 s, all 533 breaks caught, 554 pairs), net-mutants (351 s,
+  all 20, 24 pairs), lockstep-mutants (71 s, all 23), desync-mutants (69 s, all 29), steam-mutants (381 s, all 38, 47
+  pairs), coop-off (150 s, PASS), draw (334 s, PASS), tree (no tracked file changed). `names_four` ok: same hash on 1633
+  frames in the four games; no name or bar covers another, none on a name, bar, screen edge, HUD or radar; host 1634
+  frames, two or more names on screen on 351, moved apart on 97, a bar on a name on 0; clients 560/182, 748/169,
+  676/251. Longest step: session-mutants, 24m55s.
+- **On 7abcee1e (the simplification, held back): FAILED in `menu`, stopped.** Started 22:18:07, stopped at 22:51 during
+  the `menu` step once three scenarios had failed (52 steps ok; logs `local/test-all-20261224-221807`, menu log copy in
+  `%TEMP%\gate-7abcee1e-menu.log`). `menu`: `game_picture_talk` ("voice-a: the driver says: no widget name on screen"),
+  `game_radio_box` ("b: no widget pick-slippy (enabled True, label None) after 60 s") and `game_customization` ("host: no
+  host active trace: rules 0,2, accent 0:6, ships 0:2, player 2 has 3 separate lives after 600 s"). These are the lost
+  inputs the menu driver loses now and then on this busy machine (the entries above); the run was stopped there, since it
+  could not end in PASS. `7abcee1e` is not in this release: it is on fork branch `tag-layout-simplify`, to be gated after
+  this alpha.
+- **On a4e3b41e: FAILED.** Started 19:47:34, stopped at 20:47 during `session-mutants` once both failures were known: 55
+  steps ok, 2 failed. `menu` 46/47: `game_boss_rush` failed (player 2 never reached "In the session" in 60 s; the join
+  timed out: "The connection timed out: nothing was heard from the other side."). `lockstep` 87/88: `names_four`
+  failed, "two names cover each other on 12 frames", first host frame 472 (`2:274/56/298/65 3:251/56/318/65`), host
+  1555 frames, together 351, moved apart 96.
+- **Earlier gate on 6b170d60, 2026-12-23 22:11:32.** 61/63 steps ok, 83m27s: `menu` 45/47 (`game`: host: no Co-op
+  entry in the menu bar after 180 s; `game_radio_box`: host: no text player2 after 60 s) and `lockstep` 77/88, with the
+  same `names_four` overlap on 12 frames (host frame 472, host 1554 frames, together 351, moved apart 96) beside the 8
+  SIGSTOP scenarios and the two probe scenarios (`ma_turret_four`, `macbeth_bombs_four`). The earlier `6b170d60` gate
+  at 16:02:22 (62/63, 75m01s) had `names_four` pass (host 1501 frames, together 346, moved apart 94): the overlap shows
+  up on the longer flights of the later runs.
+- **Not checked.** Linux on this build (no Linux here; the 9 Linux-only steps were not run); two real PCs (#2); Windows
+  against Linux in one session (decision 0010); a person playing this build; real Steam accounts, webcam, microphone and
+  a relay to the internet; a real dropped connection; a macOS build; why the menu driver loses inputs now and then on
+  this busy Windows machine.
