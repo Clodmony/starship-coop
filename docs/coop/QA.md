@@ -4368,3 +4368,69 @@ gamepad connected on this PC at test time (no present PnP device with VID_3537; 
   against Linux in one session (decision 0010); a person playing this build; real Steam accounts, webcam, microphone and
   a relay to the internet; a real dropped connection; a macOS build; why the menu driver loses inputs now and then on
   this busy Windows machine.
+
+## 2026-12-25: Linux fixes and CI green for alpha2 (334c35e7, 3a3c66a0, b6a88e4f, 4017deb2, a9e7315d)
+
+- **Changes.** The alpha1 tag's release workflow built the Windows package but failed the Linux compile, and the Linux
+  job of the fork's `coop-build.yml` then showed test failures. `334c35e7`: `src/port/coop/game/radio_box.c` adds
+  `#include <stddef.h>` (gcc does not find `NULL` through `radio_box.h`) and `src/port/coop/ui/menu.c` has a forward
+  declaration of `static int Roster_Holder(const CoopRoster*, uint8_t)` before its definition (gcc rejects the implicit
+  declaration; MSVC accepts both). `3a3c66a0`: `tools/coop/update_center_test.py` passes `platform=HOST_PLATFORM` in
+  `center_background`, `center_cancel` and `center_session_guard` (their installed fixture used the default windows-x64
+  `version.txt`, so the Linux update center refused it as another platform). `b6a88e4f`: `ready_long` in
+  `tools/coop/sessiontest/coop_session_test.c` sent `COOP_SESSION_PLAYERS + 1` bytes from an `empty[4]` stack array and
+  the sanitizer build of `sim` aborted; it now sends from a buffer of that length. `4017deb2`: `Script_HostPickSeat`
+  closes its first host session (`CoopSession_Close`) before the client part (the sanitizer build reported the leak).
+  `a9e7315d`: `stop_game` in `tools/coop/replay.py` waits up to 2 s (was 0.25 s) for a game that wrote its report and
+  ended on its own before it sends the stop signal; on a busy Windows PC the `.cmd` wrapper of a crashed test game
+  took longer than 0.25 s to exit, so `crash_test.py` read a crash as a plain PASS (see the gate entry below). The
+  fork's `coop` branch (`fork-coop` at `0ad4ee15`, `f4fa5aa5` before it) holds the same commits with fork-only workflow
+  changes (build and test logs uploaded on failure, `-k 0` error list, `--expect-sha` in the release verify,
+  libultraship fetched through the fork); none of the workflow changes are in the release tag.
+- **Checked.** Linux, GitHub Actions run 51731493310 on the fork's `coop` branch at `f4fa5aa5` (the code of `4017deb2`
+  with the fork-only workflow changes; 2026-12-25 05:24:07 to 05:44:11 UTC): the Linux job passed every step: Release
+  build OK, the transport tests, the ASan/UBSan transport tests, the session tests (17/17), `update_center_test` PASS,
+  the ASan/UBSan session tests (17/17), the package `starship-coop-f4fa5aa5aeef-linux-x64` (113 files, 18.1 MB) and
+  the session mutation suite (`RESULT: all 533 breaks caught (554 break-and-test pairs)`). The Windows job of the same
+  run passed. Locally (Windows 11 x64, Windows Python, `%TEMP%\sc-gate`): `python tools/coop/crash_test.py` failed in
+  3 of 7 full runs with 0.25 s (the gate's co-op checks and 2 of 6 standalone runs: `play-crash`, `hash-crash`,
+  `det-crash`) and passed 14 of 14 full runs with 2 s; `python tools/coop/test_all_test.py` passed 4 of 4 (it had
+  failed 2 of 12 scenarios once in the gate's co-op checks on `4017deb2`); `python -m py_compile tools/coop/replay.py`
+  OK.
+- **Not checked.** The full 72-step Linux gate on this build (the 9 Linux-only steps and all game-client steps; the
+  Linux CI job builds, tests and packages the game and runs the session tests and mutation suite only); the Linux
+  package started on a real Ubuntu 24.04 desktop; the alpha2 release workflow (see the gate entry below).
+
+## 2026-12-25: fourth co-op gate re-run: PASS on a9e7315d with 2 lanes (Windows short-path clone)
+
+- **Command.** `python -u tools/coop/test_all.py --mixed --lanes 2 --base-exe %TEMP%\sc-base-exe\Starship.exe` (base
+  `b807e085`, Debug) in `%TEMP%\sc-gate` (Windows 11 x64, MSVC 19.44, DXGI, 2 lanes), libultraship `052813f7`.
+- **On a9e7315d (the gated commit): PASS.** 08:40:23 to 10:01:50, **RESULT: PASS, 63/63 steps ok, 81m27s** (logs
+  `local/test-all-20261225-084023`). Steps ok (63), the ones with work to name: build (221 s), build-release (59 s), checks
+  (ALL OK, 184 s), package (38/38), update (20/20), rates-all-range (368 s, PASS), rates-rails (452 s, PASS: 30 and 120,
+  144 and 360 fps equal on all 10500 frames), determinism (418 s, PASS: 8/8 variants equal to base), builds (800 s, PASS:
+  two Release runs equal on all 8000 frames; Debug and Release equal on all 8000), menu (688 s, 47/47), input (6/6), join
+  (5/5), lockstep (586 s, 88/88), lockstep-full (155 s, 1/1: 11501 frames of Corneria to the map, equal), session-mutants
+  (1431 s, all 533 breaks caught, 554 pairs), net-mutants (344 s, all 20, 24 pairs), lockstep-mutants (71 s, all 23),
+  desync-mutants (69 s, all 29), steam-mutants (381 s, all 38, 47 pairs), coop-off (85 s, PASS), draw (225 s, PASS), tree
+  (no tracked file changed). `names_four` ok: same hash on 1590 frames in the four games; no name or bar covers another,
+  none on a name, bar, screen edge, HUD or radar; host 1591 frames, two or more names on screen on 351, moved apart on 97,
+  a bar on a name on 0; clients 560/182, 748/169, 662/251. Longest step: session-mutants, 23m50s.
+- **Earlier four-lane runs on a9e7315d: FAILED in `menu`.** Started 00:56:31 (logs `local/test-all-20261225-005631`): 52
+  steps ok, `menu` 699 s, 46 of 47 (`game`: "a: the driver says: no widget address on screen", 2.7 s), and `hash-probe-2`
+  failed with `KeyError: 'parked'` in `hash_check.py` `check_probes` (a probe record without that key; not diagnosed);
+  stopped once `menu` had failed. Started 01:28:12 (logs `local/test-all-20261225-012812`): 36 steps ok at the stop, `menu`:
+  `game_start_level`: "a: the driver says: no widget address on screen" (2.1 s); stopped during `menu`. Started 01:49:38
+  (logs `local/test-all-20261225-014938`): 61 of 63 steps ok, 81m06s: `menu` 757 s, 45 of 47: `game_ship_model`
+  (`m45-a: no widget ship-model-5 (enabled None, label None) after 60 s`) and `game_ship_color_landmaster` (`host: no widget
+  start-level (enabled None, label Macbeth) after 60 s`); and `tree` failed ("a tracked file changed"): the empty tracked
+  file `libultraship/src/public/libultra/os_time.cpp` was missing at the end of the run. It was put back with
+  `git -C libultraship checkout -- src/public/libultra/os_time.cpp`; the file was present through the whole 2-lane run (a
+  check every 20 s) and the cause is not known. These are the lost clicks and 60 s widget timeouts of the menu driver beside
+  the four game lanes, as in the entries above; the cause is not diagnosed. On this busy machine the gate then ran with
+  `--lanes 2`: the serial lane is the clock either way (81m27s against 81m06s), and `menu` passed 47 of 47.
+- **Not checked.** Linux on this build (no Linux here; the 9 Linux-only steps were not run); two real PCs (#2); Windows
+  against Linux in one session (decision 0010); a person playing this build; real Steam accounts, webcam, microphone and
+  a relay to the internet; a real dropped connection; a macOS build; why the menu driver loses inputs now and then on
+  this busy Windows machine; why `hash-probe-2` failed with `KeyError: 'parked'` in the 00:56:31 run; why the `libultraship`
+  file went missing once.

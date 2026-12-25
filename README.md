@@ -4,9 +4,11 @@
 Star Fox 64 decompilation.** Fly the Lylat System online with friends, each player in their own Arwing on their own
 PC.
 
-> **Status: pre-alpha.** There is no downloadable build yet: two people have played the whole campaign on two PCs
-> with a build made from source, see [How to play](#how-to-play). This repository is the shared workspace where the
-> co-op layer is being built. See the [roadmap](docs/coop/ROADMAP.md) for what is planned and what is being worked on.
+> **Status: pre-alpha.** The latest pre-release package, `v0.1.0-coop-alpha2` for Windows and Linux, is on this fork's
+> [Releases page](https://github.com/Miru676/starship-coop/releases). Scripts test it; nobody has played this build by
+> hand yet. Two people have played the whole campaign on two PCs with a build made from source, see
+> [How to play](#how-to-play). This repository is the shared workspace where the co-op layer is being built. See the
+> [roadmap](docs/coop/ROADMAP.md) for what is planned and what is being worked on.
 
 Starship Co-op is a fork of Starship. It contains no copyrighted assets: like Starship, it builds its game data from
 your own US 1.0 or US 1.1 Star Fox 64 ROM on first launch.
@@ -28,12 +30,14 @@ by hand; what people played is the build of 2026-11-09 and 2026-11-10, see
   its first start and accepts `.z64`, `.n64` or `.v64` files. A source build needs it as `baserom.z64` in the
   repository folder, in z64 byte order (dumps in v64 or n64 order must be swapped first; the ROM hashes it accepts are
   the entries of [`config.yml`](config.yml), and [CONTRIBUTING.md](CONTRIBUTING.md) has the build steps).
-- **The same build on every PC.** There is **no published download yet**: the repository has no release
-  ([Releases](https://github.com/Clodmony/starship-coop/releases) is empty). The release workflow, the release notes and
-  the updater are built and tested without a release; they have not run on GitHub
-  ([#358](https://github.com/Clodmony/starship-coop/issues/358), [docs/coop/MAINTAINING.md](docs/coop/MAINTAINING.md),
-  "Releases"); GitHub CI has been off since 2026-11-07. Until a release exists each player builds the same commit from
-  source, `python tools/coop/build.py --config Release --assets` (steps and gotchas in
+- **The same build on every PC.** The pre-release packages are on this fork's
+  [Releases page](https://github.com/Miru676/starship-coop/releases): `v0.1.0-coop-alpha2` is the latest, for Windows and
+  Linux. The tag's release workflow builds both packages and makes a draft release that the owner publishes; the alpha1
+  tag was not published because its Linux build failed ([docs/coop/MAINTAINING.md](docs/coop/MAINTAINING.md),
+  "Releases"). The release notes and the updater are built and tested
+  ([#358](https://github.com/Clodmony/starship-coop/issues/358)); the updater reads the upstream repository
+  `Clodmony/starship-coop`, which has no releases, so it does not find the packages on this fork. Each player can also
+  build the same commit from source, `python tools/coop/build.py --config Release --assets` (steps and gotchas in
   [docs/BUILDING.md](docs/BUILDING.md)), or one player makes a package with `python tools/coop/package.py --config
   Release` and gives it to the others. A package holds the game and its settings, never game data.
 - **Linux package:** it needs the shared libraries of Ubuntu 24.04 (`libzip.so.4`, `libcurl.so.4`,
@@ -72,8 +76,10 @@ by hand; what people played is the build of 2026-11-09 and 2026-11-10, see
 
 ### Download and update
 
-When a release is published on the [Releases page](https://github.com/Clodmony/starship-coop/releases), download the package
-for your system and unpack it in a folder:
+Download the package for your system from this fork's [Releases page](https://github.com/Miru676/starship-coop/releases) and
+unpack it in a folder. The in-game **Check for updates**, `update.py` and the Co-op window's releases buttons read the
+upstream repository `Clodmony/starship-coop`, which has no releases, so they do not find these packages yet: download a new
+package by hand.
 
 - Windows: `starship-coop-<id>-windows-x64.zip`
 - Linux: `starship-coop-<id>-linux-x64.tar.gz` (keeps the executable flag)
