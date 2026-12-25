@@ -627,7 +627,7 @@ Nothing waits in a pull request (the work of 2026-11-12 above is in `coop` with 
 | Other levels, bosses and cutscenes | [WP-19](https://github.com/Clodmony/starship-coop/issues/17), [#136](https://github.com/Clodmony/starship-coop/issues/136) |
 | macOS build | [WP-01](https://github.com/Clodmony/starship-coop/issues/1) |
 | Local split screen | Built ([WP-13](https://github.com/Clodmony/starship-coop/issues/11), [WP-15](https://github.com/Clodmony/starship-coop/issues/13)): two players on one PC, two stacked views with a HUD each, a campaign route from the Co-op window through the map into the next level; with one gamepad, the Split tab picks player 1 or player 2 for it and the other player uses the keyboard and mouse. Tested by scripts on Windows only, not played by hand; what ran is in [QA.md](docs/coop/QA.md) |
-| A published downloadable build, the full campaign run with scripts, and the rest of the player docs | [WP-31](https://github.com/Clodmony/starship-coop/issues/27) (the "How to play" section above is written; the release and update path is built but no release is published yet), [WP-32](https://github.com/Clodmony/starship-coop/issues/28) |
+| A published downloadable build, the full campaign run with scripts, and the rest of the player docs | [WP-31](https://github.com/Clodmony/starship-coop/issues/27) (the "How to play" section above is written; the release and update path is built and `v0.1.0-coop-alpha2` is published on the fork's Releases page), [WP-32](https://github.com/Clodmony/starship-coop/issues/28) |
 
 ## Goal
 

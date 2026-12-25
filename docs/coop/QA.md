@@ -4399,7 +4399,8 @@ gamepad connected on this PC at test time (no present PnP device with VID_3537; 
   OK.
 - **Not checked.** The full 72-step Linux gate on this build (the 9 Linux-only steps and all game-client steps; the
   Linux CI job builds, tests and packages the game and runs the session tests and mutation suite only); the Linux
-  package started on a real Ubuntu 24.04 desktop; the alpha2 release workflow (see the gate entry below).
+  package started on a real Ubuntu 24.04 desktop; the alpha2 release workflow at the time of this entry (see the gate
+  entry below, which records its run and the publish).
 
 ## 2026-12-25: fourth co-op gate re-run: PASS on a9e7315d with 2 lanes (Windows short-path clone)
 
@@ -4429,6 +4430,13 @@ gamepad connected on this PC at test time (no present PnP device with VID_3537; 
   check every 20 s) and the cause is not known. These are the lost clicks and 60 s widget timeouts of the menu driver beside
   the four game lanes, as in the entries above; the cause is not diagnosed. On this busy machine the gate then ran with
   `--lanes 2`: the serial lane is the clock either way (81m27s against 81m06s), and `menu` passed 47 of 47.
+- **Release workflow (tag `v0.1.0-coop-alpha2`, commit `d7d87a3c`).** Run 51804580482 on the fork: Check the tag OK,
+  Build (Windows) OK (20m25s), Build (Linux) OK (17m43s), Draft release OK; the draft was published on 2026-12-25 15:33
+  UTC as a pre-release on the fork's Releases page with `starship-coop-d7d87a3c1af6-windows-x64.zip` (114 files),
+  `starship-coop-d7d87a3c1af6-linux-x64.tar.gz` (114 files) and `SHA256SUMS.txt`; both archives match `SHA256SUMS.txt` and
+  their `version.txt` reads `build_id=d7d87a3c1af6`, `release_tag=v0.1.0-coop-alpha2`. `Co-op build` run 51804563181 on
+  the fork's `coop` branch (same commit) passed on Linux and Windows. The tag's commit `d7d87a3c` is a merge whose tree is
+  the docs commit `1f4c4464`: the code of `a9e7315d` with the official workflows.
 - **Not checked.** Linux on this build (no Linux here; the 9 Linux-only steps were not run); two real PCs (#2); Windows
   against Linux in one session (decision 0010); a person playing this build; real Steam accounts, webcam, microphone and
   a relay to the internet; a real dropped connection; a macOS build; why the menu driver loses inputs now and then on
