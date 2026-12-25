@@ -4317,8 +4317,9 @@ gamepad connected on this PC at test time (no present PnP device with VID_3537; 
   edge y candidates to every column, and skips the sideways columns for a tag wider than the screen margins; it leaves
   the placement in the `names_four` frame the same.
 - **Checked.** In `%TEMP%\sc-gate` (Release build, `--speed max`): `python -u tools/coop/lockstep_test.py --only
-  player_names,names_four --no-build --config Release --exe build/x64/Release/Starship.exe` passed 2/2 at `0294b8f6`
-  and at `7abcee1e` (logs `local/test-lockstep-20261224-221737`): `names_four` ok at `7abcee1e`, same hash on 1564
+  player_names,names_four --no-build --config Release --exe build/x64/Release/Starship.exe` passed at `0294b8f6` (2/2;
+  logs `local/test-lockstep-20261224-204734` for `names_four` alone and `local/test-lockstep-20261224-204817`) and at
+  `7abcee1e` (2/2; logs `local/test-lockstep-20261224-221737`): `names_four` ok at `7abcee1e`, same hash on 1564
   frames in the four games; no name or bar covers another, none on a name, bar, screen edge, HUD or radar; host 1565
   frames, two or more names on screen on 351, moved apart on 97, a bar on a name on 0 (clients 539/182, 740/169,
   662/251). `0294b8f6` was run against the failing frame of the gate on `a4e3b41e`: names 2 and 3 at the top right (y 56)
@@ -4348,10 +4349,10 @@ gamepad connected on this PC at test time (no present PnP device with VID_3537; 
   the `menu` step once three scenarios had failed (52 steps ok; logs `local/test-all-20261224-221807`, menu log copy in
   `%TEMP%\gate-7abcee1e-menu.log`). `menu`: `game_picture_talk` ("voice-a: the driver says: no widget name on screen"),
   `game_radio_box` ("b: no widget pick-slippy (enabled True, label None) after 60 s") and `game_customization` ("host: no
-  host active trace: rules 0,2, accent 0:6, ships 0:2, player 2 has 3 separate lives after 600 s"). These are the lost
-  inputs the menu driver loses now and then on this busy machine (the entries above); the run was stopped there, since it
-  could not end in PASS. `7abcee1e` is not in this release: it is on fork branch `tag-layout-simplify`, to be gated after
-  this alpha.
+  host active trace: rules 0,2, accent 0:6, ships 0:2, player 2 has 3 separate lives after 600 s"). These are timeouts
+  and lost clicks of the menu driver, like those of the earlier gates on this busy machine (the entries above; the cause
+  is not diagnosed). The run was stopped there, since it could not end in PASS. `7abcee1e` is not in this release: it is
+  on fork branch `tag-layout-simplify`, to be gated after this alpha.
 - **On a4e3b41e: FAILED.** Started 19:47:34, stopped at 20:47 during `session-mutants` once both failures were known: 55
   steps ok, 2 failed. `menu` 46/47: `game_boss_rush` failed (player 2 never reached "In the session" in 60 s; the join
   timed out: "The connection timed out: nothing was heard from the other side."). `lockstep` 87/88: `names_four`
