@@ -16,7 +16,15 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <signal.h>
 #endif
 
@@ -83,7 +91,20 @@ int CoopTestSwitches_TakeMostDraws(void) {
 }
 
 void CoopTestSwitches_FreezeNow(void) {
-#ifndef _WIN32
+#ifdef _WIN32
+    // Windows has no SIGSTOP: stop every thread of this process with ntdll's NtSuspendProcess (not in an import
+    // library), as a PC that hangs does. The test thaws the game with NtResumeProcess (tools/coop/lockstep_test.py).
+    typedef LONG(WINAPI * NtSuspendProcessFn)(HANDLE);
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    NtSuspendProcessFn suspend = NULL;
+
+    if (ntdll != NULL) {
+        suspend = (NtSuspendProcessFn) (void*) GetProcAddress(ntdll, "NtSuspendProcess");
+    }
+    if (suspend != NULL) {
+        suspend(GetCurrentProcess());
+    }
+#else
     raise(SIGSTOP);
 #endif
 }

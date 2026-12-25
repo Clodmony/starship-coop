@@ -4264,3 +4264,41 @@ gamepad connected on this PC at test time (no present PnP device with VID_3537; 
     outside it; 17 first shots: with one human alone in the window 0/1/3/1, 12 with several, 0 with nobody; the gun
     on 2/1/1/1 at its first shot, 0 of them outside the window, 2/1/1/1 on the human the rule picked, 0 on another.
 - **Not checked:** Linux; the full gate on `ddbfcdbb`; a Debug build; two PCs.
+
+## 2026-12-24: Windows port of the 8 SIGSTOP freeze/resume lockstep scenarios (combined-test-6 at `29ededea`, uncommitted)
+
+- **Changes.** `tools/coop/lockstep_test.py`: the 8 scenarios that stop a game dead (`frozen`, `resume`,
+  `resume_three`, `resume_early`, `resume_gone`, `resume_refused`, `resume_silent`, `resume_repair`) no longer require
+  Linux (`expect(IS_LINUX, "needs SIGSTOP")` removed). `freeze(game)` / `thaw(game)` stop and continue a game's
+  process: SIGSTOP/SIGCONT on Linux; on Windows, where there is no SIGSTOP, NtSuspendProcess/NtResumeProcess (ntdll)
+  on every thread, as `tools/coop/wait_bar_test.py` does. `stopped_dead(pid)` reads state T in `/proc/<pid>/stat` on
+  Linux; on Windows it is true when every thread of the process has a suspend count above 0 (Toolhelp32 thread list,
+  each thread probed with SuspendThread and put back with ResumeThread). `wait_stopped` uses it (the client that stops
+  itself at the host's repair offer in `resume_repair`). `src/port/coop/test/switches.c`: `CoopTestSwitches_FreezeNow`
+  on Windows looks up `NtSuspendProcess` in ntdll with GetModuleHandleA/GetProcAddress and calls it on the current
+  process (every thread stops; before, it did nothing on Windows). `switches.h` and `lockstep_driver.h` comments
+  updated. The LONG scenarios `resume_map` and `resume_level` (`resume_place`), not in the gate, stay Linux only.
+- **Checked** in the short-path clone `%TEMP%\sc-gate` with the 4 changed files copied in (Windows 11 x64, MSVC 19.44,
+  DXGI, Windows Python; Release and Debug `Starship.exe` built there with `cmake --build build/x64 --config
+  Release|Debug --target Starship`; the clone's `build.py` wrapper fails its submodule check, and its `libultraship` was
+  restored from `<repo>`): `python -u tools/coop/lockstep_test.py --only
+  frozen,resume,resume_three,resume_early,resume_gone,resume_refused,resume_silent,resume_repair --jobs 4 --speed max
+  --exe build/x64/Release/Starship.exe` ended `RESULT: 8/8 scenarios passed` (exit 0; logs
+  `local/test-lockstep-20261224-192325` in the clone).
+  - `frozen` ok (19 s): the host stopped lockstep after 10 s and kept player 2's slot; the thawed client came back with
+    the session id; the level that started again is equal on 600 frames.
+  - `resume` ok (44 s): gone 33 s and back into the level where it stood; equal on 2593 frames, no level start.
+  - `resume_three` ok (45 s): three games, player 3 gone 33 s and back; equal on 2449 frames, no level start.
+  - `resume_early` ok (25 s): transport time-out 4 s, client gone 14 s; equal on 2425 frames, no level start.
+  - `resume_gone` ok (49 s): the second client was gone for good; the level started again for the two who stayed,
+    equal on 600 frames.
+  - `resume_refused` ok (41 s): the client refused to go on; the level started again, equal on 600 frames.
+  - `resume_silent` ok (27 s): the client came back and never answered; after 5 s the level started again, equal on
+    600 frames.
+  - `resume_repair` ok (89 s): the three sessions (`back` 14 s, `late` 24 s, `raced` 15 s with the host held until
+    21.5 s) each ended with level start 2 equal on 600 frames, no repair completed and no session end.
+  - `python tools/coop/lockstep_rules_test.py`: PASS. `python -m py_compile tools/coop/lockstep_test.py`: OK.
+- **Not checked:** Linux (the 8 were not run there after the change; its paths are the same SIGSTOP/SIGCONT and
+  `/proc` reads, moved into the helpers); the full `test_all.py --mixed` gate on this port; the 8 on a Debug build (only
+  Release at `--speed max`, the `--mixed` lane; Debug builds too); `resume_map` and `resume_level` on Windows (still
+  Linux only, LONG); the release notes' gate lines are still PENDING.

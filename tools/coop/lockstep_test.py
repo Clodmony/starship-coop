@@ -92,7 +92,8 @@ pass: a client's input reaches the host only through lockstep, and `control` sho
   host_left the same with the host.
   leave     a player leaves through the real menu: the other reads why, in a window it never opened.
   stall     a client stops sending input with its connection up: the session ends after COOP_LOCKSTEP_STALL_MS.
-  frozen    a client stops dead (SIGSTOP): the session ends on the transport's timeout, and it can be thawed.
+  frozen    a client stops dead (SIGSTOP; NtSuspendProcess on Windows): the session ends on the transport's timeout,
+            and it can be thawed.
   menu      the whole way through the real menu, with real widgets.
   bot       play_with_bot.py (#370): a stand-in for a person hosts from the real window at real time, the tool's bot
             first tries before anyone hosts and starts again, is refused for a setting the host's config holds, then
@@ -323,6 +324,7 @@ from run_folder import make_run_folder  # noqa: E402
 import view_check  # noqa: E402
 
 IS_LINUX = platform.system() == "Linux"
+IS_WINDOWS = platform.system() == "Windows"
 BUTTON_A, BUTTON_B, BUTTON_START, BUTTON_L = 0x8000, 0x4000, 0x1000, 0x0020
 BUTTON_C_LEFT = 0x0002  # gBoostButton, src/engine/fox_game.c
 BOOST_AT, BOOST_FRAMES = 2000, 40  # feed frames of sc_boost
@@ -5172,11 +5174,6 @@ def sc_frozen(args, folder):
     """A client that stops dead for longer than the host waits for input, and then goes on: a connection that dropped
     and came back. The host drops the player with its slot kept, the thawed client finds its connection closed, comes
     back with the session id as the player it was, and the level starts again for both (the session survives)."""
-    expect(IS_LINUX, "needs SIGSTOP")
-
-    def freeze(game):
-        os.kill(game.proc.pid, signal.SIGSTOP)  # the game this script started
-
     folder.mkdir(parents=True, exist_ok=True)
     feed = folder / "feed.txt"
     write_feed(feed, 3 * SHORT_FRAMES, sway)
@@ -5190,12 +5187,12 @@ def sc_frozen(args, folder):
         wait_for([host], "over", TIMEOUT_MS / 1000 + 30, "after the freeze")
         ended = time.monotonic() - started
         wait_for([host], "alive", 120, "after the freeze: the host hangs")
-        os.kill(client.proc.pid, signal.SIGCONT)
+        thaw(client)
         survive_wait(games, "again", 1, SURVIVE_AGAIN_SECONDS, "after the thaw: the level did not start again")
         survive_wait(games, "done", 2, 600, "in the level that started again")
         survive_no_end(games)
     finally:
-        os.kill(client.proc.pid, signal.SIGCONT)
+        thaw(client)
         host.close()
         client.close()
     left = join_test.said(host.report(), "left")
@@ -5831,13 +5828,12 @@ def lockstep_frames(game):
 
 def resume_run(args, folder, clients=1, frozen=0, freeze_s=33, refuse=False, wait_after=300, timeout_ms=None,
                mute=False):
-    """Decision 0016 part A. A session of 1 + `clients` games in a level; client `frozen` stops dead (SIGSTOP) for
+    """Decision 0016 part A. A session of 1 + `clients` games in a level; client `frozen` stops dead (freeze()) for
     `freeze_s` seconds, which is longer than the transport's time-out of 30 s (the host keeps its slot) and shorter than
     the wait for it, then goes on. It comes back with the session id into the slot it had, and the level goes on where it
     stood: every game's hash log is equal on every frame, to the end, and no level starts again, no session ends and no
     desync is found. With `refuse` the client's game says it cannot go on, with `mute` it never answers the host's
     question: the level starts again for everyone."""
-    expect(IS_LINUX, "needs SIGSTOP")
     folder.mkdir(parents=True, exist_ok=True)
     feed = folder / "feed.txt"
     write_feed(feed, 4 * SHORT_FRAMES, sway)
@@ -5856,9 +5852,9 @@ def resume_run(args, folder, clients=1, frozen=0, freeze_s=33, refuse=False, wai
     try:
         wait_for(list(games), "done", 900, "before the freeze")
         at = lockstep_frames(host)
-        os.kill(gone.proc.pid, signal.SIGSTOP)
+        freeze(gone)
         time.sleep(freeze_s)
-        os.kill(gone.proc.pid, signal.SIGCONT)
+        thaw(gone)
         if refuse:
             survive_wait(games, "again", 1, SURVIVE_AGAIN_SECONDS, "after the thaw: the level did not start again")
             survive_wait(games, "done", 2, 600, "in the level that started again")
@@ -5873,7 +5869,7 @@ def resume_run(args, folder, clients=1, frozen=0, freeze_s=33, refuse=False, wai
         survive_no_end(games)
         time.sleep(2)
     finally:
-        os.kill(gone.proc.pid, signal.SIGCONT)
+        thaw(gone)
         for game in games:
             game.close()
     left = join_test.said(host.report(), "left")
@@ -5935,7 +5931,6 @@ def sc_resume_gone(args, folder):
     """Decision 0016 part A, the wait that ends: three games, the second client is gone for longer than the host waits
     (10 s for the stall check and 30 s after it). The host and the first client start the level again without it, saying
     it did not come back (RECOVER reason 4), and are equal on its first frames."""
-    expect(IS_LINUX, "needs SIGSTOP")
     folder.mkdir(parents=True, exist_ok=True)
     feed = folder / "feed.txt"
     write_feed(feed, 4 * SHORT_FRAMES, sway)
@@ -5944,13 +5939,13 @@ def sc_resume_gone(args, folder):
     host, kept, gone = games
     try:
         wait_for(list(games), "done", 900, "before the freeze")
-        os.kill(gone.proc.pid, signal.SIGSTOP)
+        freeze(gone)
         wait_for([host, kept], "over", 60, "after the freeze: the host did not stop lockstep")
         survive_wait([host, kept], "again", 1, SURVIVE_AGAIN_SECONDS + 60, "the level did not start again without the player")
         survive_wait([host, kept], "done", 2, 600, "in the level that started again")
         survive_no_end([host, kept])
     finally:
-        os.kill(gone.proc.pid, signal.SIGCONT)
+        thaw(gone)
         for game in games:
             game.close()
     recover = join_test.said(host.report(), "recover")
@@ -6016,17 +6011,124 @@ def sc_resume_silent(args, folder):
             f"started again and both hash alike on {frames} frames")
 
 
+if IS_WINDOWS:
+    import ctypes
+    from ctypes import wintypes
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _kernel32.OpenProcess.restype = wintypes.HANDLE
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _kernel32.CloseHandle.restype = wintypes.BOOL
+    _kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    _kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    _kernel32.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _kernel32.OpenThread.restype = wintypes.HANDLE
+    _kernel32.SuspendThread.argtypes = [wintypes.HANDLE]
+    _kernel32.SuspendThread.restype = wintypes.DWORD
+    _kernel32.ResumeThread.argtypes = [wintypes.HANDLE]
+    _kernel32.ResumeThread.restype = wintypes.DWORD
+
+    class THREADENTRY32(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ThreadID", wintypes.DWORD),
+                    ("th32OwnerProcessID", wintypes.DWORD), ("tpBasePri", wintypes.LONG),
+                    ("tpDeltaPri", wintypes.LONG), ("dwFlags", wintypes.DWORD)]
+
+    _kernel32.Thread32First.argtypes = [wintypes.HANDLE, ctypes.POINTER(THREADENTRY32)]
+    _kernel32.Thread32First.restype = wintypes.BOOL
+    _kernel32.Thread32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(THREADENTRY32)]
+    _kernel32.Thread32Next.restype = wintypes.BOOL
+    _ntdll = ctypes.WinDLL("ntdll")
+    _ntdll.NtSuspendProcess.argtypes = [wintypes.HANDLE]
+    _ntdll.NtSuspendProcess.restype = wintypes.LONG
+    _ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
+    _ntdll.NtResumeProcess.restype = wintypes.LONG
+    PROCESS_SUSPEND_RESUME = 0x0800
+    THREAD_SUSPEND_RESUME = 0x0002
+    TH32CS_SNAPTHREAD = 0x00000004
+    INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
+
+
+def freeze(game):
+    """Stops the game's process dead, as a PC that hangs does: SIGSTOP on Linux; NtSuspendProcess on every thread on
+    Windows, which has no SIGSTOP (as wait_bar_test.py does)."""
+    if IS_WINDOWS:
+        handle = _kernel32.OpenProcess(PROCESS_SUSPEND_RESUME, False, game.proc.pid)
+        if not handle:
+            raise OSError(ctypes.get_last_error(), f"OpenProcess({game.proc.pid})")
+        try:
+            status = _ntdll.NtSuspendProcess(handle)
+            if status != 0:
+                raise OSError(f"NtSuspendProcess({game.proc.pid}): status {status:#x}")
+        finally:
+            _kernel32.CloseHandle(handle)
+    else:
+        os.kill(game.proc.pid, signal.SIGSTOP)
+
+
+def thaw(game):
+    """Lets the game's process go on: SIGCONT on Linux, NtResumeProcess on Windows, for a game freeze() stopped and a
+    game that stopped itself (wait_stopped) alike. Nothing for a game that has ended."""
+    if game.proc.poll() is not None:
+        return
+    if IS_WINDOWS:
+        handle = _kernel32.OpenProcess(PROCESS_SUSPEND_RESUME, False, game.proc.pid)
+        if not handle:
+            return  # the game ended as it was thawed
+        try:
+            _ntdll.NtResumeProcess(handle)
+        finally:
+            _kernel32.CloseHandle(handle)
+    else:
+        os.kill(game.proc.pid, signal.SIGCONT)
+
+
+def stopped_dead(pid):
+    """True when the process is stopped dead: state T in /proc/<pid>/stat on Linux; on Windows, when every thread of
+    the process is suspended (each thread's count read with SuspendThread and put back with ResumeThread)."""
+    if IS_WINDOWS:
+        snapshot = _kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
+        if snapshot == INVALID_HANDLE_VALUE:
+            return False
+        threads = []
+        try:
+            entry = THREADENTRY32()
+            entry.dwSize = ctypes.sizeof(THREADENTRY32)
+            more = _kernel32.Thread32First(snapshot, ctypes.byref(entry))
+            while more:
+                if entry.th32OwnerProcessID == pid:
+                    threads.append(entry.th32ThreadID)
+                more = _kernel32.Thread32Next(snapshot, ctypes.byref(entry))
+        finally:
+            _kernel32.CloseHandle(snapshot)
+        if not threads:
+            return False
+        for tid in threads:
+            handle = _kernel32.OpenThread(THREAD_SUSPEND_RESUME, False, tid)
+            if not handle:
+                return False  # the thread ended between the snapshot and now
+            try:
+                count = _kernel32.SuspendThread(handle)
+                _kernel32.ResumeThread(handle)
+            finally:
+                _kernel32.CloseHandle(handle)
+            if count == 0 or count == 0xFFFFFFFF:
+                return False
+        return True
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        return stat.rsplit(")", 1)[1].split()[0] == "T"
+    except (OSError, IndexError):
+        return False
+
+
 def wait_stopped(game, seconds, what):
-    """Until a game has stopped itself (SIGSTOP on itself, CoopTestSwitches_FreezeNow): state T in /proc/<pid>/stat."""
+    """Until a game has stopped itself (CoopTestSwitches_FreezeNow): stopped_dead(game.proc.pid)."""
     deadline = time.monotonic() + seconds
     while True:
         expect(game.proc.poll() is None, f"{game.name} ended with code {game.proc.returncode} {what}")
-        try:
-            stat = Path(f"/proc/{game.proc.pid}/stat").read_text(encoding="utf-8", errors="replace")
-            if stat.rsplit(")", 1)[1].split()[0] == "T":
-                return
-        except (OSError, IndexError):
-            pass
+        if stopped_dead(game.proc.pid):
+            return
         expect(time.monotonic() < deadline, f"{game.name} did not stop after {seconds} s {what}")
         time.sleep(0.2)
 
@@ -6125,18 +6227,18 @@ def resume_repair_run(args, folder, freeze_s, host_held_s=0.0):
         wait_stopped(client, 900, "at the repair offer")
         time.sleep(freeze_s)
         if host_held_s:
-            os.kill(host.proc.pid, signal.SIGSTOP)
-        os.kill(client.proc.pid, signal.SIGCONT)
+            freeze(host)
+        thaw(client)
         if host_held_s:
             time.sleep(host_held_s)
-            os.kill(host.proc.pid, signal.SIGCONT)
+            thaw(host)
         survive_wait(games, "again", 1, SURVIVE_AGAIN_SECONDS + 120, "after the thaw: the level did not start again")
         survive_wait(games, "done", 2, 600, "in the level that started again")
         survive_no_end(games)
         time.sleep(2)
     finally:
-        os.kill(client.proc.pid, signal.SIGCONT)
-        os.kill(host.proc.pid, signal.SIGCONT)
+        thaw(client)
+        thaw(host)
         for game in games:
             game.close()
     ours, theirs = own_lines(host), own_lines(client)
@@ -6166,7 +6268,7 @@ def sc_resume_repair(args, folder):
     `late`: gone for 24 s, past the repair's own limit before the barrier (twice COOP_REPAIR_MS, 20 s) and inside the
     30 s the host waits for a lost player: the repair gives up first, and the level starts again once the client is
     back.
-    `raced`: the client is thawed after 15 s while the host is held (SIGSTOP) from just before that until 21.5 s after
+    `raced`: the client is thawed after 15 s while the host is held (freeze()) from just before that until 21.5 s after
     the offer. The thawed client hears nothing, takes the link for lost 4 s later and is on its way back, with no answer
     from the held host, when its own repair gives up at 20 s. That must be a wait for the host's level start: before the
     fix of #262 the client's session ended there, and the host waited its 30 s for nobody. (`late` took that order by
@@ -6174,7 +6276,6 @@ def sc_resume_repair(args, folder):
     limit is due at the same moment.)
     In all three no repair is completed, both games take level start 2 from the host's state and hash alike on its first
     frames, and no session ends."""
-    expect(IS_LINUX, "needs SIGSTOP")
     only = os.environ.get("RESUME_REPAIR_ONLY")  # a developer's shortcut, as RESYNC_ONLY
     said = [f"bit flipped at {JOIN_FRAME + 300}, the client stopped dead at the host's repair offer."]
     if not only or "back" in only.split(","):
