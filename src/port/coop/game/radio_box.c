@@ -1,5 +1,7 @@
 #include "radio_box.h"
 
+#include <stddef.h> // NULL
+
 #define COOP_RADIO_LABEL_MAX 16
 
 static int32_t sPortrait = -1;

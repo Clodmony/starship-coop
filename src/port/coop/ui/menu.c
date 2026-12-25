@@ -17,6 +17,8 @@
 static const uint8_t sChoices[COOP_MENU_CHOICES] = { COOP_CHARACTER_FALCO, COOP_CHARACTER_SLIPPY,
                                                      COOP_CHARACTER_PEPPY };
 
+static int Roster_Holder(const CoopRoster* roster, uint8_t character);
+
 #define MENU_AFK_MS 30000u          // follow-up item 9: a player not ready for this long may be AFK
 #define MENU_WAIT_AFK_SECONDS 15u   // and one waited for in a level for this long
 
