@@ -12,8 +12,14 @@ of the two release conditions of decision 0002 is not done yet (a run on two rea
   holds no ROM and no `sf64.o2r`; on its first start the game asks for the ROM, opens a file picker, and makes `sf64.o2r` from it.
 - The same build on both PCs: the game shows its build id or release tag at the right end of the menu bar (F1), and a player
   whose build differs is refused. The Co-op window shows the full release tag and build id in its version line.
-- A way through the network: a relay server (`relay-server.py` is in the package, UDP port 46464 by default), or the host's
-  UDP port 46464 reachable (the same network, a forwarded port, or a virtual private network). See the README's "Host and join".
+- A way through the network: a relay server (`relay-server.py` is in the package, UDP port 46464 by default), the host's
+  UDP port 46464 reachable (the same network, a forwarded port, or a virtual private network), or Steam (see the next
+  item). See the README's "Host and join".
+- **Steam play needs a file the download does not hold:** a 64-bit Steam library next to the game, `steam_api64.dll` on
+  Windows or `libsteam_api.so` on Linux, and Steam running and logged in on each PC. Copy the library from a Steam game
+  that has a current Steamworks library, or from the Steamworks SDK; an older library shows `the Steam library is too
+  old: it has no SteamAPI_InitFlat` on the Steam tab, so use a newer one (for example the Steamworks SDK 1.65
+  redistributable). A relay or direct session needs no Steam library. See Known issues.
 - Windows 10 or later (x64), or Linux x64 with the libraries of Ubuntu 24.04. There is no macOS build.
 - Python 3 for `relay-server.py` and the optional `update.py`. The in-game update center needs no Python.
 
@@ -23,6 +29,10 @@ TODO Three or four lines: unpack, start, give the ROM, open the Co-op window, on
 joins. Link the README's "Host and join" section.
 
 ## Download and update
+
+The download holds no Steam library: for Steam play, put a 64-bit Steam library next to the game (`steam_api64.dll` on
+Windows, `libsteam_api.so` on Linux; see What you need) and have Steam running and logged in. A relay or direct session
+needs no Steam library.
 
 Files on the [Releases page](https://github.com/Clodmony/starship-coop/releases):
 
