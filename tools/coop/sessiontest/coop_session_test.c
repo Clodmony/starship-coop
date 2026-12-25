@@ -6739,6 +6739,7 @@ static void Script_HostPickSeat(void) {
     EXPECT(!CoopSession_HostPickSeat(s, 1, SLIPPY), name, "a picked seat was picked again");
     EXPECT(CoopSession_HostPickSeat(s, 2, PEPPY), name, "a second seat was not picked");
     Expect_Roster(name, CoopSession_Roster(s), FOX, FALCO, PEPPY, NO_PLAYER);
+    CoopSession_Close(s);
 
     // A client that holds a roster cannot pick for the host; after the level start nobody can.
     s = Script_Joined(&t, &side, &a, 1);
