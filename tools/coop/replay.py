@@ -290,12 +290,13 @@ def check_start(values, start):
 
 def stop_game(proc):
     """Stop a game this script started, if it still runs. Returns whether it had already ended on its own. A game that
-    writes its report and ends at once (a crash, #116) can still be closing when the tool sees the report: wait a
-    moment for it to end before the signal (a Windows .cmd wrapper exits a little after the program it ran)."""
+    writes its report and ends at once (a crash, #116) can still be closing when the tool sees the report: wait up to
+    two seconds for it to end before the signal (a Windows .cmd wrapper can take longer than 0.25 s to exit after the
+    program it ran when the PC is busy; crash_test then read a crash as a plain PASS)."""
     if proc.poll() is not None:
         return True
     try:
-        proc.wait(timeout=0.25)
+        proc.wait(timeout=2)
         return True
     except subprocess.TimeoutExpired:
         pass
