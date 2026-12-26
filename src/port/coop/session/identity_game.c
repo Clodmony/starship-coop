@@ -1,5 +1,5 @@
-// The identity of the running game: the build id (written by tools/coop/cmake/coop_build_id.cmake), the game
-// version of every loaded archive, the simulation CVars.
+// The identity of the running game: the build id and release tag (written by tools/coop/cmake/coop_build_id.cmake), the
+// game version of every loaded archive, the simulation CVars.
 
 #include "identity_game.h"
 
@@ -12,6 +12,10 @@
 
 const char* CoopIdentity_BuildId(void) {
     return COOP_BUILD_ID;
+}
+
+const char* CoopIdentity_ReleaseTag(void) {
+    return COOP_RELEASE_TAG;
 }
 
 void CoopIdentity_FromGame(CoopIdentity* out) {

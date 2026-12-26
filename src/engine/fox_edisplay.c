@@ -11,8 +11,10 @@
 #include "assets/ast_venom_2.h"
 #include "assets/ast_fortuna.h"
 #include "assets/ast_corneria.h"
+#include <stdint.h>
 #include "port/coop/game/players.h" // COOP
 #include "port/coop/game/view.h"    // COOP
+#include "port/coop/chat/chat.h"    // COOP: shared target callout
 #include "assets/ast_meteo.h"
 #include "assets/ast_solar.h"
 #include "assets/ast_sector_x.h"
@@ -1129,6 +1131,38 @@ void Sprite_Draw(Sprite* this, s32 arg1) {
     }
 }
 
+// COOP: shared target callout (follow-up item 6): the index of this actor in gActors, or -1 when it is not one.
+static int32_t Actor_CalloutIndex(const Actor* actor) {
+    uintptr_t base = (uintptr_t) &gActors[0];
+    uintptr_t p = (uintptr_t) actor;
+
+    if ((p < base) || (p >= (base + sizeof(gActors))) || (((p - base) % sizeof(gActors[0])) != 0)) {
+        return -1;
+    }
+    if (((p - base) / sizeof(gActors[0])) >= COOP_CHAT_CALLOUT_ACTORS) {
+        return -1;
+    }
+    return (int32_t) ((p - base) / sizeof(gActors[0]));
+}
+
+// COOP: records where this actor sits in the camera drawn for each player that called it out.
+static void Actor_NoteCalloutMarks(const Actor* actor, const Vec3f* viewPos) {
+    int32_t cidx = Actor_CalloutIndex(actor);
+    Vec3f pos;
+    int32_t sender;
+
+    if (cidx < 0) {
+        return;
+    }
+    pos = *viewPos;
+    pos.y += actor->info.targetOffset;
+    for (sender = 0; sender < COOP_CHAT_PLAYERS; sender++) {
+        if (CoopChat_CalloutIsActor(CoopChat_Game(), (uint8_t) cidx, sender)) {
+            CoopView_NoteCalloutMark(sender, &pos);
+        }
+    }
+}
+
 void Actor_DrawOnRails(Actor* this) {
     Vec3f sp34 = { 0.0f, 0.0f, 0.0f };
 
@@ -1185,6 +1219,19 @@ void Actor_DrawOnRails(Actor* this) {
             if (gReflectY > 0) {
                 // COOP: players 1 and up: the mark (#379), the release by that player's own view (#382)
                 CoopView_OtherLockOns(this, -200.0f);
+                // COOP: shared target callout mark in the camera drawn (follow-up item 6)
+                if (Actor_CalloutIndex(this) >= 0) {
+                    Vec3f off = { 0.0f, this->info.targetOffset, 0.0f };
+                    Vec3f calloutPos;
+                    int32_t sender;
+
+                    Matrix_MultVec3f(gGfxMatrix, &off, &calloutPos);
+                    for (sender = 0; sender < COOP_CHAT_PLAYERS; sender++) {
+                        if (CoopChat_CalloutIsActor(CoopChat_Game(), (uint8_t) Actor_CalloutIndex(this), sender)) {
+                            CoopView_NoteCalloutMark(sender, &calloutPos);
+                        }
+                    }
+                }
             }
         }
     }
@@ -1317,6 +1364,11 @@ void Actor_DrawAllRange(Actor* this) {
                 this->lockOnTimers[playerNum] = 0;
             }
         }
+    }
+
+    // COOP: shared target callout mark, only in the camera this client draws (follow-up item 6)
+    if (CoopView_InDrawnView(0)) {
+        Actor_NoteCalloutMarks(this, &sViewPos);
     }
 
     Object_SetSfxSourceToView(this->sfxSource, &sViewPos);

@@ -449,7 +449,7 @@ void func_tank_80044868(Player* player) {
     if (player->unk_000 == 0) {
         player->vel.z += SIN_DEG(player->rot.x) * player->boostSpeed;
     }
-    if (D_800C9F00 != 0) {
+    if ((D_800C9F00 != 0) && !CoopPlayers_IsCoop()) { // #346: co-op applies a tank's own bump in Player_UpdatePath
         player->vel.z = 2.0f * D_800C9F00;
     }
     player->pos.x += player->vel.x;
@@ -957,8 +957,10 @@ void func_tank_80046704(Player* player) {
                             (scenery->obj.id == OBJ_SCENERY_MA_WALL_2) || (scenery->obj.id == OBJ_SCENERY_MA_WALL_4)) {
                             Player_ApplyDamage(player, temp_v0, 5);
                         }
-                        player->baseSpeed = -(D_800C9F00 * 1.5f);
-                        player->vel.z = D_800C9F00 * 1.5f;
+                        if (!CoopPlayers_IsCoop()) { // #346: only the bumping tank moves, its own offset
+                            player->baseSpeed = -(D_800C9F00 * 1.5f);
+                            player->vel.z = D_800C9F00 * 1.5f;
+                        }
                         D_800C9F00 = 12;
                         AUDIO_PLAY_SFX(NA_SE_TANK_WALL_HIT, player->sfxSource, 0);
                         break;

@@ -19,6 +19,10 @@ void CoopLogSpdlog_Install(void);
 bool CoopLogSpdlog_Take(char* out, size_t cap, int* levelOut);
 // Throws away what waits: outside a session nobody reads it.
 void CoopLogSpdlog_Drop(void);
+// Asks the game's logger to write out what it holds. The logger is asynchronous on its own thread, and a Windows game
+// that a tool stops runs no exit handler (the tool kills it once its report is there), so the test code flushes before
+// it writes a report that a test waits for before it reads logs/Starship.log.
+void CoopLogSpdlog_Flush(void);
 
 #ifdef __cplusplus
 }

@@ -8,6 +8,8 @@
 //   SF64_COOP_JOIN_CONNECT=<host:port>  join that host
 //   SF64_COOP_JOIN_REPORT=<file>     one line for each thing that happened, see below
 //   SF64_COOP_JOIN_PICKS=<a,b>       client: characters to ask for, the next one after each refusal
+//   SF64_COOP_JOIN_READY=1          client: marks this player ready once it joined, as Ready in the co-op window
+//                                    does, for a host whose Require ready check is on (the default, gCoopReadyCheck)
 //   SF64_COOP_JOIN_CLIENTS=<n>       host: try to start once this many clients have joined (default 1)
 //   SF64_COOP_JOIN_LEVEL=<n>         host: the LevelId to start (default 0, Corneria)
 //   SF64_COOP_JOIN_PHASE=<n>         host: its gLevelPhase (default 0; 1 is Andross' second part, #267)
@@ -19,6 +21,8 @@
 //   SF64_COOP_JOIN_CONNECT_TITLE=<n> the same, and only once the title screen has shown n frames in a row: a frame
 //                                    count cannot say a game is back at the title when the boot logo waits on the clock
 //   SF64_COOP_JOIN_POKE_TEAM=1       host: test only, gives the values no level start clears something to carry
+//   SF64_COOP_JOIN_HOST_ALONE=1      host: test only, before the first level start its game has flown alone
+//                                    (gClearPlayerInfo 0, seven lives), as a host that played before it hosted (#343)
 //   SF64_COOP_JOIN_KEEP_OWN=1        client: test only, goes to the level but keeps its own values and save, as a
 //                                    control
 //   SF64_COOP_JOIN_KEEP_OWN_SAVE=1   client: test only, takes the host's values but keeps its own save: the session's
@@ -34,7 +38,8 @@
 // With none set, no listener is registered and the game runs unchanged.
 //
 // Report lines, each a word and key=value pairs: `joined player=N`, `pick character=Falco`, `roster a b c d`,
-// `pick_refused character=Falco`, `refused text=...`, `left`, `ended text=...`, `start_refused`, then
+// `pick_refused character=Falco`, `ready` (with SF64_COOP_JOIN_READY), `refused text=...`, `left`, `ended
+// text=...`, `start_refused`, then
 // `level_start frame=N level=N phase=N roster=a,b,c,d values=...` when the session says so and `level_running frame=N
 // level=N phase=N players=N characters=a,b,c,d seeds=... team_damage=... team_event=... main=N` on the first frame
 // after Play_Init. Until then gGameFrameCount still counts the screen the game came from, so that is where games can

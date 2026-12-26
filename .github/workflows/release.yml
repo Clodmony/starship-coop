@@ -4,8 +4,10 @@ name: Release
 # "Releases"; CI cannot run that gate, it needs a ROM). This workflow
 #   1. checks the tag, the gate record in docs/coop/releases/<tag>.md and that nothing but documentation changed since
 #      the gated commit (tools/coop/release_check.py),
-#   2. builds Linux and Windows through coop-build.yml, the steps that test the code, with the tag in the package README,
-#   3. scans the packages once more for game data, and makes a DRAFT release with both packages and their checksums.
+#   2. builds Linux and Windows through coop-build.yml, the steps that test the code, with the tag in the game and the
+#      package (label, README, version.txt, RELEASE-NOTES.txt),
+#   3. scans the packages once more, checks both packages and their notes, makes the Linux .tar.gz, the Windows .zip and
+#      SHA256SUMS.txt (tools/coop/release_bundle.py), and makes a DRAFT release with them.
 # Nothing is public until someone presses "Publish release". It never runs on a push or a pull request.
 # Every action is pinned to a commit hash, not a tag: a tag can be moved by whoever owns that action's repository, and the
 # release job holds a token that can write (#358).
@@ -76,24 +78,8 @@ jobs:
         with:
           pattern: starship-coop-*
           path: packages
-      - name: Scan the packages again
-        run: |
-          set -e
-          ls packages
-          for folder in packages/*/; do python3 tools/coop/package.py --scan "$folder"; done
-      - name: Make the archives and the checksums
-        run: |
-          set -e
-          mkdir out
-          for folder in packages/*-linux-x64; do
-            chmod +x "$folder/Starship"
-            tar -C packages -czf "out/$(basename "$folder").tar.gz" "$(basename "$folder")"
-          done
-          for folder in packages/*-windows-x64; do
-            (cd packages && python3 -m zipfile -c "../out/$(basename "$folder").zip" "$(basename "$folder")")
-          done
-          (cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
-          test "$(ls out | wc -l)" -eq 3  # the Linux archive, the Windows archive and the checksums
+      - name: Scan the packages again, then make the archives and checksums
+        run: python3 tools/coop/release_bundle.py --packages packages --out out --tag "$TAG" --notes "$NOTES"
       - name: Make the draft release
         run: |
           set -e

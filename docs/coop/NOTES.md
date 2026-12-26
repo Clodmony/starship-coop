@@ -9,6 +9,1843 @@ Private notes (your paths, your PC, your logs) go in `local/`, not here.
 
 ## Build and run
 
+### 2026-12-26, Open Net account sign-in removed
+
+Observed:
+- The owner asked to take the account sign-in out of the Open Net tab. The **Account** box sat at the top of the tab
+  (`DrawAccount` in `menu_window.cpp`), kept its sign-in in the config (`gCoopAccountServer`, `gCoopAccountUser`,
+  `gCoopAccountToken`) and talked to `tools/coop/accounts_server.py` through `account.c` and `account_http.cpp`.
+
+What changed:
+- Removed `src/port/coop/net/account.h/.c`, `account_http.h/.cpp`, `tools/coop/accounts_server.py`,
+  `accounts_server_test.py`, `account_test.py`, `tools/coop/accounttest/coop_account_test.c`, the `accounts-server`
+  and `account-test` steps of `test_all.py`, the `accounts_server_test.py` run in `check.py`, the `game_account`
+  scenario and account helpers in `menu_test.py`, the `COOP_ACCOUNT_HTTP` define and game-target `CURL::libcurl` link
+  in `CMakeLists.txt`, and the `accounts-server.py` copy, allowed name and README lines in `package.py` (with
+  `package_test.py`). `menu_window.cpp` has no account includes, CVars, state, `Account_*` functions, `DrawAccount`,
+  `PollAccount` or `DrawAccount()` call; `Setup` erases the old `gCoopAccount*` CVars from older configs and saves
+  the config when one was there. `game_steam` now checks that the Open Net tab has no `account-*` item and that
+  seeded old account CVars are erased at start.
+- Docs: README.md's accounts paragraph, follow-up bullet and ship picker lines; the `tools/coop/README.md` rows;
+  DESIGN.md section 14 (sections 15 to 19 are now 14 to 18; the `§` links in README.md and DESIGN.md follow). The
+  2026-12-21/22 account entries in NOTES.md and QA.md are marked removed.
+
+Checked (2026-12-26, Windows 11, MSVC Release, short-path clone `%TEMP%\sc-gate`):
+- `cmake -S . -B build/x64` ok (22.6 s); `cmake --build build/x64 --config Release --target Starship coop_menu_test
+  --parallel` ok, 0 `error C`. `Starship.exe` (16,357,376 bytes) has 0 hits for the removed UI and server strings
+  (`account-sign-in`, `account-create`, `account-status`, `account-model-note`, `account-server`, `account-push`,
+  `account-sign-out`, `Signed in as`, `Could not reach the account server`, `accounts-server.py`,
+  `COOP_ACCOUNT_HTTP`, `CoopAccount_Begin`, `starship-coop-accounts`); the three old CVar names are in only for the
+  erase at start; and it still has the Open Net strings.
+- `menu_test.py --only sim --no-build` PASS 60 scenarios; `menu_test.py --game --only game_steam --no-build` PASS 1/1
+  (2.5 s) including the two new checks (no `account-*` item in the Open Net tab; old account CVars erased from the
+  config); `menu_test.py --list` 46 scenarios; `test_all.py --list` 66 steps;
+  `test_all_test.py` PASS 12 scenarios; `menu_test_test.py` ok 109 checks; `package_test.py` PASS 38/38;
+  `open_net_server_test.py` PASS 5/5; `relay_server_test.py` PASS; `coop_log_test.py` ok 14 checks;
+  `release_check_test.py` PASS 17/17; `release_bundle_test.py` PASS 11/11.
+
+Not checked:
+- Linux; the Co-op window by eye (the guard reads the driver items); play by hand; two PCs; the full
+  `test_all.py --game` gate; a package built from these sources.
+
+### 2026-12-23, Bot marks itself ready for the host's ready check
+
+Observed:
+- The host's Require ready check is on by default (`gCoopReadyCheck`). The lockstep menu scenarios click Ready for
+  the client since `6b170d60`, but the bot has no window and cannot click it. In the gate re-run on `6b170d60`,
+  `lockstep` failed at `bot`: the host window waited for player 2 to be ready and Start stayed disabled.
+- New env `SF64_COOP_JOIN_READY=1` (`src/port/coop/test/join_driver.c`): a join-driver client sets `sReady` in
+  `CoopJoinDriver_Init` when `sPortFile == NULL`; after it joins and takes its last pick, it calls
+  `CoopSession_SetReady(sSession, true)`, the same call the window's Ready row makes through `CoopMenu_SetReady`, and
+  writes `ready` to its join report (`join_driver.h`).
+- `tools/coop/play_with_bot.py` sets `SF64_COOP_JOIN_READY=1` for the bot always, prints `ready` as "The bot is
+  ready." and says in its docstring and `steps()` that the bot marks itself ready. `tools/coop/lockstep_test.py`
+  `sc_bot` waits up to 300 s for one host line, `Player 2: BOT, Falco, ping N ms, ready`, before Start; on a
+  time-out the failure prints the host's texts. `README.md` and `tools/coop/README.md` say the bot marks itself
+  ready.
+- With the default Require ready check, the host lobby starts the level by itself about 3 s after the bot is ready
+  (`lobby_game.c`, `autoOk`). `steps()` and the two READMEs now tell the person to choose "Start at" right after
+  clicking "Host a game" (the window shows "Start at" and "Require ready check" only while hosting), or to turn
+  "Require ready check" off first to choose the level and click "Start the level". The scripted stand-in host clicks
+  Start at once, before the 3 s countdown ends.
+- Checked on Windows (short-path clone `/tmp/sc-gate`, the fix on top of `6b170d60`, Release and Debug `Starship.exe`
+  rebuilt): `lockstep_test.py --only bot --exe build/x64/Release/Starship.exe` passed 1/1 (113 s, then 114 s after
+  the one-wait change): equal state hash on 2700 frames, player 2 flew 653 across the path, 253 then 255 frames with
+  its buttons; the bot report shows `pick character=Falco`, `ready`, `level_start ... roster=Fox,Falco,-,-`.
+  `python tools/coop/check.py` ALL OK.
+
+Derived:
+- The env is off by default, so the other join and lockstep tests (hosts with the ready check off) keep their
+  behavior. A join-driver client marks itself ready once, on its first join (not on a rejoin), right after its last
+  pick; picks do not clear ready in the session, so no later step is needed.
+- The two back-to-back waits in `sc_bot` had nothing between them; one wait for the ready line covers the join
+  line too, and a time-out still shows `Player 2: BOT, Falco` without `ready` in the host's texts.
+- A hand-play game with the default ready check cannot wait for the person to press Start: the lobby countdown
+  ends 3 s after the bot is ready. So the person chooses "Start at" first (before the bot joins) or turns the
+  check off.
+
+Unknown:
+- A hand-play run of the bot against a person's host window; a host where Falco is taken (the bot picks Slippy or
+  Peppy, and the `sc_bot` line pattern names Falco); a `sc_bot` time-out (the text dump was not seen); Linux; the
+  Debug exe and the full gate were not run with the fix.
+
+### 2026-12-23, Steam Public games list: filtered searches, privacy and live updates
+
+Observed:
+- Steamworks docs (checked this day): every `AddRequestLobbyList...` filter applies to the next `RequestLobbyList`
+  only and they are cleared after it; `CreateLobby` takes `k_ELobbyTypeFriendsOnly` (1, friends and invitees, no
+  lobby list) or `k_ELobbyTypePublic` (2); `RequestLobbyData` refreshes a lobby's data and posts
+  `LobbyDataUpdate_t` (500 + 5: lobby u64, member u64, success u8); friends `RequestUserInformation` posts
+  `PersonaStateChange_t` (300 + 4: id u64, flags int, name bit 0x0001) when the name arrives. The real
+  `steam_api64.dll` (SDK 1.65) exports `SteamAPI_ISteamMatchmaking_RequestLobbyData` and
+  `SteamAPI_ISteamFriends_RequestUserInformation`.
+- Real Steam (this PC, app 480, one account): `coop_steam_test list --library <dll>` printed `lobby: OK <id>`,
+  `list: OK coop lobby <id> host MiruSenpai players 2/4 version list-test`, `list: OK live update players 3/4
+  version list-test-2`, `list: OK opennet lobby <id> room 123456789 on open.example.com:36100 host MiruSenpai`,
+  `list: OK full lobby left out by watch`, `list: OK friends-only lobby <id>`, `list: OK friends-only lobby left
+  out`. Most of about 45 runs passed. Repeated runs met Steam's lobby creation limit: after a few runs in a few
+  minutes `CreateLobby` was refused or went unanswered for 10 s until a few minutes passed. Twice the host's
+  `players` `4/4` change did not show in the guest's reads for 15 s. In passing runs the changed or removed row
+  came from pushed `LobbyDataUpdate_t` (no ask was needed).
+- Steamworks docs for `GetLobbyOwner` (checked this day): "You must be a member of the lobby to access this"; it
+  returns `k_steamIDNil` if the player is not in the lobby. `RequestLobbyList` returns a call result of type
+  `LobbyMatchList_t`, which is also the callback Steam posts for it.
+- `coop_menu_test sim` PASS 60 scenarios (new `steam_list_privacy`: auto refresh keeps rows while looking, watch
+  change, watch error keeps the list, block list hide/refuse/full/unblock, friends-only flag); `coop_lobby_rml_test`
+  PASS; `menu_test.py --only game_steam` 1/1 passed (Friends only saves `gCoopSteamFriendsOnly`; the seeded
+  `gCoopSteamBlocked` rows show and Unblock saves the rest).
+
+Derived:
+- Two filtered searches replace the unfiltered one, so other projects' lobbies on the shared app 480 cannot crowd
+  out Starship games; a per-pass kind check in `Flat_ReadLobby` keeps a wrongly filtered lobby out.
+- The watch lives in the backend on the handed-out list; `LobbyDataUpdate_t` re-reads the entry and removes full,
+  closed or invalid lobbies. The fake-Steam transport fakes (`fake_steam.c`, `mock_steam_api.c`) have no lobby
+  operations, so the two filtered searches and the watch of the backend are exercised on real Steam only, plus the
+  menu tests over a fake `steamLobbiesWatch`.
+- In `coop_steam_test list` the host and the guest are two backends of one Steam account in one process, so the
+  guest is a member of the lobby and Steam pushes lobby data updates to it; the 2.5 s `RequestLobbyData` ask is
+  what brings changes for other accounts' lobbies. Steam keeps only one lobby search in flight and rate limits
+  lobby creation per account.
+- A listed lobby is normally not one the player is a member of, so `GetLobbyOwner` alone cannot give a list row its
+  host ID: public lobbies carry `hostid` = the host's own Steam ID and `Flat_LobbyOwner` falls back to it.
+- The block list is player-side (hidden rows, refused joins); it does not prevent a blocked player from joining a
+  game this player hosts. `gCoopSteamBlocked` holds the IDs as loaded at Setup and after every Block or Unblock.
+
+Guess:
+- A Steam lobby list can be a few seconds behind a lobby change; `ListWatch` asks again every 2.5 s and the window
+  refreshes fully every 6 s, which hides most of it.
+
+Unknown:
+- Two real Steam accounts, two PCs, friends-only join from a friends list or invite, a name-spoofed lobby seen from
+  a non-friend account, the watch when only the 2.5 s ask brings a change (another account's lobby), reading a
+  listed lobby as a non-member (`hostid` fallback), and the window with a real Steam library.
+
+### 2026-12-23, Steam tab Public games list
+
+Observed:
+- Steamworks lobby list (Steamworks docs, `ISteamMatchmaking`): `AddRequestLobbyListStringFilter` and the other list
+  filters apply to the next `RequestLobbyList` only and are cleared after it; one lobby search runs at a time (a new
+  `RequestLobbyList` cancels the one on its way); the list never returns full lobbies; for a lobby from a search,
+  `GetLobbyData` is the snapshot taken at search time.
+- Real Steam (this PC, SDK 1.65 `steam_api64.dll`, app 480): `coop_steam_test list --library <dll>` creates a public
+  lobby with `players` `2/4` and `version` `list-test`, then lists from a second backend: `list: OK coop lobby <id>
+  host MiruSenpai players 2/4 version list-test`; the same lobby marked `starship=opennet`, `opennet_server`,
+  `opennet_port`, `opennet_room` gives `list: OK opennet lobby <id> room 123456789 on open.example.com:36100 host
+  MiruSenpai`; with `players` `4/4` the lobby leaves the list (`list: OK full lobby left out`). The first run found
+  the lobby with `players` `2/4` and an empty `version`: Steam's list has the lobby a moment before its data, so
+  `List_Find` asks again until the entry has the host name, players, version and (for an Open Net room) server, port
+  and room it checks; two runs then passed. `coop_steam_test find --library <dll>` still passes.
+- `coop_menu_test sim` PASS 59 scenarios (new `steam_public_games`); `menu_test.py --only game_steam` passed against
+  the Release game: the Public games section shows `steam-refresh-games` and its hint line, and Refresh public games
+  with no Steam library shows the missing-library line in `steam-public-games-result`.
+- Audit fixes: `Flat_ListReset` drops a pending or unused list when a host lobby becomes ready, a join starts, the
+  lobby closes or a join by name starts, so a list the menu dropped with a session is not shown again after it;
+  `CoopMenuSteam_OpenNetPresence` sets the Open Net lobby data keys until every one took. After them:
+  `coop_menu_test sim` PASS 59 scenarios (`steam_public_games` added a pending list dropped by an opening session
+  and a fresh list after it), `menu_test.py --only game_steam` 1/1 passed (2.1 s), `coop_steam_test list --library
+  <dll>` printed the three `list: OK` lines.
+
+Derived:
+- The list is one unfiltered `RequestLobbyList` (Steam has no OR filter) and keeps the `starship=coop` and
+  `starship=opennet` lobbies; `CoopMenuSteam_OpenNetPresence` sets `hostname`, `players` (`n/4`) and `version` on the
+  Open Net lobby. `CoopMenu_Tick` polls the list while idle. A `FindByName` search cancels a pending list wait and the
+  list waits while the name search waits.
+
+Guess:
+- A live player count or version between searches would need `RequestLobbyData` and `LobbyDataUpdate_t`, which this
+  codebase does not bind; the list shows the search snapshot.
+
+Unknown:
+- Two real Steam accounts on two PCs with this list (Steam's own full-lobby filter, the list on another account);
+  Linux.
+
+### 2026-12-23, Join a Steam game by the host's Steam name
+
+Observed:
+- Steamworks has no lookup from a Steam persona name to a Steam ID: the flat matchmaking exports in the SDK 1.65
+  `steam_api64.dll` (checked from the binary: `SteamAPI_ISteamMatchmaking_RequestLobbyList`,
+  `AddRequestLobbyListStringFilter`, `AddRequestLobbyListDistanceFilter`, `AddRequestLobbyListResultCountFilter`,
+  `GetLobbyByIndex`, `GetLobbyOwner`, `GetLobbyData`; `LobbyMatchList_t` callback 500+10 is `{ uint32
+  m_nLobbiesMatching; }`). A name join therefore goes through the public lobby list: `steam_backend_flat.c` creates
+  the host lobby as `k_ELobbyTypePublic` (2) and sets lobby data `starship=coop` and `hostname=<own persona name, 64
+  bytes at most>` in `Flat_GotLobbyCreated`; `CoopSteamFlat_FindByName` filters by `starship=coop`, worldwide, 50
+  results, matches `hostname` ASCII case-insensitively, prefers a lobby whose `players` data is not full, joins it
+  and returns the owner from `LobbyPump`.
+- On real Steam (this PC, SDK 1.65 `steam_api64.dll`, app 480): `coop_steam_test find --library <dll>` printed
+  `lobby: OK <id>`, `find: OK owner <id> name MiruSenpai lobby <id>` (owner = this account, lobby ID = the host's).
+  `--name mirusenpai` and `--name "  MiruSenpai  "` also found it and returned the host name as Steam stores it;
+  `--name NobodyHere` printed `find: ERROR no Steam game was found under the host name NobodyHere. Check the name, and
+  that the host clicked Host on Steam` after 5 s.
+- A lobby made a moment ago is not in Steam's list at once: the first version of `find` asked once, right after
+  `Lobby_Wait`, and the list held 0 matching lobbies; with a 3 s wait before the search it held 1. `Flat_FindAnswer`
+  now asks again every 500 ms for 5 s (`LOBBY_FIND_WAIT_MS`, `LOBBY_FIND_RETRY_MS`) when the list has no match, then
+  fails as no game under that name; no answer at all fails after 8 s (`LOBBY_SEARCH_TIMEOUT_MS`). With the retry,
+  `find` passed without any wait.
+- Audit fixes: `CoopSteamFlat_FindByName` with another name than the search on its way starts again with the new
+  name (a join already on its way reports 2); `Flat_GotLobbyCreated`, `Flat_GotJoinRequested` and `LobbyCreate` end
+  or refuse a lookup or join that would collide; the Open Net presence lobby is marked `starship=opennet`
+  (`CoopMenuSteam_OpenNetPresence`) so a name join does not pick an Open Net room. Real Steam `find` (wrong name
+  `NobodyHere` first, right name 600 ms later) printed `find: OK owner <id> name MiruSenpai lobby <id>`;
+  `coop_menu_test sim` PASS 58 scenarios with a corrected-name click in `steam_find`. `#include <ctype.h>` added to
+  `steam_backend_flat.c` for `tolower`.
+- `menu.c`: `CoopMenu_JoinSteam(m, hostText, nowMs)` takes a 17-digit Steam ID (direct join, `Menu_JoinSteamHost`)
+  or a Steam name (trimmed of spaces and tabs, 1 to 64 bytes, no control character, `SteamName_Read`), which goes to
+  the backend's optional `steamFindHost` on the click and each idle tick (`Menu_SteamFind`; status "Looking for
+  <name> on Steam..."; friend-request polling held back while pending; pending dropped by Host/Join/Leave calls).
+  `CoopMenuSteam_FindHost` (`menu_steam.c`) opens the idle Steam connection as the other Steam calls do and passes
+  the name to `CoopSteamFlat_FindByName`; a Steam that cannot open is reported with `CoopMenu_SteamInfoText`.
+- Steam tab (`menu_window.cpp`): field `steam-host-name` ("Host's Steam name", buffer `sSteamHostName`,
+  `COOP_MENU_STEAM_NAME_SIZE`, no decimal filter) and button "Join with Steam name" (`join-steam`); Copy Steam ID
+  and Copy invite tooltips mention the name field and the ID fallback.
+- `coop_menu_test sim`: PASS 58 scenarios (new `steam_find`; `steam_bad_input` covers blank, too long and control
+  character names and a 17-digit ID still joining). `menu_test.py --only game_steam --no-build`: 1/1 passed (2.0 s);
+  a 65-character name cannot be typed in the window (the buffer holds 64), so the window scenario checks an empty
+  name and spaces only instead; a spaces-only name is refused with "Enter the host's Steam name.".
+
+Derived:
+- Joining by name needs the host on the same Steam app ID (480 unless `gCoopSteamAppId` or a Steam launch says
+  otherwise): the lobby list is per app.
+- Public Steam lobbies are now visible to anyone using the same app, not only friends; they carry no secret (the
+  host's Steam name, player count, version and the owner Steam ID, which Steam's lobby list shows anyway). Friends'
+  Invite friends/Join game and `+connect_lobby` are unchanged; Open Net public rooms use the same public lobby type.
+- A wrong name takes about 5 s to report "no Steam game was found under the host name ..."; a lobby the host made
+  less than a second ago is found on a retry instead of failing.
+
+Unknown:
+- Two real Steam accounts on two PCs; a successful join by name clicked in the real window with a Steam library on
+  this PC; Steam's lobby list propagation time on another network; Linux.
+
+### 2026-12-22, Ship picker follow-ups: previews, damage cues, seat 2, all ships on screen
+
+Observed:
+- Damage cues: `CoopShipModel_DamageCue(flashEnabled, leftTimer, rightTimer, leftBroken, rightBroken, rgba[4])`
+  (`src/port/coop/game/ship_model.c`) gives red (255,0,0,255) for an odd wing flash timer at or below 1000, blue
+  (32,32,255,255) for an odd timer above 1000, red wins, a steady dark red (176,48,48,255) for a broken wing with no
+  flash, and no tint otherwise (`flashEnabled` false skips the flashes). In the model branch of
+  `Display_ArwingWingsFor` (`src/engine/fox_display.c`), a true cue runs `RCP_SetupDL(&gMasterDisp, SETUPDL_34)`,
+  `Display_SetCullingMode()` and `gDPSetPrimColor` before the model list, as the Arwing wing limbs do.
+- Previews: `ship_model.c` holds a 13 x 9 top-view picture of each model 1 to 8 (`sPreview[9][9]`, `sPreviewRgb[9][4][3]`)
+  generated from `ship_swap.compile_swap(..., report_only=True)` triangles and exposes
+  `CoopShipModelPreview_Rgb(model, x, y, rgb)`. In `lobby_rml.cpp`, a non-Arwing model fills the ship-model row
+  (`AppendModelPreview`, 4 x 4 px blocks, 52 x 36, inline RGB; classes `ship-model preview`, 36 px) and the ship
+  color row becomes `compact` (8 px plain); the Arwing keeps `AppendShipPreview` in the 36 px `ship` row and a plain
+  model row. `menu_window.cpp` `DrawShipModelPreview`/`DrawPlayerShipPreview` draw the same picture (2 px cells) for
+  every Team preview line.
+- Seat 2 and text: `lobby.h/.c` `COOP_LOBBY_ROW_SHIP_MODEL2` (`P2 SHIP: <NAME>`) after the seat 0 row (`P1 SHIP:` in
+  a pair, else `SHIP:`) when `showChoices2`; `shipModel2` cycles through `CoopMenu_SetSeatShipModel(menu, 1, model)`;
+  `#content.pair` gives players 9 px lines and zero bottom margins on `#players`, `#rules`, `#rows`. `menu.c`
+  `View_Player` (buffer 64) appends ` - <ModelName>` for a non-Arwing model; `DrawTeamPreview` appends ` - <ModelName>`
+  at line end; `ship-mod-note` in `DrawShipScheme` and `account-model-note` in `DrawAccount`.
+- Tests on the mirror (Release): `coop_lobby_rml_test` link first failed (`CoopShipModelPreview_Rgb` unresolved)
+  until `ship_model.c` went into its target in `tools/coop/menutest/CMakeLists.txt`; then PASS. `coop_menu_test sim`
+  PASS 57 scenarios: the preview fill bound was lowered from 20 to 12 filled cells (Attacker 1 has 15, Wolfen 19),
+  and the split-pair block in `ship_model_lobby` first closed the earlier host/client session (`Menus_Close`) before
+  its own `Menus_Init` (else `Sim_Reset` reported "the last scenario left a transport open"). `menu_test.py --only
+  game_ship_model --no-build` 1/1 (39.7 s): four rounds, equal hashes on 1779, 1714, 1713 and 1713 frames; with the
+  ready check on the host line ends `, ready`, so the `player1` pattern takes an optional `, ready`.
+  `game_profiles_presets` 1/1.
+- Drawn windowed check (own run folders, removed after): eight solo host Corneria runs, windowed Release
+  1024 x 768, drawing on (`SF64_COOP_TEST_NO_DRAW=0`, `SF64_COOP_TEST_SPEED=1`), `gCoopShip1` set to
+  `0,0,0,0,0,0,0,0,<id>` for ids 1 to 8, the Co-op window closed after the level started; traces showed
+  `models=0:<id>` and `PrintWindow` pictures at two times were viewed: every ship drawn at the player's spot in place
+  of the Arwing, in level flight, at a size close to the Arwing in a model 0 reference run; no placement change was
+  needed. A windowed host-and-client lobby (host Gold Wolfen, client Azure Venom Fighter 2): the title lobby shows
+  the ship picture in the `SHIP:` row and a compact `SHIP COLOR:` row, lines `P1 YOU HOST: FOX - WLF - GLD READY`
+  and `P2: NONE-VF2-AZR-32MS NOT READY` (Rml lobby); the Co-op window shows Team preview pictures, `P1 Fox - Gold -
+  Wolfen`, `P2 no character - Azure - Venom Fighter 2`, `ship-model-note`, `ship-mod-note`; the client window shows
+  the same for its seat.
+- Audit pass fixes: the split-pair lobby keeps 10 px player lines (the 9 px override clipped the bottom row of a
+  10 x 10 picture); `#content.pair` takes its 8 px from the block gaps and from rules and message line heights
+  (9 to 8 px) instead. `Display_ArwingWingsOverrideLimbDraw` now calls `CoopShipModel_DamageCue` for its four wing
+  flash blocks (0 for the other wing's timer); the `dmgEffect == 0` gate in `fox_display.c` applies only to the limb
+  base setup, not to the wing flash, and the model branch's `flashEnabled` matches it. Corrected the "Rear-view"
+  comment in `ship_model.c` and a tools README claim about per-model checks in `coop_lobby_rml_test`. New RML checks:
+  switching Wolfen to Venom Fighter 2 rebuilds the picture and its pixels, a mouse click on the `P2 SHIP` row calls
+  the row action, a 10 x 10 player picture is not clipped in the pair layout. Re-run after the fixes:
+  `coop_lobby_rml_test` PASS; `coop_menu_test sim` PASS 57 scenarios; `game_ship_model` 1/1 (40.0 s, equal hashes on
+  1795, 1722, 1722 and 1706 frames).
+
+Derived:
+- At the table scale and offset the ships read close to the Arwing's footprint from the chase camera; the placement
+  values copied from `ship_swap.py` fit the player ship draw without changes.
+- Venom Fighter 1 looks like a thin dark wing edge from behind; its top-view picture is a flat arrowhead, which fits
+  its shape. Its vertical placement was not judged beyond that.
+
+Unknown:
+- How the red, blue and broken-wing tints look on screen (only the helper table and the `flash=` trace are checked);
+  the split-pair `P2 SHIP` row and `pair` layout in a live window (headless layout test only); the `account-model-note`
+  on screen (text check only); two PCs, Linux, hand-play.
+
+### 2026-12-22, Synced lobby ship picker: the game's own ships (protocol 26)
+
+Observed:
+- Protocol: `COOP_PROTOCOL_VERSION` is 26 (`src/port/coop/net/protocol.h`). `SESSION_SHIP` 0x001C now carries a u8
+  ship model per seat: client choice 10 bytes (player, scheme, accent, model, 3+3 RGB), host list 36 bytes (4 schemes,
+  4 accents, 4 models, then 4 x 6 RGB bytes; `COOP_SESSION_SHIP_ONE_SIZE`/`COOP_SESSION_SHIP_LIST_SIZE` in
+  `session.h`, 36 = `COOP_SESSION_PLAYERS * 9`). `CoopSessionShips.model[4]` is display only and not in the state hash
+  or lockstep.
+- Model table: `src/port/coop/game/ship_model.h/.c` lists 9 ships (0 Arwing, 1 Wolfen, 2 Upgraded Wolfen, 3 Venom
+  Fighter 1, 4 Venom Fighter 2, 5 Attacker 1, 6 Bill's ship, 7 Katt's ship, 8 Versus Arwing) with name, asset, scale and
+  offset. Names, assets and numbers equal `SHIPS` in `tools/coop/ship_swap.py`.
+- Saving: `gCoopShip1`/`gCoopShip2` and profile seat text are `scheme,accent,r,g,b,ar,ag,ab,model`; old 8-value text
+  and unknown models load as the Arwing. Account profiles have no model field (`Account_BuildProfile`/
+  `Account_ApplyProfile` in `menu_window.cpp` keep the local model).
+- Drawing: `Display_ArwingWingsFor(player, arwing)` in `src/engine/fox_display.c` draws the chosen ship's display
+  list at the table's scale and offset in player ship space and skips the Arwing skeleton, wings, guns, face, canopy
+  and ship paint; `Display_ArwingWings` (team Arwings, title, map, ending) keeps the upstream Arwing. The outer
+  `Display_Player_Update` damage display list stays, so the hit flash covers the chosen model.
+- Tests on the mirror (Release): `coop_menu_test sim` PASS 57 scenarios; `coop_lobby_rml_test` PASS;
+  `coop_session_test sim` exit 0 with the extended `ships` script (run after step 2; session code unchanged since);
+  `menu_test.py --only game_profiles_presets --no-build` 1/1 (12.1 s); `menu_test.py --only game_ship_model
+  --no-build` 1/1 (51.6 s): four two-game rounds (1,7), (2,3), (4,5), (6,8), all ids 1 to 8 drawn in both view traces,
+  no `ships=` with a model, the host's Gold not painted on the Wolfen, the hit flash covered the Wolfen, equal hashes
+  on 1790, 1740, 1719 and 1738 frames.
+
+Derived:
+- The chosen ship uses the game's own display list unchanged; placement comes from the same scale and offset values
+  the local swap mod bakes into vertices. The Arwing body pose (+Z nose, +Y up) is the space the table values fit.
+- Because the model draw replaces the whole Arwing draw branch, the ship color accent paint calls are never reached
+  for a chosen model; `ships=` stays `-` for it.
+
+Unknown:
+- How the eight ships look on screen at their table placement (scale/offset not checked by eye); hit flash pixels
+  over a chosen model (only trace `flash=` and shields checked); team Arwings or wingmen with a chosen model; the
+  split-screen second-seat combo and an old account profile in the real window; two PCs, Linux, hand-play.
+
+### 2026-12-22, Ship swap mod: enemy ship and boss slots
+
+Observed:
+- Unit test (mirror): `python -I tools/coop/ship_swap_test.py`: `ship_swap_test: OK (517 checks)` (344 before this
+  change). On a made-up archive, each of the 12 new slots (enemy ships `venom-fighter`, `venom-fighter2`,
+  `venom-fighter3`, `attacker`, `attacker2`, `attacker3`, `starwolf`, `starwolf-upgraded`; bosses `boss-crusher`,
+  `boss-katina-base`, `boss-fortuna-base`, `boss-bolse-base`): the model's list takes the slot's body entry (the
+  marker names that entry), the slot's emptied lists hold a marker and an end only, the vertices stay in the slot's
+  own coordinates (no Arwing pose), `--auto-fit` fits the slot's box and moves the vertices to that scale and
+  offset, `--list` prints each slot and its display list, `--info` prints the entry count (5, or 6 when a list is
+  emptied) and the title; a missing body list and `--ship` with an enemy slot each exit 2.
+- Real archive (`build/x64/sf64.o2r`, 15898 entries; temp folder outside the repo): `--model pyramid.obj --auto-fit`
+  for each of the 12 slots, all 12 OK (0 failures). Each mod archive held the slot's body entry (marker naming the
+  entry, 6 triangles), the model's vertex list under the slot's `shipswap_` prefix (5 vertices at the fit scale and
+  offset), the model's texture, and each emptied list as marker and end only (Katina `aKaFLBaseDestroyedDL`,
+  Fortuna `aFoBaseDL1`, Bolse `D_BO_600BF30`). `--info` printed the entry count and the placement line for each.
+- Drawn runs: the checker model was a pyramid OBJ with an MTL and a 32x32 PNG of magenta and green squares, built
+  with `--model checker.obj --auto-fit`; the mod went to `build/x64/Release/mods/ship-swap.o2r` (the log read and
+  added it), was removed after each run, and `PrintWindow` pictures of the game window were viewed. Where the
+  scripted pilot was needed (`SF64_COOP_LOCKSTEP_PILOT=1`), the run folder's `starship.cfg.json` had
+  `gOpenMenuBar=1`, `gCoopDebugPlayerCount=2` and `gInvincible=1`: with the pilot flag alone in a single-player level
+  the pilot did not fly (`CoopPlayers_IsCoop()` is false); with them the lockstep report read `start`, the pilot log
+  had lines, Area 6 reached the Gorgon (`boss id=302` at frame 6420) and Fortuna logged `boss 0 id=308` at frame
+  2220; the co-op inset view is drawn.
+  - `venom-fighter`: Corneria (level 0), 16 s and 21 s: a formation of checker pyramids where the Venom Fighters
+    were.
+  - `attacker`: Meteo (level 1), 14.5 s: a checker pyramid right of the green target box.
+  - `attacker2`: Meteo, 19.6 s: many checker pyramids around the player.
+  - `attacker3`: Meteo, pilot on, 105 s: a large checker pyramid in the centre and two more beside it.
+  - `venom-fighter2`: Venom 1 (level 6), 32 s (after the team intro at about 24 s): checker pyramids over the
+    tunnels.
+  - `venom-fighter3`: Area 6 (level 3), pilot on, 106 s: the Venom Fighter 3 formation around the planet drawn as
+    checkered pyramids (dark purple and green in the level's light; close views show the checker squares), also at
+    100 s, 118 s and 142 s. The brown diamond-patterned ships of Area 6 stay as they are.
+  - `starwolf`: Fortuna (level 14), pilot on, 100 s: three checker pyramids in formation (with Wolf's radio line),
+    105 s: a checker pyramid right of the centre.
+  - `starwolf-upgraded`: Venom 2 (level 19), pilot on, 8 to 14 s: four checker pyramids with engine glows where
+    Star Wolf's upgraded ships are.
+  - `boss-crusher`: Meteo, pilot on, 128.7 to 132.7 s (boss intro line): a giant red and green checker pyramid in
+    the background in place of the Meteo Crusher.
+  - `boss-katina-base`: Katina (level 16), pilot on, 10 to 20 s: a large brown angular shape at the top; 29 to 34 s:
+    giant green and magenta checker faces fill the view as the camera passes the pyramid.
+  - `boss-fortuna-base`: Fortuna, pilot on, 17 to 29 s: giant purple and green checker faces around the player
+    where the base is drawn from the start of the level.
+  - `boss-bolse-base`: Bolse (level 17), pilot on, 8.7 s: a giant red checker surface at the top right; 10.1 s:
+    large red and green checkered faces at the left.
+
+Derived:
+- All eight enemy ship slots and all four boss slots draw the model in place of the slot's body in the game, and
+  the model keeps the slot's own coordinates; `--auto-fit` gives it the size of the slot's box (the boss faces are
+  the fitted model at the base's size).
+- Area 6's brown diamond-patterned ships are the skeleton enemy (`aKillerBeeSkel`), so the `venom-fighter3` slot
+  does not change them; it changes the `aVenomFighter3DL` formation.
+- In a single-player level the lockstep pilot needs `gCoopDebugPlayerCount=2` to fly; with it the runs reach the
+  level bosses.
+- The emptied lists are confirmed in the built archives only (marker and end).
+
+Unknown:
+- Bosses drawn by a skeleton (Granga, the Attack Carrier, Shogun, Bacoon, Sarumarine, Mechbeth, Goras, Spyborg,
+  Gorgon, Vulcain, Saucerer, Golemech and Andross) have no slot and were not changed or checked.
+- The emptied lists in a drawn game (the Katina base after it is destroyed, the Fortuna base core list, the Bolse
+  pieces); the Katina scenery entry `OBJ_SCENERY_KA_FLBASE` (the same list as the base body) in other views; other
+  levels and camera views; split screen; online co-op; cockpit view; shadow; the owner's installed game with the
+  mod; Linux; hand play.
+
+### 2026-12-22, Ship swap mod: OBJ/glTF files, PNG textures, XML elements and other slots
+
+Observed:
+- On Windows `Ship::Context::GetAppDirectoryPath()` returns "." (`libultraship/src/Context.cpp` lines 469-499: no
+  `SHIP_HOME`, no `NON_PORTABLE`) and `GameEngine::GetGameFolder()` then returns `GetAppBundlePath()`, the folder of
+  `Starship.exe` (`src/port/Engine.cpp` lines 301-307 and 446-457). The mods folder is therefore
+  `build/x64/Release/mods`, not `<cwd>/mods`: with the mod only in the run folder's `mods/` the log named just
+  `sf64.o2r` and `starship.o2r` and the ship drew as before; with the mod in `build/x64/Release/mods/ship-swap.o2r`
+  the log read and added that file and the mod showed. `sf64.o2r` and `starship.o2r` are found in the run folder
+  (cwd) by `LocateFileAcrossAppDirs`.
+- OTEX version 1 texture (`TextureFactory.cpp`, `interpreter.cpp` ImportTextureImg): version at 0x40, then width,
+  height, flags (2 = `TEX_FLAG_LOAD_AS_IMG`), HByteScale and VPixelScale (1.0), size, then the RGBA32 pixels at
+  0x5C. A 32x32 texture entry is 4188 bytes.
+- Real archive (`build/x64/sf64.o2r`) builds. `--model ship.obj --auto-fit` (test OBJ, MTL map_Kd 32x32 PNG): 13
+  entries, 1 vertex list copied and moved, 1 textures or light sets copied, scale 1.2, offset (0.0, -31.0, -7.5),
+  body 224 bytes, 6 triangles; same counts for the .gltf and .glb forms of the model. `--slot landmaster --auto-fit`:
+  4 entries (aLandmasterModelDL, aLandmasterCanonDL, moved vertex list, texture), scale 1.3, offset (0.0, -10.0,
+  -12.5). `--slot bluemarine --auto-fit`: 7 entries, scale 0.475, offset (0.0, -16.25, -13.25). `--slot wingmen
+  --auto-fit`: 4 entries (aBillShipDL, aKattShipDL, moved vertex list, texture), scale 1.57, offset (0.0, -47.1,
+  -17.2); each wingman list's marker names its own entry.
+- Drawn runs (1024x768, `SF64_COOP_TEST_NO_DRAW=0`, `SF64_COOP_TEST_SPEED=1`, `SF64_COOP_TEST_START_SKIP_INTRO=1`,
+  mod in `build/x64/Release/mods/ship-swap.o2r`, own run folder; log 6 lines with the mod archive read and added,
+  no error or warning line, process alive at the end):
+  - Corneria (level 0), OBJ mod, Arwing slot: at 10 s the player's ship is the pyramid with the PNG checker texture
+    at the left of the screen; at 16 s and 22 s the pyramid fills the top right as the camera comes close (the Arwing
+    wings and guns are gone).
+  - Macbeth (level 11), Landmaster mod: at 10 s the Landmaster is the textured pyramid on the ground; the cannon is
+    gone; at 16 s it is drawn red (hit flash).
+  - Aquas (level 13), Blue Marine mod: at 10 s the Blue Marine is the textured pyramid in the middle of the screen;
+    the fins are gone; at 16 s the same with a laser sprite.
+  - Title screen (no start level): at 8 s the STARFOX logo over the star field; no ship is drawn.
+  - Corneria with `SF64_COOP_LOCKSTEP_ITEM=60:0:0:1` and `SF64_COOP_LOCKSTEP_REPORT=<temp file>`: at 12 s the
+    pyramid is drawn after the wings are broken.
+  - Katina (level 16), wingmen mod: Bill's radio message appears at 20-22 s and the player's Arwing draws as before
+    (the wingmen slot does not touch it); Bill's ship was not in view in the 14, 22, 26, 30, 36 and 44 s pictures.
+
+Derived:
+- A PNG written as an OTEX version 1 RGBA32 texture with `TEX_FLAG_LOAD_AS_IMG` and bound with the F3DEX tile
+  commands (`0x20` texture hash, set tile, load block, set tile size) draws its picture in the game.
+- An OBJ/glTF/GLB mesh with the longest side 100 units and u,v turned into 5-bit s,t draws at the Arwing, Landmaster
+  and Blue Marine slots; the slot's emptied lists (cannon, fins) stop drawing.
+- On Windows the mods folder is next to `Starship.exe`; cwd only picks `sf64.o2r` and `starship.o2r`.
+
+Unknown:
+- Wingmen slot drawn in the game (Bill's ship not in view); glTF and GLB in a game run (only the OBJ file was run;
+  all three share the mesh and PNG code); split screen, online co-op, cockpit view and shadow; the owner's installed
+  game with a mod; Linux.
+
+### 2026-12-22, Ship swap mod: XML display lists and vertex lists (file-path resources)
+
+Observed:
+- The game reads an entry whose first byte is `<` as XML text (`ResourceLoader::ReadResourceInitDataLegacy`): type from
+  the root element name, Version from the root's `Version` attribute (0 when absent), format XML, IsCustom true.
+  `src/port/Engine.cpp` lines 251-258 register XML factories for `DisplayList` version 0 and `Vertex` version 0
+  (`ResourceFactoryXMLDisplayListV0`, `ResourceFactoryXMLVertexV0` in `DisplayListFactory.cpp` / `VertexFactory.cpp`).
+- An XML display list (`DisplayListFactory.cpp` lines 211-1156) names resources by file path: `LoadVertices Path=
+  Count= VertexBufferIndex= VertexOffset=` (G_VTX_OTR_FILEPATH 0x24, two 8-byte commands: count in w0 of the second,
+  buffer index in w1 bits 16..31, vertex offset in w1 bits 0..15 in vertices; interpreter
+  `gfx_vtx_otr_filepath_handler_custom`), `SetTextureImage Path=` (0x25, `LoadResourceProcess`), `CallDisplayList
+  Path=` (0x27, G_DL_PUSH), `JumpToDisplayList Path=` (0x27, NOPUSH), `Matrix Path= Param=` (0x29, one flag per
+  element: G_MTX_PUSH/NOPUSH/LOAD/MUL/MODELVIEW/PROJECTION; a Path of `>0x...` is a segmented address); triangles
+  `Triangle1`/`Triangles2` (V00..V12); no pop element. Paths are loaded by name (`ResourceGetDataByName`), which
+  strips a `__OTR__` prefix (`ResourceManager::LoadResourceProcess`). An XML vertex list is `<Vertex Version="0">` with
+  `<Vtx X= Y= Z= S= T= R= G= B= A=/>` elements (flag 0). In an archive, later-added archives (the mod) win a name.
+- A binary display list cannot hold a path: the file-path opcodes carry a `char*` pointer (the XML reader mallocs the
+  string into `dl->Strings`), Torch's binary exporter writes hash ops only, and the mirror's and owner's `sf64.o2r`
+  have no XML or `.meta` entries.
+- A test XML model (pyramid of 5 vertices, 6 Triangle1, an XML sub-list loaded at VertexOffset 1, a binary matrix
+  translate y+8 by Path, the sf64.o2r texture `ast_arwing/aArwingLifeIconTex` by Path) on the mirror's
+  `build/x64/sf64.o2r`: `--info` printed 13 entries, 2 display lists, 1 vertex list (5 vertices), box x -40.0..40.0,
+  y -12.0..38.0, z -40.0..40.0, placement scale 1, offset (0.0, 0.0, 0.0), the texture in sf64.o2r, limbs hidden
+  1, 2, 4, 5, 6, 8, 12, 13; `--auto-fit` gave scale 1.2, offset (0.0, -10.6, 4.5), 0 textures copied. The mod's
+  `ast_arwing/aAwBodyDL` is XML text starting `<DisplayList Version="0"`, its Matrix removed, its LoadVertices and
+  CallDisplayList paths renamed to `ast_arwing/shipswap_demo_ship_vtx` and `ast_arwing/shipswap_demo_sub_dl`; the sub
+  list is XML text with an EndDisplayList added; the moved vertex list is a binary OVTX entry. The `--preview` PNG
+  (776 x 354) shows the pyramid inside the Arwing body box.
+- Drawn windowed Corneria run with that mod (`build/x64/Release/mods/ship-swap.o2r`, 1024x768, `SF64_COOP_TEST_NO_DRAW=0`,
+  `SF64_COOP_TEST_SPEED=1`, `SF64_COOP_TEST_START_LEVEL=0`, `SF64_COOP_TEST_START_SKIP_INTRO=1`, own run folder) ran 42
+  s and was still up at capture; the log shows the archive read and added and has no error or warning line. A
+  screenshot at 14 s shows the player's ship at the bottom of the screen as the textured pyramid (Arwing life-icon
+  texture on its faces, no Arwing wings or guns); at 30 s and 42 s the ship was not in view.
+
+Derived:
+- A model in the mod format can hold XML display lists and XML vertex lists as the game reads them: a path in an XML
+  list resolves to the model archive first, then to `sf64.o2r`; the XML list is kept as XML in the mod (paths renamed
+  to the moved vertex list and copied sub-list, Matrix elements removed as the walk applies them, EndDisplayList added
+  when missing, any `__OTR__` prefix resolved for the lookup) and XML vertex lists are written as binary vertex
+  lists. A binary list calling an XML list (or using an XML vertex list) works the same way.
+
+Unknown:
+- Other modelers' XML exports with elements the tool does not act on (they are copied as they are); XML lights
+  (`LightColor` only); a damaged wing, title screen, split screen, online co-op and wingmen; the owner's game with a
+  mod; Linux.
+
+### 2026-12-22, Ship swap mod: triangles and the `--preview` PNG
+
+Observed:
+- Triangle commands in a binary F3DEX display list (microcode byte 0x02 at 0x40): 0xBF is `G_TRI1` (`G_IMMFIRST - 0`,
+  one triangle) and 0xB1 is `G_TRI2` (`G_IMMFIRST - 14`, two triangles). The interpreter's `gfx_tri1_handler_f3dex`
+  and `gfx_tri2_handler_f3dex` read the vertex buffer offsets from w1 (TRI1: bits 1..7, 9..15, 17..23; TRI2: the same
+  bits of w0 for the first triangle and of w1 for the second), each divided by 2 into a vertex buffer slot.
+  `gfx_vtx_hash_handler_custom` loads `n = (w0 >> 12) & 0xFF` vertices at slot `v0 = ((w0 >> 1) & 0x7F) - n` from the
+  hash resource plus the byte offset w1. In the mirror's `sf64.o2r`, Katt's ship list has 22 TRI2 and 2 TRI1
+  commands over 32-vertex lists (offsets 0..62, so slot = offset / 2); the Arwing body list has 32 TRI2, Star Wolf's
+  list 47.
+- `--preview FILE` on the mirror's `sf64.o2r` gave PNGs of 776 x 354 pixels: left panel `SIDE: Z RIGHT, Y UP`, right
+  panel `TOP: Z RIGHT, X DOWN`, both at the same scale; the green rectangle is the Arwing body box (`ARWING_BOX`,
+  from the body list's own vertices), blue is the placed model with its triangles filled. Viewed `--ship starwolf`,
+  `--ship katt` and the Katt-based test model with `--auto-fit`: the Wolfen sits inside the box in both views (wings
+  out to the box width, nose to the right), and the test model's matrix-turned part tilts out of the box as its box
+  says. The same `--ship katt --preview` on the owner's installed `sf64.o2r` (read-only) gave a 776 x 354 PNG with the
+  same model and box pixel counts, 18 entries.
+
+Derived:
+- The preview works in ship space (x right, y up, z forward), the space `--scale`, `--offset` and `--auto-fit` use,
+  before the tool bakes the Arwing body pose into the vertices. A vertex load fills vertex buffer slots; a triangle
+  is drawn only when all three of its slots were loaded and the index is inside that list. A model without triangles
+  draws its vertices as dots. The PNG is written with the standard library only (zlib for the compressed image data,
+  CRC-32 per chunk), 8-bit RGB with filter 0.
+
+Unknown:
+- How a model's triangles, textures and lighting look in game (the preview is a flat silhouette; back faces and the Z
+  buffer do not matter for it). No game run was done for this change.
+- Whether 0x26 `G_TRI1_OTR` (the F3DEX2 triangle command) appears in models made for other targets; the preview does
+  not read it.
+
+### 2026-12-22, Ship swap mod: called display lists, matrices, `--auto-fit` and `--info`
+
+Observed:
+- In a binary display list (F3DEX, microcode byte 0x02 at 0x40), 0x36 `G_MTX_OTR` and 0x31 `G_DL_OTR_HASH` carry their
+  flags in w0 bits 16 to 23 (F3DEX `gbi.h`: matrix PROJECTION 0x01, LOAD 0x02, PUSH 0x04; call NOPUSH 0x01). The
+  interpreter reads the same bits (`libultraship/src/graphic/Fast3D/interpreter.cpp`, the `GfxSpMatrix` and `GfxSpDl`
+  handlers). F3DEX `G_POPMTX` is 0xBD (one 8-byte command) and `G_NOOP` is 0xC0. Matrix resources (type `OMTX`
+  0x4F4D5458) are read as 16 floats: the repo's CMake defines `GBI_FLOATS=1`, so the renderer reads a matrix as 64
+  bytes of float after the 0x40 header. The mirror's and the owner's `sf64.o2r` have no matrix resource and no list
+  with a 0x31 or 0x36 command.
+- The Arwing body list's own vertices, in ship space (x right, y up, z forward), span x -48..48 (96 wide), y -14..24
+  and z -62..71 (133 long); centre (0, 5, 4.5).
+- A test model built from Katt's ship in the mirror's `build/x64/sf64.o2r`: `myship/body_dl` is Katt's list with a
+  call to `myship/part_dl` in front of Katt's commands; `myship/part_dl` pushes and loads `myship/rot` (90 degrees
+  about Y and a translate of (30, 5, -10)), draws a copy of Katt's 32-vertex list as `myship/part_vtx`, and pops.
+  On the mirror's `build/x64/sf64.o2r`, `--info` printed: 20 entries, 2 display lists, 8 vertex lists (150 vertices),
+  box x -50.0..100.0, y -39.0..44.0, z -80.0..70.0, placement scale 1, offset (0.0, 0.0, 0.0), the 5 textures in
+  `sf64.o2r`, limbs hidden 1, 2, 4, 5, 6, 8, 12, 13; nothing was written. The same command against the owner's
+  installed `sf64.o2r` (read-only, temp output) printed the same lines, and `--ship katt --info` printed 18 entries,
+  7 vertex lists (118 vertices) and placement scale 0.95, offset (0.0, 3.0, 6.0).
+- With `--auto-fit` those values became scale 0.64, offset (-16.0, 3.4, 7.7): width 150 gives 96/150 = 0.64, length
+  150 gives 133/150 = 0.8867, the smaller wins; offset = centre - 0.64 * (25, 2.5, -5). In the built archive the
+  body's call hash and the copied list's marker are the CRC-64 of `ast_arwing/shipswap_myship_part_dl`, the copied
+  list's vertex hash is the CRC-64 of `ast_arwing/shipswap_myship_part_vtx`, the matrix command is two `0xC0000000`
+  words and the pop one, the matrix entry is not copied, the part vertex list equals `moved_vertices` with the matrix
+  and the scale and offset, and the body vertex lists equal `moved_vertices` with the identity matrix.
+- Drawn windowed Corneria run with that auto-fit mod (`build/x64/Release/mods/ship-swap.o2r`, 1024x768,
+  `SF64_COOP_TEST_NO_DRAW=0`, `SF64_COOP_TEST_START_LEVEL=0`): the log shows the archive read and added; a
+  `PrintWindow` screenshot shows Katt's pink ship at the ship position with the matrix-turned part on its back; no
+  crash.
+
+Derived:
+- Walking the list in draw order with a matrix stack (push copies, pop drops, LOAD replaces, MUL makes `m * top` for
+  row vectors) gives each vertex load the matrix in effect; a vertex list used with the same matrix at several loads
+  is copied once, and each call of a model's display list is copied once (the second copy gets `_2`). The copied
+  list's own push is left in place as far as the pop in its caller is concerned, since both are replaced by no-ops
+  after the walk. `--auto-fit` lives in the same ship space as `--scale` and `--offset`: scale = min(96/width,
+  133/length) rounded to 4 places, offset = centre - scale * model centre rounded to 2 places; a model with no width
+  or no length is refused.
+- A model matrix applies to the vertex before the scale and offset and before the Arwing body pose. A matrix entry
+  must be 128 bytes with its header (16 float32, the build's format); a shorter or fixed-point one is refused.
+- Calls to lists of `sf64.o2r` cannot be moved, so they are left alone only when the matrix at the call is the
+  identity; under a matrix they are refused.
+
+Unknown:
+- Whether models from other modelers use opcodes or shapes not seen here (branch-Z 0x35, a matrix in fixed-point
+  format, a call to a `sf64.o2r` list under a matrix).
+- How a damaged wing, a model's light set, the title screen, split screen, online co-op, wingmen, the Landmaster, the
+  Blue Marine, the cockpit view and the shadow look with a swap, and Linux.
+
+### 2026-12-22, Ship swap mod: your own model in place of the player Arwing (`--model`)
+
+Observed:
+- OTR commands in a binary display list that name a resource by hash (`libultraship/include/libultraship/libultra/gbi.h`
+  lines 161 to 176): 0x20 `G_SETTIMG_OTR_HASH` holds the CRC-64 of a texture resource, 0x42 `G_MOVEMEM_OTR` holds the
+  CRC-64 of a light set (a movemem resource); 0x31 `G_DL_OTR_HASH` (display list call), 0x36 `G_MTX_OTR` (matrix) and
+  0x35 `G_BRANCH_Z_OTR` also carry 8 more bytes. 0x24, 0x25, 0x27 and 0x29 name a vertex list, texture, display list or
+  matrix by file path instead (no hash), so a model in that form cannot be copied without its own paths.
+- `ast_allies/aKattShipDL` (from the mirror's `build/x64/sf64.o2r`) has 7 vertex commands over 7 vertex lists and 5
+  texture hashes. Repackaged under `myship/*` as a 13-entry model archive (`myship/ship_dl`, `myship/vtx_0` to `_6`,
+  `myship/tex_0` to `_4`, the DL's hashes rewritten to the new names), `--model myship.o2r --scale 0.95 --offset 0,3,6`
+  gave a 23-entry mod: the 7 moved vertex lists are byte for byte the ones `--ship katt --scale 0.95 --offset 0,3,6`
+  writes, the 5 textures are copied under `myship/tex_N`, and the same model as a folder of files gave the same archive
+  bytes. The same command against the owner's installed `sf64.o2r` (read-only, output to a temp file) also gave 23
+  entries.
+- Drawn windowed Corneria run with that mod (`build/x64/Release/mods/ship-swap.o2r`): the log shows the archive read
+  and added; two window screenshots show Katt's ship upright at the ship position (pink body, two spikes), no crash.
+
+Derived:
+- A custom model in the mod format is an archive or folder of entries named by game path; the tool uses the only
+  display list in it (or `--model-dl`), copies the textures and light sets it names from the model when they are in it
+  (others must already be in `sf64.o2r`), and moves the vertex lists it names even if a vertex list comes from
+  `sf64.o2r`. The vertex lists are moved into the Arwing model space with `--scale` (default 1.0) and `--offset`
+  (default 0,0,0) in ship space, x right, y up, z forward, as for the built-in ships.
+
+Unknown:
+- Whether other modelers' exports fit the accepted shape: nested display list calls, matrices and file path commands are
+  refused with one line, so a model built in sub-lists or with a model matrix needs those removed or flattened.
+- How a custom model's light set looks in game (the test model had texture commands only), how a damaged wing looks,
+  and the title screen, split screen, online co-op, wingmen, Landmaster and Blue Marine (not checked for any swap).
+
+### 2026-12-22, Ship swap mod: another ship in place of the player Arwing
+
+Observed:
+- The player Arwing is drawn by skeleton `ast_arwing/D_arwing_3016610` (18 limbs, order limb_0 to limb_17): `limb_0`
+  is the root at (0, 0, -62), `limb_17` is the body with `ast_arwing/aAwBodyDL`, and limbs 1, 2, 4, 5, 6, 8, 12, 13 draw
+  Flap1, Flap2, LaserGun1, Flap3, Flap4, LaserGun2, RightWing and LeftWing. `src/engine/fox_display.c`
+  `Display_ArwingWings` (lines 535 to 700) also names `aAwLeftWingBrokenDL` and `aAwRightWingBrokenDL`; `fox_play.c`
+  picks the wing animation from `wingPosition`. `aAwRightWingDL` and the like are also used by debris and team Arwings.
+- Binary resource files (as `DisplayListFactory.cpp` / `VertexFactory.cpp` write them in Torch): a 0x40 byte header,
+  type at byte 4 (display list 0x4F444C54, vertex list 0x4F565458, skeleton 0x534B454C, limb 0x4C494D42, read
+  little-endian), version at 8, `0xDEADBEEFDEADBEEF` at 12. A display list has the microcode version 2 (F3DEX) at 0x40,
+  0xFF padding to 0x48, then commands as little-endian `<w0, w1>` word pairs: expanded opcodes 0x20, 0x31, 0x32, 0x33,
+  0x35, 0x36, 0x42 take a further 8 bytes (a hash). Opcode 0x33 is the marker (`w0 = 0x33000000`,
+  `w1 = 0xBEEFBEEF`, then the CRC-64 of the game path as two words); 0x32 is a vertex load (`n = (w0 >> 12) & 0xFF`
+  vertices, first index `((w0 >> 1) & 0x7F) - n`, byte offset `w1`, then the CRC-64 of the vertex list); 0xB8 ends the
+  list. A vertex list has a `uint32` count at 0x40, then per vertex `<hhhHhhBBBB>` (x, y, z, flag, texture s, t, r, g,
+  b, a). A skeleton is a count and a CRC-64 per limb; a limb is the CRC-64 of its display list at 0x40 (0 = none) and
+  34 more bytes. CRC-64 is the one in `tools/coop/script_reader.py`.
+- The game already loads every `.otr`, `.o2r` and `.zip` under `<exe folder>/mods` after `sf64.o2r` and
+  `starship.o2r` (`src/port/Engine.cpp` lines 139 to 158), and `ArchiveManager::AddArchive` keeps the later archive for
+  a path (later wins). On Windows `GetGameFolder()` is the exe folder.
+- The Star Wolf standard ship is one list, `ast_star_wolf/aStarWolfStandardShipDL`; the mirror's `build/x64/sf64.o2r`
+  moves 8 vertex lists into it and the owner's installed `sf64.o2r` moves 10 (21 mod entries there, 19 in the mirror).
+  Two runs of the tool gave the same bytes.
+
+Derived:
+- The body limb is drawn with T(0, 0, -62) . Rx(-90) . Rz(-90) (`jointTable[1]` root rotation, `jointTable[18]` body
+  rotation), which turns an Arwing model (+X nose, +Z up) into ship space (+Z nose, +Y up). The ships in the game are
+  built nose +Z, up +Y. To put a ship under the Arwing body list, the tool bakes the inverse into each vertex:
+  `w = (x*s + ox, y*s + oy, z*s + oz + 62)` and the vertex becomes `(w.z, w.x, w.y)`. The scale and offset per ship
+  are in `SHIPS` in `tools/coop/ship_swap.py`.
+- Only the body limb keeps a display list; the wing and gun limbs get 0 (no draw), so the Arwing's own wings and guns
+  do not stick out of the new model. The broken-wing lists become a marker plus the template's end command, so a hit
+  wing draws nothing instead of an Arwing wing.
+
+Unknown:
+- How a damaged wing looks in a level with a swap (the empty list is checked as bytes only).
+- Whether the swap looks right on the title screen, in split screen and online, on the wingmen, or with the Landmaster
+  and Blue Marine; the shadow and cockpit view were not changed.
+
+### 2026-12-22, Gamepad works in a level with the Co-op window open or the menu bar pinned; Reset controller settings
+
+Observed:
+- The owner: "even my friend cant use his controller and i still cant not just splitscreen but the coop mode in
+  general". Their `starship.cfg.json` has `gControlNav = 1` (Menubar Controller Navigation) and `gOpenMenuBar = 1`
+  (the F1 menu bar pinned open), and their `imgui.ini` docks the Co-op window in the left 330 px of the main viewport
+  next to "Main Game", so it stays visible in every level. Their coop logs: `coop-log-20261222-004015-player1.txt` is
+  a solo host in Corneria level 0 (00:40:21 to 00:42:52); `coop-log-20261222-002137-player1.txt` / `-player2.txt` are
+  the online session with the friend (joined 00:22:25, Corneria 00:23:50, ping 66 to 133 ms). No gamepad was attached
+  to this PC at test time.
+- `menu_window.cpp` `UpdateElement` held `kLevelGamepadBlock` (`BlockGamepadInput`) while the Co-op window was visible
+  and `gGameState == GSTATE_PLAY`: every gamepad mapping read zero in a level with the window open, even when nobody
+  was navigating the window; keyboard and mouse kept working. A host or client who leaves the window open, or docks
+  it, had no pad for the whole level.
+- `ControlDeck::GamepadGameInputBlocked()` also returns true when `GetMenuOrMenubarVisible()` and
+  `CVAR_IMGUI_CONTROLLER_NAV` (`gControlNav`) are set: with the F1 menu bar pinned open and Menubar Controller
+  Navigation on (F1 menu, Controller; its tooltip says "CAUTION: This will disable game inputs while the menu is
+  open"), the pad was blocked in every state, single player and split screen too.
+- Both blocks are "window visible" rules; neither needs the pad to be used on the window.
+
+Derived:
+- In a level the gamepad belongs to the game (the ship, or the players in split screen). The Co-op window and the F1
+  menu bar keep the mouse and the keyboard there and never take the pad or block it: with the window closed, open,
+  left open or docked, host or client, the pad reaches the ship.
+- `menu_window.cpp`: `kLevelGamepadBlock` and the gamepad half of `SetGameInputBlocks` are removed (the block is
+  `kNavGameInputBlock` only: the window's keyboard navigation cursor is visible or a text field is active).
+  `UpdateElement` calls `Gui::SetGamepadMenuNavSuspended(gGameState == GSTATE_PLAY)` every frame and, in a level,
+  clears `ImGuiConfigFlags_NavEnableGamepad` unless it was on before the window took the flags; `NavEnableKeyboard`
+  still follows the window. Outside a level the window still takes the D-pad and A (title screen, lobby picks).
+- `libultraship`: `Gui::SetGamepadMenuNavSuspended(bool)` / `Gui::GamepadMenuNavSuspended()` hold the suspension;
+  `Gui::UpdateGamepadNavigationFlag()` is the one writer of `ImGuiConfigFlags_NavEnableGamepad` (called from Init,
+  the F1/Esc/Back toggle, the suspension, `SetCoopWindowPadNav` and the reset): it is on while `gControlNav` is on
+  with a visible menu bar outside a suspension, or while the open Co-op window outside a level wants it
+  (`Gui::SetCoopWindowPadNav(shown && !level)`, called from `UpdateElement` every frame; `Destroy` clears it).
+  `UnblockGamepadNavigation` (Input Editor) only sets it, as before. `ControlDeck::GamepadGameInputBlocked()` ignores
+  the menu bar while suspended. `BlockGamepadInput` / `UnblockGamepadInput` and the sign-bit blocker machinery are
+  removed again (no caller left).
+- `menu_window.cpp`: Settings tab button **Reset controller settings** (`controls-reset`, message `controls-message`,
+  the constant `kControlsMessage`; cleared in `Destroy`). `ResetControls` clears player 1 and player 2's mappings
+  (`ControlDeck` ports 0 and 1) and adds the defaults with `ControlDeck::AddDefaultMappingsForPort`: port 0
+  Keyboard, Mouse and SDLGamepad; port 1 SDLGamepad and Keyboard. `ControlDeck::Init` and `CoopSplitPads_Enable` use
+  the same helper. It sets `gControlNav` = 0, refreshes `UpdateGamepadNavigationFlag` and saves the config. The F1
+  menu's "Menubar Controller Navigation" tooltip (`ImguiUI.cpp`) now says "CAUTION: Outside a level this will disable
+  game inputs while the menubar is visible."
+- Tests: `game_chat` checks in the level with the Co-op windows open: the host's pad A and D-pad right reach `pad0`
+  (0x8100) and right sends `Thanks!`; the client's local pad Left reaches its routed player slot `pad1` (0x0200:
+  the trace snapshot runs after routing) and sends `SAM!: Help!`; with Tab showing the window's cursor all game input
+  is still blocked and the pad sends nothing; `host.pad("right")` / `host.pad("a")` leave the focus on
+  `chat-quick-help` and send no message in a level, while `key("right")` / `key("enter")` still move and activate.
+  `game_pad` (new): the host with `gControlNav` 1 and the menu bar open (the owner's config) presses A to `pad0`
+  0x8000 in a level with the window open; the client starts with a broken port 0 (`HasConfig` only) and `gControlNav`
+  1, clicks `controls-reset` on the title screen (message, saved `gControlNav` 0, default P0 keyboard and gamepad A
+  ids and `Port2.HasConfig` 1 in the config) and then presses A to its slot `pad1` 0x8000 with the window open in the
+  level. `game_split_pad` presses A with the window open in the split level as well as after closing it. Results:
+  see QA.md.
+
+- Found on the way (`game_split_pad` failed 5 of 5 times from 02:09 on, also on the exe built before the audit
+  edits, and had passed once at 01:49; debug prints in `CoopSplit_Tick`/`CoopSplit_Start`): the scripted menu clicks
+  run in the ImGui draw, so the split can start during the boot logo (`gGameState = 104`, `GSTATE_LOGO_WAIT`;
+  `CoopSplit_Start`'s guard `gGameState < GSTATE_TITLE` does not refuse boot states 100 and up). The 1000 ms logo
+  timer (`fox_game.c`, `GSTATE_CHECK_SAVE`) then fired in the level: `gGameState++` turned `GSTATE_PLAY` (7) into
+  `GSTATE_ENDING` (8) with `gNextGameState` 0, so the credits ran from a bad state (crash 0xc0000005) or the game
+  went back to the title and the split ended. `fox_game.c` now uses `Game_LogoWaitDone`, which adds the 1 only while
+  `gGameState == GSTATE_LOGO_WAIT`; the comments in `split.h` and `menu_game.c` are updated. With it `game_split_pad`
+  passed 3 of 3 alone and again in the 4-scenario run. The Campaign split crash in `Background_DrawStarfield` (entry
+  below, split-pad turn) may be the same race; it was not re-checked.
+
+Unknown (not checked): real gamepad hardware (none attached; the SDL virtual pad and the driver's ImGui pad keys
+stood in); the owner's docked `imgui.ini` layout itself (the tests use floating windows, which are also visible); the
+F1 menu bar's keyboard navigation with `gControlNav` 1 while the bar is open; the boot-logo timer fix in real play
+(only through the scripted driver); Linux.
+
+### 2026-12-22, One gamepad in split screen: pick which player it drives
+
+Observed:
+- The owner asked to pick whether the one gamepad in split screen drives player 1 or player 2. `split_pads.cpp` gave
+  it to port 1 only; port 1 had only SDL gamepad defaults (`CoopSplitPads_Enable`), while port 0 gets Keyboard, Mouse
+  and SDLGamepad defaults (`ControlDeck.cpp:39-44`).
+- `ControlDeck::ProcessKeyboardEvent` gave every keyboard event to all four ports (`ControlDeck.cpp:47-58`), and the
+  pressed state lives in each mapping object (`KeyboardKeyToAnyMapping::ProcessKeyboardEvent`). The default
+  `ControllerButton`/`ControllerStick::AddDefaultMappings` add nothing for `PhysicalDeviceType::Mouse`: the mouse is
+  the co-op mouse aim (`mouse_aim.cpp`), aimed at the local seat of `gCoopMouseAimSeat` (Settings, Mouse aim
+  controls).
+- So keyboard mappings on port 1 alone would make one keyboard drive both players.
+
+Derived:
+- Player 2 on the keyboard needs keyboard mappings on port 1 and keyboard events sent to one port only. A per-port
+  keyboard route in `ControlDeck` (`SetKeyboardPort`) keeps port 1's keyboard state off while port 0 has the keyboard,
+  and releases every key on every port when the route changes (no stuck keys).
+- A virtual SDL gamepad at rest (`SF64_COOP_TEST_VPAD`, `test_pad.c`) is listed by `ConnectedPhysicalDeviceManager`
+  like a real one, so a menu-driver game with that switch runs the real split pad hand-out: the player trace's
+  `pad0=`/`pad1=` showed the pad's A press on the picked player's port only, before and after a live pick change
+  (`game_split_pad`).
+- A menu-driver game that starts split screen in Campaign mode (not Boss Rush) ends with exception 0xc0000005 in
+  `Background_DrawStarfield` (`fox_bg.c:269`) in 1 to 8 seconds, on the exe before this change as well
+  (`c269b1c2...`) and with no gamepad; not seen in real play (the owner's log of 00:34:47 has start mode 0, level 0).
+
+Unknown:
+- Not checked with a physical gamepad or by hand: no gamepad was connected on this PC at test time (QA.md). Real key
+  presses through `SetKeyboardPort` are not tested either: the menu driver presses ImGui keys, not SDL key events.
+
+### 2026-12-22, Steam "library is too old" in the dirty zip; lobby export name fixed; Invite buttons made to fit
+
+Observed:
+- The owner could not host on Steam in the dirty test zip: the Steam tab said "the Steam library is too old: it has no
+  SteamAPI_InitFlat". The `steam_api64.dll` in the dirty zip (the user's DLL, 298,856 bytes, SHA-256 `a44e5537...`) is
+  the same library as Bomb Rush Cyberfunk's: a pre-flat Steamworks library with `SteamAPI_Init` and flat API exports but
+  no `SteamAPI_InitFlat`, so `Flat_Bind` stops at `SteamAPI_InitFlat` (steam_backend_flat.c:116).
+- Flat-API libraries open on real Steam here (client running and logged in): the Steamworks SDK 1.65 redistributable
+  (319,128 bytes, SHA-256 `e6d9bafb...`) and the second-PC package's DLL (317,080 bytes, `e3fe06e2...`) print
+  `open: OK <SteamID>` with `coop_steam_test open --library`. Of the 25 `steam_api64.dll` files in the installed Steam
+  games, 11 export all 20 `STEAM_EXPORTS` names (Phasmophobia, BOMBANANA!, REPO, Paralives, Haste, A Few Quick Matches,
+  Devil May Cry HD Collection, Fraymakers, No, I'm not a Human, Cassette Beasts, wallpaper_engine); the rest fail at
+  `SteamAPI_InitFlat` or another name (Among Us and Besiege also lack `SteamAPI_SteamUser_v023`).
+- Real libraries export `SteamAPI_ISteamMatchmaking_InviteUserToLobby`; none exports
+  `SteamAPI_ISteamFriends_InviteUserToLobby` (checked in the export tables of the 25 game libraries, the SDK 1.65
+  library and the copies on this PC, and with `ctypes.WinDLL`). `Flat_BindLobby` asked for the Friends name
+  (steam_backend_flat.c:865), so `lobbyOps` was false with every real library: `coop_steam_test lobby --library <SDK
+  1.65 dll>` printed `lobby: ERROR this Steam library has no lobby support`. In the window that means no Steam name, no
+  friends list, "Invite friends" fails with "this Steam library has no friends or lobby support", and no lobby data or
+  rich presence (Host on Steam and Join with Steam ID still run as direct transport). The real-library lobby test in the
+  2026-12-18 entry (printed `lobby: OK`, `invite: OK`) was before commit 575bc238 (2026-12-19) added the lobby binding
+  and was not repeated on a real library until now.
+- The first real run of the window with the export fix and the SDK 1.65 DLL showed "Your Steam name" and the Steam
+  friends list, and Host on Steam made the host block with Invite friends enabled, but the driver refused the click:
+  `could not scroll to widget steam-invite (visible 0, center 579.0/264.5, clip 161.0/185.0..565.0/859.0, ...)`.
+  `Button` (`UIWidgets::Button`, `Sizes::Fill` = -1) fills the row, so the buttons after `SameLine()` in the host block
+  and in the room-code block were 4-pixel slivers at the right edge: "Copy invite", "Invite friends" and "Invite Steam
+  friends" (public Open Net room) could not be clicked in the default 420 x 700 window.
+
+What changed (uncommitted):
+- `src/port/coop/net/steam_backend_flat.c`: `Flat_BindLobby` loads `SteamAPI_ISteamMatchmaking_InviteUserToLobby`
+  (line 865) and `CoopSteamFlat_InviteFriend` calls it with the matchmaking interface (`f->lobby.matchmaking`, line
+  656). The SDK 1.65 header `steam_api_flat.h:253` gives `bool SteamAPI_ISteamMatchmaking_InviteUserToLobby(
+  ISteamMatchmaking* self, uint64_steamid steamIDLobby, uint64_steamid steamIDInvitee)`.
+- `src/port/coop/ui/menu_window.cpp`: the Steam host block (`copy-steam-id`, `copy-invite`, `steam-invite`) and the
+  room-code block (`copy-room-code`, `copy-invite`, `steam-invite` for a public Open Net room) now use `ButtonWidth`,
+  `RowBefore` and `ButtonSized` like the Relay tab's rows: label-width buttons that wrap onto a new line when they do
+  not fit.
+- `README.md` and the README text in `tools/coop/package.py` (the package's README.txt): the Steam library sentence adds
+  that a library that is too old shows "the Steam library is too old: it has no SteamAPI_InitFlat" on the Steam tab and
+  to use a newer one, for example the Steamworks SDK 1.65 redistributable.
+- Dirty test zip rebuilt (same name `starship-coop-0186a9099dc7-dirty-windows-x64.zip`, same build id
+  `0186a9099dc7-dirty`): `Starship.exe` from this build (16,343,040 bytes, SHA-256 `c269b1c2...`) and the Steamworks SDK
+  1.65 redistributable as `steam_api64.dll` (319,128 bytes, SHA-256 `e6d9bafb...`) in place of the user's old DLL, added
+  by hand as before (not on the package list). Package `113 files, 18.0 MB`; zip 114 entries, 6,180,380 bytes, SHA-256
+  `4321a1f4...`; README.txt 5,646 bytes. At the mirror root and on the Desktop. The user's extracted folder got the new
+  `Starship.exe`, `steam_api64.dll` and `README.txt` (the game was running; the running exe was renamed, the new one
+  copied in, the old name removed).
+
+Checked (2026-12-22, Release x64 mirror build, Windows 11, real Steam client running and logged in on this PC):
+- `cmake --build build/x64 --config Release --target Starship coop_steam_test coop_menu_test coop_lobby_rml_test
+  --parallel`: ok.
+- `coop_steam_test` with the SDK 1.65 DLL on real Steam: before the fix, `lobby: ERROR this Steam library has no lobby
+  support`; after it, `open: OK <SteamID>`; `lobby: OK` then `invite: OK`; `lobby-join`: `lobby: OK <id>`, `join: OK
+  owner <id>`; `presence`: `name: OK <name>`, `presence: OK`, `lobby: OK <id>`, `lobbydata: OK`, `clear: OK`.
+- Real Co-op window (rebuilt `Starship.exe`, SDK 1.65 DLL, real Steam, menu driver, no drawing, game data from the
+  Desktop extraction): Steam tab showed "Your Steam name: <name>" and the Steam friends list drew the account's friends
+  with online and offline states; Host on Steam showed "Hosting on Steam, 1 of 4 players." and the host block "Your
+  Steam name: <name>" with Invite friends enabled; clicking Invite friends left no message and the status stayed
+  Hosting on Steam; Leave returned to "Not in a session.".
+- `menu_test.py --game --only game_relay` with the new exe: PASS (5.3 s; room code via relay, invite and code copy,
+  relay check, missing-room error, join, pings, host takeover and rejoin) — the changed room-code row buttons work.
+- `steam_test.py --config Release --no-build`: 45/45 scenarios passed; `coop_menu_test.exe sim` PASS 53 scenarios;
+  `coop_lobby_rml_test.exe` PASS. `Starship.exe` byte scan: `SteamAPI_ISteamMatchmaking_InviteUserToLobby` 1,
+  `SteamAPI_ISteamFriends_InviteUserToLobby` 0, `SteamAPI_InitFlat` 1.
+- Zip check: extracted and compared with the package folder; all 113 files equal plus `steam_api64.dll` equal to the SDK
+  1.65 redistributable; `package.py --scan` on the extracted zip reports only `steam_api64.dll: not on the list`.
+  `version.txt`: `build_id=0186a9099dc7-dirty`, `release_tag=`, `platform=windows-x64`.
+- CRLF kept in every changed file; workspace and mirror equal.
+
+Not checked:
+- The Steam invite window on screen (the call returned without an error line; whether the dialog becomes visible was
+  not looked at); a friend accepting an invite, joining from the friends list or from `+connect_lobby`; two PCs over
+  Steam; play by hand; the full `test_all.py --mixed` gate; a Linux build. Not committed.
+
+### 2026-12-22, Discord presence removed; dirty zip rebuilt with Open Net accounts
+
+Observed:
+- The owner asked to take Discord rich presence out of the tree before the first release and to rebuild the dirty test
+  zip. The tree's `COOP_DISCORD_APP_ID` was `""`, so the Settings checkbox sent nothing to Discord, and no real Discord
+  app had tried the feature.
+
+What changed (uncommitted):
+- Removed `src/port/coop/game/discord_presence.h/.c`, `discord_ipc.h`, `discord_ipc_win.c`, `discord_ipc_posix.c`,
+  `discord_ipc_stub.c`, `tools/coop/discord_test.py` and `tools/coop/discordtest/coop_discord_test.c`.
+- `menu_game.c`: `Game_SyncDiscord`, `Session_PlayerCount`, the `<time.h>`, `discord_presence.h` and `desync_report.h`
+  includes and the tick call are gone. `menu_window.cpp`: the Settings checkbox `discord-presence`, the
+  `discord_presence.h` include and `CoopDiscord_Shutdown()` in `Destroy` are gone. `view_trace.c/.h`: the `discord=`
+  field (`CoopViewTrace_WriteDiscord`) and its doc lines are gone.
+- Tests and docs: `test_all.py` step `discord-test`, `menu_test.py` scenario `game_discord` with `discord_rows`,
+  `tools/coop/README.md` row, DESIGN.md section 14 (Open Net player accounts is now section 14; the `§15` links in
+  README, QA and NOTES follow it), README.md's Discord presence bullet. The 2026-12-21 NOTES entry and the QA section
+  are marked removed and kept as a record.
+- Test package (dirty zip): rebuilt from this tree (build id `0186a9099dc7-dirty`): `package.py --config Release --out
+  package-out` gave `package: OK starship-coop-0186a9099dc7-dirty-windows-x64 (113 files, 18.0 MB)` and `--scan` on the
+  package folder was OK. Zipped as before (one `starship-coop-0186a9099dc7-dirty-windows-x64/` folder, top-level files
+  then `assets/`, entries dated 2020-01-01, deflate, the user's `steam_api64.dll` added by hand) into
+  `starship-coop-0186a9099dc7-dirty-windows-x64.zip`: 114 entries, 6,171,323 bytes, SHA-256
+  `df33b66471c8707594021d27409d3791870b1c09735e42b5ed280a74a05c97d0`; at the mirror root and on the Desktop,
+  replacing the old zip. `Starship.exe` in the zip is 16,342,528 bytes, SHA-256
+  `9309b9e4b2bec742399f4d38103fb47ec65a13482ec5b3e09915404fa789e0c4`, equal to `build/x64/Release/Starship.exe`. The
+  package and the zip hold `accounts-server.py` (and its README.txt lines) and no Discord strings.
+
+[superseded: the test package above was rebuilt again later on 2026-12-22 with the Steam lobby binding fix and a
+newer `steam_api64.dll` (SHA-256 `4321a1f4...`); see the entry above.]
+
+Checked (2026-12-22, Release x64 mirror build, Windows):
+- `cmake -S . -B build/x64` and `cmake --build build/x64 --config Release --target Starship coop_menu_test
+  coop_lobby_rml_test --parallel`: ok, no errors; the build log names no Discord file.
+- `Starship.exe` byte scan: 0 hits for `Show my game on Discord`, `gCoopDiscordPresence`, `discord-presence`,
+  `COOP_DISCORD` and `discord-ipc`; the account strings are in (`gCoopAccountServer`, `gCoopAccountToken`,
+  `account-sign-in`, `Signed in as`). `coop_menu_test.exe sim` PASS 53 scenarios, `coop_lobby_rml_test.exe` PASS.
+- `menu_test.py --game --no-build --config Release --exe build/x64/Release/Starship.exe --only
+  game_account,game_picture_talk`: PASS 2/2 (`game_account` 4.3 s; `game_picture_talk` 16.7 s, its view trace rows
+  written without the `discord=` field). The same `game_account` run with the `Starship.exe` extracted from the new
+  zip: PASS (4.2 s). `test_all.py --list` has no `discord-test` step and still lists `accounts-server` and
+  `account-test`.
+- Zip check: extracted and compared with the package folder; all 113 files equal, plus `steam_api64.dll`
+  (SHA-256 `a44e5537939ae4eebc69000589aa9b2437a667813a1657cc779198bae9b815a9` as before); `package.py --scan` on the
+  extracted zip reports only `steam_api64.dll: not on the list`.
+- CRLF kept in every changed file; workspace and mirror equal.
+
+Not checked:
+- The real game by hand (the removed Settings checkbox was not looked for on screen; `game_account` reads the window's
+  driver items); a full `test_all.py --mixed` run; a Linux build; two PCs. Not committed.
+
+### 2026-12-22, Open Net accounts over the real network path (HTTPS, Linux, a second PC) [removed, see 2026-12-26]
+
+[removed 2026-12-26] Open Net accounts are no longer in the tree (owner's request; NOTES.md, 2026-12-26);
+DESIGN.md section 14 at the time is removed. The entry is kept as a record of what was tried.
+
+Observed:
+- On Windows the game's libcurl uses Schannel. HTTPS sign-in to the account server behind a trusted private-CA
+  certificate failed at first with "Could not reach the account server: schannel: next InitializeSecurityContext
+  failed: CRYPT_E_NO_REVO.": Schannel's revocation check cannot be made without a CRL or OCSP responder, and curl's
+  Schannel backend treats that as a failed handshake. Caddy with its own internal CA, or a public certificate whose
+  OCSP responder is down, gives the player the same failure.
+- The status line cut the transport reason at 64 characters, in the middle of a word ("...0 bytes receiv.", "Could
+  not conne.", "SEC_E_CERT_EXPI."), and Schannel's certificate errors were long and technical.
+- Behind a reverse proxy the server sees 127.0.0.1 for every player, so the rate limit key (address, username) is
+  one bucket per username: the same count as for one address without a proxy. Nothing to fix; noted in DESIGN.md.
+
+What changed (uncommitted):
+- `src/port/coop/net/account_http.cpp`: `CURLOPT_SSL_OPTIONS` = `CURLSSLOPT_REVOKE_BEST_EFFORT` (under `#ifdef
+  CURLSSLOPT_REVOKE_BEST_EFFORT`; Schannel only, other backends ignore it): revocation is still checked when it can
+  be, a certificate known to be revoked is still refused, and only "cannot check" is ignored. A refused certificate
+  (wrong name, expired, not trusted, revoked) becomes one short reason, "certificate check failed: wrong name,
+  expired, not trusted or revoked", for Schannel's `CERT_`/`CRYPT_E_`/`SEC_E_WRONG_PRINCIPAL`/certificate texts and
+  for `CURLE_PEER_FAILED_VERIFICATION` (so the OpenSSL build on Linux gets the same line).
+- `src/port/coop/net/account.c`: the reason in "Could not reach the account server: <reason>." is cut at 100
+  characters instead of 64 (the status buffer holds 160); curl's timeout and connect messages now fit whole. A 3xx
+  answer to sign-in, register, push or restore is still not followed (it could carry the token to another place) and
+  now says "The account server sent a redirect. Use its https:// address." instead of "The account server had a
+  problem (302). Try again." (a player who types `http://` for a server that sends it to `https://`).
+- `tools/coop/accounttest/coop_account_test.c`: nine more checks (a 102-character reason cut at 100; the certificate
+  reason kept whole; 301/302/308 redirect answers) → 1,662 checks. DESIGN.md §14, README.md and
+  `tools/coop/README.md` say 1,662.
+
+Checks run:
+- HTTPS: a test CA and a server certificate for localhost, 127.0.0.1 and 192.168.12.227 (openssl), trusted in the
+  current user's Windows root store (removed afterwards) and in the Debian 12 VM's store. `accounts_server.py` on
+  0.0.0.0:36101 behind Caddy 2.11.9 on :36443 (HTTP/1.1, HTTP/2, HTTP/3 offered) and behind a small Python TLS proxy
+  for the bad-certificate cases (wrong host name, expired, untrusted, hang, 12 s slow, 302 redirect, 20 KB reply, HTML
+  reply, short body, refused port, unknown host name).
+- Windows game (Starship.exe, Release, mirror): Create account, Sign in and restore over `https://localhost:36443`
+  and `https://192.168.12.227:36443`, with Caddy and with the Python proxy, say "Signed in as ...". Wrong host name,
+  expired and untrusted certificates say "Could not reach the account server: certificate check failed: wrong name,
+  expired, not trusted or revoked."; a refused port says "Failed to connect to localhost:36499 after 11 ms: Could
+  not connect to server."; a hanging server says "Operation timed out after 10005 milliseconds with 0 bytes
+  received." after 10 s; a 302 said "The account server had a problem (302). Try again." before the change and says
+  "The account server sent a redirect. Use its https:// address." now (C test only; not re-run in the game); a 20 KB
+  reply says "the reply is too big"; an HTML reply says the game cannot read it. An empty Account server field with Open Net server
+  "localhost" used `https://localhost` (Caddy on 127.0.0.1:443): account created, `gCoopAccountServer` saved as
+  `https://localhost`.
+- Linux: Debian 12 virtual machine (QEMU 11.2, TCG, user-mode network, address 10.0.2.15). `account.c` and
+  `account_http.cpp` compiled with GCC 12.2 (`-std=gnu++17 -Wall -Wextra -Werror -DCOOP_ACCOUNT_HTTP=1`) and linked
+  with libcurl 7.88.1 (OpenSSL 3.0.22, nghttp2); `coop_account_test.c` PASS 1653 with GCC there too (before the
+  redirect change; 1,662 here afterwards). A 25-check
+  driver over `https://192.168.12.227:36443` (Caddy, HTTP/2 over TLS 1.3) passes: register 201, push with a 48 x 48
+  picture (9,357-byte reply), restore, logout, old token 401, wrong password 401, login. The bad endpoints gave the
+  same lines as on Windows (certificate line, "the reply is too big", 302, JSON); a dropped port gave "Failed to
+  connect ... after 5000 ms: Timeout was reached."; plain `http://192.168.12.227:36101` sign-in works.
+- Second computer: (1) an account pushed on the VM (`vm_02`, name LINUX) restored in the Windows game started with
+  that token → "Signed in as vm_02.", `gCoopName` LINUX over LOCAL; (2) an account created in the Windows game
+  (`pc1_02`, name PC1) signed in on the VM (name pushed as VM-2): the game's next start found the saved token ended
+  ("Your sign-in has ended. Sign in again.", token cleared), signing in again brought VM-2 in, and the VM's token
+  then got 401. The one-token rule holds across the two computers.
+- Regression: `accounts_server_test.py` PASS 93; `account_test.py` PASS 1662 and `game_account` PASS (4.0 s) with the
+  rebuilt game after the last change.
+
+Not checked:
+- A certificate from a public CA (Caddy's automatic HTTPS needs a domain); a server on the internet; a second
+  physical PC (the VM shares this PC's network through QEMU user-mode networking); HTTP/3 from the game (neither curl
+  build offers it); a full Linux game build (CMake, SDL and the rest; only `account.c` and `account_http.cpp` were
+  built and linked on Linux); an `https_proxy` environment variable on Windows; a certificate known to be revoked
+  being refused (only the "cannot check" case was seen); the redirect line in the game (C test only); the box by eye
+  in a real window.
+
+### 2026-12-21, Open Net player accounts (smallest version) [removed, see 2026-12-26]
+
+[removed 2026-12-26] Open Net accounts are no longer in the tree (owner's request; NOTES.md, 2026-12-26);
+DESIGN.md section 14 at the time is removed. The entry is kept as a record of what was tried.
+
+Observed:
+- The Open Net tab had no player identity beyond the local profile the window keeps (`gCoopName`, `gCoopPicture`,
+  `gCoopShip1`, `gCoopPreferredPick`); the account sketch asked for a small Python + SQLite server, an Account box on
+  the Open Net tab with sign in and profile sync, and tests.
+- The window's own profile fields are what a session shares (`sName`, `sAvatar`, `sMenu.shipScheme` and friends), so an
+  account only needs to read and write those; nothing in the session, protocol or state hash changes.
+
+What changed (uncommitted):
+- New `tools/coop/accounts_server.py`: stdlib HTTP + SQLite account server (scrypt password hashes with PBKDF2
+  fallback, SHA-256 token hashes, 30-day token, one token per account, 5-fails-a-minute rate limit per address and
+  username, `--local/--host/--port/--db/--no-register/--check`), endpoints `/v1/register`, `/v1/login`, `/v1/profile`
+  (GET, PUT), `/v1/logout`, `/v1/account` (DELETE) and `/`; see DESIGN.md §14.
+- New `src/port/coop/net/account.h/.c`: pure C rules, base64, JSON build/parse, state machine (`CoopAccount_Begin*`,
+  `CoopAccount_HandleReply`, `CoopAccount_Fail`) and the status lines.
+- New `src/port/coop/net/account_http.h/.cpp`: libcurl multi interface polled once a frame on the menu thread (no
+  thread, no blocking wait; 5 s connect, 10 s timeout, no redirects); stubs when `COOP_ACCOUNT_HTTP` is not set.
+- `CMakeLists.txt`: under `COOP_IN_GAME_UPDATE`, `COOP_ACCOUNT_HTTP=1` and `CURL::libcurl` for the game target.
+- `menu_window.cpp`: CVars `gCoopAccountServer`, `gCoopAccountUser`, `gCoopAccountToken`; `Account_ServerForRequest`
+  (typed address, else `https://` + Open Net server host), `Account_BuildProfile`, `Account_ApplyProfile`,
+  `Account_Send`, `Account_RememberSignIn`, `Account_ForgetSignIn`, `Account_SignIn`, `Account_Push`, `Account_SignOut`,
+  `PollAccount` (called every frame; first frame restores a saved sign-in), `DrawAccount` at the top of `DrawOpenNet`
+  (items `account-server`, `account-user`, `account-pass`, `account-sign-in`, `account-create`, `account-name`,
+  `account-push`, `account-sign-out`, `account-status`); Setup loads the account CVars and resets the state; Destroy
+  stops the HTTP layer and wipes the password and the request body.
+- Tests: new `tools/coop/accounts_server_test.py` (93 checks, PASS), new `tools/coop/account_test.py` with
+  `tools/coop/accounttest/coop_account_test.c` (1,647 checks, PASS, built without sanitizers here: the ASan build did
+  not compile on this machine), new scenario `game_account` in `menu_test.py` (PASS 4.0 s; 2 games and the real
+  server on 127.0.0.1).
+- Packaging and steps: `package.py` copies the server as `accounts-server.py` and the README explains it;
+  `package_test.py` checks the file, its bytes and the README (PASS 38 of 38); `test_all.py` steps `accounts-server`
+  and `account-test` after `picture-talk`; `check.py` runs `accounts_server_test.py`; `tools/coop/README.md` rows.
+- Audit follow-up (same day, from an independent read of the diff): the server sent 400/411/413 as bare JSON strings
+  instead of `{"error":...}` objects, and a malformed `Content-Length` (for example `1_0`) gave 500; an unknown
+  username answered faster than a wrong password; the rate limit did not cover `DELETE /v1/account`; the failure
+  table grew without bound. Fixed in `accounts_server.py` (all errors are objects, bad `Content-Length` is 400, a
+  dummy hash check for an unknown username, the limit on delete, expired keys dropped past 1000 entries), and
+  `accounts_server_test.py` now asserts the error object on 404/405/400/413/411 and the delete rate limit (93 checks).
+  Window: `Account_RememberSignIn` saved the typed server only, so a sign-in with an empty server field (the derived
+  `https://` + Open Net host) did not restore on the next start; it now saves the address that answered. The box
+  printed "Signed in as <user>." twice (line `account-name` and `account-status`); `account-name` now shows only when
+  the status line says something else. Dead branches removed in `account.c` (behaviour unchanged). DESIGN,
+  `README.md` and QA updated to match (93 checks, 501 for methods the handler does not know, derived address saved).
+- Checks run: `accounts_server_test.py` PASS 93 (workspace and mirror); `account_test.py` PASS 1647 (workspace);
+  `game_account` PASS 4.2 s after the fixes (it also checks that the signed-in line is not doubled); `game_steam` PASS
+  (Open Net tab still shows its items with the Account box above them); `package_test.py` PASS 38 of 38;
+  `test_all_test.py` 11 of 12, `pure-beside` fails ("3 steps at once, want 1 + 1 + 2 + 1 in the 4 lanes") on the HEAD
+  `test_all.py` too: a timing failure of this machine, not of this change. `check.py` fails only on the
+  `lockstep_mutants.py` and `sp_audit.py` rows of earlier uncommitted work (`lockstep.c`, `fox_beam.c`, `fox_hud.c`).
+
+Not checked:
+- Linux build or link of `account_http.cpp` (libcurl multi); a server on another PC or the internet; HTTPS
+  (certificate checks were not exercised; no HTTPS server was set up); the box by eye in a real window (the driver
+  reads what the window draws); deleting an account from the window (no button; server endpoint covered by its test);
+  a picture synced through the window (pictures are covered by the C test and the server test; `game_account` syncs
+  the name); the dirty zip was not rebuilt with accounts.
+
+### 2026-12-21, Discord rich presence [removed, see 2026-12-22]
+
+[removed 2026-12-22] Discord rich presence is no longer in the tree (owner's choice before the first release; see
+the 2026-12-22 entry below). The entry is kept as a record of what was tried.
+
+Observed:
+- Discord's local RPC transport is a named pipe on Windows (`\\.\pipe\discord-ipc-{n}`, n 0 to 9) and a Unix socket
+  on Linux/macOS (`$XDG_RUNTIME_DIR/discord-ipc-{n}`, then TMPDIR, TMP, TEMP, `/tmp`); a handshake frame (opcode 0,
+  `{"v":1,"client_id":"<id>"}`) opens it, SET_ACTIVITY (opcode 1) sets `details`/`state`/`timestamps`, and clients
+  may update at most 5 times in 20 seconds (https://docs.discord.com/developers/topics/rpc). The Discord Game SDK is
+  archived; the Social SDK is the recommended library, but Rich Presence over RPC needs no login and no library.
+- The project already had Steam rich presence for Steam sessions (`steamPresence`); Discord is separate.
+
+What changed (uncommitted, display only: no protocol, state hash or lockstep change):
+- New `src/port/coop/game/discord_presence.h/.c`: the two lines (`CoopDiscord_ActivityFor`: "In the menus", "In a
+  lobby" and "N of M players", level name and "Mode, N players"), the one-token trace text, the frame builders, the
+  4-second gap (`COOP_DISCORD_SEND_MS`), and `CoopDiscord_Update`/`CoopDiscord_Shutdown`/`CoopDiscord_Text`. The
+  Discord application ID sits in one place: `COOP_DISCORD_APP_ID` at the top of `discord_presence.c`, `""` in the
+  tree (nothing is sent until filled in).
+- New `src/port/coop/game/discord_ipc.h` with `discord_ipc_win.c` (Win32 named pipes and a `CreateThread` worker),
+  `discord_ipc_posix.c` (Unix sockets and pthreads), `discord_ipc_stub.c`: handshake, newest-frame-wins post,
+  reconnect after 2 s, twice as long after each quick drop (4, 8, 16, then 30 s; a connection that stayed up 10 s
+  starts over at 2 s), newest frame sent again after a reconnect, 1024-byte frame cap (two fully escaped 63-character
+  lines), `CancelSynchronousIo` in stop so a stuck Discord app cannot hold up the game, `SF64_COOP_DISCORD_IPC`
+  test hook for a pipe path.
+- `menu_game.c` `Game_SyncDiscord` (every tick, in `CoopMenuGame_OnGamePreUpdate`): level in `GSTATE_PLAY` (level
+  name `CoopDesyncReport_LevelName`, mode `CoopModes_Name`, players: `CoopPlayers_Count()` when co-op, else the
+  session roster count while the game count is still 1 on the first level frame, else 1), lobby
+  (`sMenu->session != NULL && !sMenu->levelStarted`, roster count of `CoopSession_MaxPlayers`), else menu.
+- `menu_window.cpp`: Settings checkbox `discord-presence` "Show my game on Discord" (`gCoopDiscordPresence`, default
+  1) after `picture-talk`; `CoopDiscord_Shutdown()` in `Destroy`.
+- `view_trace.c/.h`: `discord=` field (`CoopViewTrace_WriteDiscord`).
+- Tests: `tools/coop/discord_test.py` and `tools/coop/discordtest/coop_discord_test.c` (step `discord-test` of
+  `test_all.py`), `menu_test.py` `game_discord` scenario.
+
+Checked (2026-12-21, Release x64 mirror build, Windows):
+- `python -I tools/coop/discord_test.py`: PASS 124 checks (built without sanitizers: no ASan runtime here), against
+  the fake local Discord server: handshake, menu activity, rate limit, setting off/on, reconnect after the server
+  dropped a connection, backoff after a second quick drop (about 4 s, not 2 s), shutdown, missing pipe. Pure part:
+  lines, app ID, JSON, gap.
+- `cmake --build build/x64 --config Release --target Starship coop_menu_test coop_lobby_rml_test`: ok, no warnings in
+  the new files. `coop_menu_test sim` PASS 53 scenarios, `coop_lobby_rml_test` PASS.
+- `menu_test.py --game --only game_discord`: PASS (5.8 s): host and client `discord=Corneria/Campaign,_2_players` on
+  every row (61 rows each), solo `Corneria/Campaign,_1_player` (781 rows), setting off `-`. `game_picture_talk` passes
+  again on the same exe (16.6 s).
+- Test package (dirty zip): rebuilt from this tree (build id `0186a9099dc7-dirty`) after the review fixes and put at
+  the mirror root and on the Desktop, replacing the old dirty zip. Zip 113 files, 6,153,528 bytes, SHA-256
+  `7826bd939adfd23790ed7e86bec70fec44dfedfa08e7165a30ff0b197e01a9a2`; `Starship.exe` 16,323,584 bytes, SHA-256
+  `d22ef65f3e40f5131c0fb5a7fe339d93b67fd68e1ae430c0ac5c57d322258037` (relinked from the final sources). The build id
+  did not change, so both PCs need this new zip: an old-zip PC passes the build check but has no Discord presence.
+  The zip is built with `COOP_DISCORD_APP_ID` empty like the tree: the checkbox is there, but it sends nothing to
+  Discord until the ID is filled in and the game is rebuilt. Extract compare, scan result and the `game_discord` run
+  of the extracted exe (PASS 6.0 s): see QA.md.
+- Not checked: the real Discord desktop app (no application ID filled in, nothing was sent to Discord), the POSIX
+  link (no Linux build), the menu and lobby texts in a real game (their mapping is tested in the C test; the view
+  trace only has rows in a level), the Settings checkbox by hand, two PCs. Not committed.
+
+### 2026-12-21, Talking pictures
+
+Observed:
+- Fox's radio portrait moves while he talks in `src/engine/fox_radio.c` `Radio_Draw` state 4: `gCurrentRadioPortrait`
+  flips between `gRadioMsgRadioId` and `+ 1` while `gRadioMouthTimer > 0` (the voice plays or the text types), and
+  `gRadioPortraitScaleY` pops the portrait in and out. A coop picture replaces the portrait in `func_radio_800BAAE8`
+  through `CoopTeam_RadioPlayer((s32) gCurrentRadioPortrait)`, so it draws for both frames of the animation.
+- The radio box draws the speaker's own portrait in states 3, 4, 31 and 32 only (3 opens the box with the speaker's
+  portrait, 4 types the text and plays the voice and moves to 6 on the frame the voice and timer end, 31 and 32 are
+  the frames between the pages of a long line, 6 and 7 close the box with the static portrait). States 5 and 8 exist
+  in `Radio_Draw` but are never assigned anywhere in `src` (`gRadioState` is only set to 0, 1, 100, 4, 6, 31, or
+  stepped 1 to 4, 31 to 32, 6 to 7). In the solo Corneria trace the frames with `radio=0:0:...` (the host's picture
+  drawn) and the frames `CoopView_BeginDraw` sees one of those states are the same 56 frames (347 to 402 of the
+  trace: `talk=0` on exactly the alternate 2-frame phase of them, none before or after).
+- The voice speaking mask (`CoopVoice_SpeakingMask() | CoopVoice_PrivateSpeakingMask()`, `voice.c`) already includes
+  the local player, and `SF64_COOP_TEST_SPEAKING=<mask>` forces it in both test processes.
+
+Derived:
+- New pure module `src/port/coop/game/picture_talk.h/.c`: `CoopPictureTalk_Variant` (48 x 48 RGB in, same out: rows 0
+  to 41 from picture rows `y * 47 / 41`, all columns unchanged; rows 42 to 47 repeat the picture's last row: the
+  bottom row 6 pixels higher, the centre 3 pixels up), `CoopPictureTalk_Mask(voiceMask, radioPlayer)` (low four bits
+  of the voice mask plus the radio player's bit) and `CoopPictureTalk_Shown(talkingMask, frame)` (the mask when
+  `frame / 2` is odd, else 0; 2 frames each picture, 15 shows a second at 60 frames a second).
+- `avatar.c` keeps a talking copy texture per player next to `sTex` (`sTalkTex`, built in `CoopAvatar_Set` when the
+  picture changes, same big-endian RGBA16 texels) and `sShownMask`, and: `CoopAvatar_UpdateTalk(frame, voiceMask,
+  radioPlayer)` (void; reads `gCoopPictureTalk`, default 1; 0 gives an empty mask; clears the drawn mask),
+  `CoopAvatar_TexNow(index)` (talking copy when `sShownMask` has the bit and the picture exists, else the picture;
+  notes every player it handed the copy to in the drawn mask) and the test-only `CoopAvatar_TalkShown(index)` and
+  `CoopAvatar_TalkDrawn()`. `view.c` `CoopView_BeginDraw` calls `UpdateTalk` once a frame with `gGameFrameCount`, the
+  voice mask (under `USE_NETWORKING`) and `CoopTeam_RadioPlayer(gRadioMsgRadioId)` while `!gHideRadio`, not paused
+  and `gRadioState` is 3, 4, 31 or 32. Display only.
+- Draw sites switched to `CoopAvatar_TexNow`: `fox_radio.c` `func_radio_800BAAE8`, `view.c` `CoopView_DrawTag`,
+  `fox_hud.c` `HUD_TeammateStatus_Draw`, `score.c` `CoopScore_DrawStatus`. The lobby 10 x 10 sample and the window
+  previews stay still.
+- Setting: `VoiceCheckbox("picture-talk", "Pictures move when players talk", "gCoopPictureTalk", true, ...)` in
+  `DrawSettings` (`menu_window.cpp`), after the player picture and name switches. Local to each PC, like the other
+  picture switches.
+- Trace: `view_trace.c` writes `talk=<player>,...` (`CoopViewTrace_WriteTalk`, the flip's state) and
+  `talkdraw=<player>,...` (`CoopViewTrace_WriteTalkDrawn`, the copy a draw call actually drew) after `radio=`,
+  documented in `view_trace.h`. `talk=` is the state of the flip, so a PC can show `talk=0` on frames where nothing of
+  that player's picture draws (the local player's own picture is never drawn on its own screen in flight);
+  `talkdraw=` only counts players whose picture drew as the copy that frame.
+- Checks (2026-12-21, Release x64, Windows): `python tools/coop/picture_talk_test.py` PASS 38 checks (built without
+  sanitizers: the MinGW gcc here has no ASan runtime, as for `webcam_test.py`); its work folder is `local/test-talk/`
+  because the test_all checkout path plus `local/test-picture-talk/build/coop_picture_talk_test.exe` went past
+  Windows' 260-character limit and `CreateProcess` failed with `FileNotFoundError`. `coop_menu_test sim` PASS 53
+  scenarios, `coop_lobby_rml_test` PASS; `menu_test.py --game --only game_picture_talk` PASS (16.6 s: Endless
+  survival with both players holding a picture and `SF64_COOP_TEST_SPEAKING=3` on both PCs; `talk=0,1` on exactly
+  the alternate 2-frame phases on host and client, `talkdraw=1` on the host's tag frames (`pics=1`) and `talkdraw=0`
+  on the client's tag frames (`pics=0`) exactly on the copy frames (60 each); no `talk` or `talkdraw` with the
+  checkbox `picture-talk` unticked on both PCs while the tag pictures still draw; the solo Corneria run: Fox line
+  frames 347 to 402 (56 frames), `talk=0` and `talkdraw=0` on exactly its 28 alternate-phase frames);
+  `game_avatar_name`, `game_radio_box` and `game_radio_box_solo` pass again (12.4, 11.9 and 7.3 s).
+- Review fixes (audit after the first pass): narrowed the radio trigger to the states the code assigns (3, 4, 31,
+  32; 5 and 8 were never assigned; comment in `view.c` fixed), made `CoopAvatar_UpdateTalk` void with a local talking
+  mask and shared one `Avatar_ShowsTalk` test between `CoopAvatar_TexNow` and `CoopAvatar_TalkShown`, added the
+  `talkdraw=` trace field (`CoopAvatar_TalkDrawn`) so the trace shows the copy was drawn, not just that the flip is
+  on it, and rewrote the scenario so both players have pictures and the copy is checked drawn on the tag (player 1
+  on the host's screen, player 0 on the client's); fixed the scenario comment that claimed the host's own picture
+  draws on its own screen in flight (it does not: the local player's picture is not drawn on its own screen in
+  flight), and the README sentence about what flips where. One scenario run hit the known driver flake (`radio-host:
+  the driver says: no widget name on screen` on the first Settings click of a fresh game); the rerun passed. The
+  host's own picture was seen flipping in the radio box only (solo run); team status and hits list call sites are
+  not exercised by the game run.
+- Test package (dirty zip): rebuilt from this tree (build id `0186a9099dc7-dirty`) after the review fixes and put
+  at the mirror root and on the Desktop, replacing the old dirty zip. Zip 113 files, 6,149,513 bytes, SHA-256
+  `44a6047a2bb56e6fd34f22217d57ac630a5f8b17a5e12f95d85cc00131a15e8b`; `Starship.exe` 16,314,368 bytes, SHA-256
+  `daf092c9832a1bb6ee116f0620202b979b4d9a5b57e8640a4673060ca2ad66bf` (relinked from the final sources). The build id
+  did not change, so both PCs need this new zip: an old-zip PC passes the build check but has no talking pictures.
+  Extract compare, scan result and the `game_picture_talk` run of the extracted exe (PASS 16.8 s): see QA.md.
+- Not checked: the motion seen on screen by eye, a real microphone, two PCs, Linux. Not committed.
+
+### 2026-12-21, Live webcam picture
+
+Observed:
+- The player picture is a 48 x 48 RGB24 picture (`avatar.c`) sent in `SESSION_AVATAR` chunks from `CoopMenu_SetAvatar`
+  (`menu.c`) to `CoopSession_SetSeatAvatar` (`session.c`): client 1 chunk per poll, host 2 chunks per poll, 7 chunks
+  for 6912 bytes. Nothing in the protocol assumes the picture comes from a file.
+- This PC has one camera: `OK Camera webcam AC310`, 1920 x 1080. Media Foundation lists it with `MFEnumDeviceSources`,
+  which needs `mf.lib` in addition to `mfplat mfreadwrite mfuuid ole32`.
+- `ReadSample` blocks in the worker thread; without flushing the reader, `Stop` waits for the next frame (391 to
+  406 ms measured on the test camera).
+
+Derived:
+- Feature: CVars `gCoopWebcam` (default 0), `gCoopWebcamDevice` ("" = system default, else friendly name; a missing
+  name falls back to the first camera) and `gCoopWebcamFps` (1 to 10, default 4), read by `CoopWebcam_Update` each
+  tick. New files `webcam.h`, `webcam.c`, `webcam_capture.h`, `webcam_capture_win.cpp`, `webcam_capture_stub.c` under
+  `src/port/coop/game/`. The menu Settings tab and the in-session window get `DrawWebcam`: checkbox, device picker, fps
+  slider, 44 x 44 live preview, status line, hint; unticking restores the picture file or no picture.
+  `Game_SyncWebcam` (`menu_game.c`) calls `CoopWebcam_Update` and `CoopMenu_SetAvatar` each tick in the game loop and
+  `Link_Pump`. Display only, not in the state hash, no protocol change. The second local seat keeps its file picture.
+- State rules in `webcam.c`: off closes the camera and clears the status; on opens once; a failed or lost camera is not
+  retried until the option goes off and on again or the device changes; one delivery per tick at most, only when the
+  newest frame differs from the last delivered one and at least `1000 / fps` ms have passed (first picture at once).
+  Frame fitting is a centre square crop, box average and left-right mirror (`CoopWebcam_FitFrame`); conversions are
+  NV12 BT.601 limited range (`CoopWebcam_Nv12ToRgb`) and RGB32 bottom-up, top-down, padded and unpadded
+  (`CoopWebcam_Rgb32ToRgb`).
+- Windows backend: Media Foundation with the video processing attribute, NV12 first then RGB32, even sizes up to 4096,
+  one `MFStartup`/`MFShutdown` pair held for the whole session, a worker thread with its own COM call that converts
+  and fits each sample and pushes the 48 x 48 picture; device loss calls `CoopWebcam_CaptureStopped`. Non-Windows
+  builds use the stub and answer "Webcam pictures are only built for Windows in this build.".
+- Checks (2026-12-21, Release x64, Windows, `webcam AC310`): `python tools/coop/webcam_test.py` PASS 84 checks (fake
+  backend and CVars, including a new device choice after a failed start and after a lost camera);
+  `coop_webcam_camera_test` PASS (1 camera, status `Webcam: webcam AC310 (1920 x 1080)`, 8 to 9 changed pictures in
+  3 s, first after 922 to 985 ms, mean RGB 106 to 110 in a lit room and 9 to 11 in a dark one, shutdown 391 to
+  438 ms); a one-off two-game run with the host's `gCoopWebcam=1` and no picture file showed the host's live picture
+  above the ship in the client's view trace and the Settings line `Webcam: webcam AC310 (1920 x 1080)`: once on the
+  build before the review fixes, and again after them with the `Starship.exe` extracted from the dirty zip;
+  `game_avatar_name` passes again (12.5 s, on the pre-fix exe); `coop_menu_test sim` (53 scenarios) and
+  `coop_lobby_rml_test` pass.
+- Review fixes: a review found that picking another camera after a failed start or a lost camera did nothing (the
+  device-change test in `CoopWebcam_Update` needed `sRunning` only); it now tests `(sRunning || sTried)`, the hint
+  line names picking another camera, and `TestState` covers both cases (77 to 84 checks). The Windows backend now
+  holds one `MFStartup`/`MFShutdown` pair for the whole camera session (released in `StopLocked` after the reader and
+  source), initializes COM inside the capture thread (and checks it), refuses samples shorter than their size
+  implies and a negative NV12 pitch, rolls back cleanly if the thread cannot be created, and drops the unused
+  `running` flag.
+- Test package: `starship-coop-0186a9099dc7-dirty-windows-x64.zip` (113 files, 6,148,531 bytes, SHA-256
+  `8335c0a23c13a950da291b0f66e333bb88c6b9631ca539136cbc5c1c18bdcf18`) built with `package.py --config Release` from
+  the dirty mirror tree (build id `0186a9099dc7-dirty`, exe SHA-256
+  `980c53bcca3efa0c6e9c7fa5c7c771d8f4c800bf834639c50a955f6c8fef9ce3`) plus the user's `steam_api64.dll`, placed at
+  the mirror root and on the Desktop; details in QA.md.
+
+Guess:
+- 48 x 48 at 1 to 10 pictures a second is enough for a face above the ship and inside the existing avatar budget; the
+  capture thread's box filter on a 1920 x 1080 frame costs a few milliseconds per camera frame.
+
+Unknown:
+- Two PCs, Linux (the stub was not compiled here), the settings window on screen, manual clicks on the new controls,
+  a busy or unplugged camera by hand and the picture quality in play were not tried.
+
+### 2026-12-21, Lobby visual pass and ready auto-start
+
+Observed:
+- In a real windowed Release game (1024x768, `SF64_COOP_TEST_NO_DRAW=0`, `SF64_COOP_TEST_SPEED=1`), a client line with a
+  ping that did not fit went to the tight form ("P2: FALCO-STD-33MS NOT READY"): the words ran together and the dash
+  before the ping read as part of the text.
+- The host's selected Start row, disabled while a client is not ready, pulsed between `#6E5B2A` (text `#E8D9AC`) and
+  `#8C7334` (text `#E8D9AC`); the pulse phase looked muddy and low-contrast. The pulse toggled every 3 frames of the
+  lobby (`sAnimFrame / 3`), which at 60 frames a second is a 10 Hz blink of a row across the whole screen width.
+- With the ready check on, the host still had to press Start after the last client marked Ready: the Start row turned
+  bright and waited.
+- The countdown banner (`#countdown`, a sibling of `#content`) sat at `top: 104px` over rows 1 and 2 of the host view
+  (MODE, START LEVEL): its top edge cut "MODE: CAMPAIGN" in half and left the tops of the letters visible. Its left
+  edge at 16 px also left a sliver of the first letter of the message (text starts at 14 px) beside it.
+
+Derived:
+- `PlayerLine` stages 0 to 2 keep the " - " separators with the short ship code and the ping as " - 33MS"; stages 3 to 5
+  tighten the separators, stage 4 gives " OK" / " WAIT" and stage 5 drops the HOST and [SPEAKING] tags. No text goes
+  past `LOBBY_TEXT_WIDTH`.
+- `CoopLobby_AutoStart` (`lobby.c`) is the pure decision: one auto countdown per all-ready state (`autoDone`); not
+  eligible resets `autoDone`. In `CoopLobbyGame_Tick` (`lobby_game.c`), `autoOk` is "this game hosts, the ready check
+  is on, at least two player lines and the Start row is enabled". `sAutoCounting` marks the countdown that began by
+  itself, so a player who unreadies or leaves cancels only that one; a manual countdown (ready check off, or not all
+  ready) is never cancelled by the rule. A manual start sets `autoDone` too, so Start is not pressed twice.
+  `CountdownEnd` clears both flags at every end of a countdown (time, pad move, A on another row, row click, lobby
+  closed); the window's Start button during an automatic countdown leaves that countdown as it is (no timer reset,
+  still cancelled by an unready or a leave).
+- Countdown banner: `padding: 0` (18 px high, the two hint/message lines), `left`/`right` 13 px, and the top is set in
+  `SyncView` under `#rows` (+1 px margin) from the rows laid out in the last frame. It covers the hint and message lines
+  whole and never a row, whatever the player count, rule lines or rows. `coop_lobby_rml_test` checks it sits under the
+  rows and inside the content box.
+- Selected disabled row pulse: `#80692F` background, `#FFF6D8` text, `#FFFFFF` border; the pulse toggles every 16
+  frames (about 2 Hz), the RML test looks at up to 24 frames.
+
+Guess:
+- A 2 Hz pulse keeps the selected row readable on a real screen; a 10 Hz blink of a full-width bar can tire the eyes.
+
+Unknown:
+- Hand-play, two PCs, Linux and a 4-player lobby were not tried by hand.
+
+### 2026-12-21, Lobby review: emote help, gamepad emotes, cleanup
+
+Observed:
+- After the layout cut, the footer controls line names only the pad keys, so nothing on screen told a player which keys
+  send the emotes.
+- A fresh-eyes review of the lobby code found leftovers: `CoopLobbyView` fields set but read by nothing (`self`,
+  `showChoiceHeading`, `readyCheck`, `selfReady`), `Lobby_HasStart` (a copy of the Start-row lookup `CoopLobby_Key`
+  ran again), eight `LobbyRoom_*` trampolines in `menu_game.c`, ship swatch and text classes `.ship-N` / `.ship-text-N`
+  and preview pixel classes `.ship-preview-N .ship-px-trim` / `.ship-px-accent` whose colors the inline properties
+  already set, `start` / `leave` row classes with no style, and `CoopLobby_SetChat` still carrying wrapping loops for
+  the second line it no longer has.
+- In the default keyboard map the pad's B is the C key: keyboard Z and R reach the pad's Z and R, but no keyboard key
+  sent the "Hi!" emote, and a gamepad sends the emotes through the pad's B, Z and R bits (X, LB and RB on an
+  Xbox-style pad), which the footer no longer names.
+
+Derived:
+- The emote decision is pure in `CoopLobby_Emotes` (`lobby.c`): the pad's B, Z and R bits send Hi!, Good luck! and
+  Ready?, and the keyboard letter B (`CoopKey_NameDown("B")` in `lobby_game.c`) sends Hi! on its press edge. Only the
+  letter B is gated by `CoopUi_WindowOrTyping()`: the pad buttons still send while the Co-op window is open (the lobby
+  owns the pad on the title screen), while a letter typed in a window field must not fire an emote. The key state
+  stores the raw key, not the gated one, and follows it while the lobby is closed, so closing the window or the lobby
+  with B held fires nothing. Z and R need no raw key: the pad bit path already gets them, and a raw key edge would
+  send twice on the next frame.
+- The Co-op window's lobby help (`lobby-emotes`, beside the ship scheme line while the lobby is up) names the controls:
+  keyboard B, Z, R and, on an Xbox-style gamepad, X, LB, RB. No engine mapping changed: the existing defaults already
+  send the emotes.
+
+Changed:
+- `src/port/coop/ui/lobby.h/.c`: unused view fields removed; `RoomRow`, `CycleRow` and `HeroTag` helpers; the chat
+  field is one `char chat[COOP_LOBBY_LINE_SIZE]` (no line count); `CoopLobby_SetChat` wraps only the newest line;
+  `CoopLobby_StartRow` exported and used by `CoopLobby_Key`; `CoopLobby_Emotes` added; `CoopLobby_Key` no longer
+  declares an unused loop variable. Confirm or right on Ship with Custom now gives Standard (right's result); left
+  still gives the last preset.
+- `src/port/coop/ui/lobby_game.c`: `Lobby_Emotes` sends what `CoopLobby_Emotes` asks for; `Lobby_StartRow` replaces
+  `Lobby_HasStart`; the inactive branch keeps the letter B state with `CoopLobby_Emotes(..., active false, ...)`.
+- `src/port/coop/ui/lobby_rml.cpp`: inline ship colors only; removed the `.ship-N`, `.ship-text-N` and
+  `.ship-preview-N .ship-px-trim` / `.ship-px-accent` CSS rules and the `start` / `leave` row classes; the chat line
+  uses `SetText` and `SetHidden`.
+- `src/port/coop/ui/menu_game.c`: `roomApi` points at the `CoopMenuGame_*` functions directly.
+- `src/port/coop/session/session.c`: `CoopSession_SetRoomInfo` compares the zeroed struct bytes only (every field is
+  one byte or a char array).
+- `src/port/coop/ui/menu_window.cpp`: `lobby-emotes` help text in the Co-op window while in the lobby.
+- Tests: `coop_menu_test.c` drops the removed fields and adds emote cases (pad B, Z and R bits; raw letter B press,
+  hold, release; window block; pad still sending while blocked; closed-lobby key tracking) and `CoopLobby_StartRow`
+  checks (host row 0, client -1); `coop_lobby_rml_test.cpp` drops the removed fields and chat line count;
+  `menu_test.py` `game_lobby` checks the help text and the host's three gamepad emotes in every window's `chat-log`.
+
+### 2026-12-21, Lobby audit fixes: layout fit, window Start, cancel
+
+Observed:
+- A review of the lobby pass found that the 320 x 240 screen overflowed: in a full lobby the content box ended at y 181
+  while the footer began at y 174 (footer 7 lines), and no test measured layout.
+- The Co-op window's Start button called `CoopMenu_Start` directly and skipped the 3 s countdown; a row click or pad A
+  during the countdown did not cancel it; `CoopLobbyGame_View` published room info as a side effect, and the countdown
+  went to late joiners.
+
+Derived:
+- The screen holds four players, three lines of rules, every row, a two-line message and every footer line only with
+  shared caps: hint and message share two lines (a longer message hides the hint), chat is the newest line only (cut
+  with `..`), one notice line shows event line, else radio, else build; a client's picks share a row; host rules take
+  two lines, client rules three; player lines are 10 px high.
+- `CoopLobbyGame_BeginStart` is the one Start path (pad, row click, window button); `CoopLobbyGame_Tick` publishes room
+  info and gives late joiners countdown 0; clicking another row or pressing A cancels.
+
+Changed:
+- `src/port/coop/ui/lobby.h/.c`: `COOP_LOBBY_CHAT_LINES 1`; hint/message share `COOP_LOBBY_SHORT_LINES`; host rules two
+  lines, client rules three; host rules without the `RULES:` prefix; shorter hints (`CHOOSE A CHARACTER FIRST.`,
+  `WAITING FOR PLAYERS TO GET READY.`), `F1: UPDATES`; newest chat line only; unused view fields removed.
+- `src/port/coop/ui/lobby_game.h/.c`: `CoopLobbyGame_BeginStart`, publish moved into Tick, cancel on other row clicks
+  and pad A, no side effect in the view.
+- `src/port/coop/ui/menu_window.cpp`, `menu_game.c`: window Start begins the countdown; room info keeps the countdown 0
+  after the level starts.
+- `src/port/coop/ui/lobby_rml.cpp`: compact header, content and footer; picks inline; notice priority; 10 px player
+  lines; corrected ship preview comment (4 x 4 blocks, 52 x 36).
+- Tests: `coop_menu_test.c` expectations for the new hints, host rules, chat line and cut; `coop_lobby_rml_test.cpp`
+  layout check with measured boxes plus two full views (host and client).
+
+Checked:
+- Release mirror build `b807e085b7fe-dirty`: `coop_menu_test sim` PASS 53 scenarios, `coop_lobby_rml_test` PASS (host and
+  client layout views fit), full Release menu suite run alone: 42/42 scenarios, `game_lobby` 20.5 s.
+- Debug test binaries rebuilt: `coop_menu_test sim` PASS 53 scenarios, `coop_lobby_rml_test` PASS.
+- Package and dirty zip rebuilt: 112 files, zip 6,004,110 bytes, SHA-256
+  `a4c0f2fd9b05d74998712d6f95c57f51d13405281279e25624b6988a08f8cf2c`; scan OK on the folder and extracted zip;
+  `Starship.exe` 16,301,056 bytes, SHA-256 `7d9b3a7e41958497f7daa405c8bc532fed26deda3175f1780042ced4615a307a`.
+
+Unknown:
+- The lobby was not viewed on screen after the layout change; the window Start button, cancel and emote keys were not
+  pressed by hand.
+
+### 2026-12-21, In-game lobby interactions and room info
+
+Observed:
+- The in-game lobby (`src/port/coop/ui/lobby.c`, `lobby_game.c`, `lobby_rml.cpp`) showed only the row list and a status or hint
+  line. A client could not see the host's rules, mode, start level or countdown, and the host's Start began the level at once.
+- `game_lobby` first failed after the lobby work: the test pad's fixed Down presses landed on the new Ready row at index 3
+  instead of Ship color (host saw `Player 2: Slippy - Standard`).
+
+Derived:
+- The Ready row belongs after Ship color and before Leave: rows in front of it keep their places for the pad and old scripts.
+- Room info (`CoopRoomInfo`, 58 bytes) is display only: the rules that start a level still travel in the level-start values, so
+  `SESSION_ROOM` (0x001F, protocol version 25) cannot change a level or the state hash. `lobby.c` stays free of game code
+  through `CoopLobbyRoomApi`, registered by `menu_game.c`.
+- The host's 3 s start countdown lives in `lobby_game.c`, so pure menu tests still start at once; navigation cancels it.
+- Emotes reuse `CHAT` (`CoopChat_Send`), so they show on the game screen and in the Co-op window history with no new message.
+
+Changed:
+- `src/port/coop/net/protocol.h`, `session/session.h/.c`: version 25, `SESSION_ROOM` 0x001F, `CoopRoomInfo`,
+  `CoopSession_SetRoomInfo/RoomInfo`; the host sends it when it changes and to each joining peer; bad room info on a client
+  ends that peer's session.
+- `src/port/coop/ui/menu.h/.c`: `CoopMenuView` host room fields (`hostRoom`, `host*`); names sync no longer hands names outside
+  a tick (`Menu_EmptyNames`).
+- `src/port/coop/ui/lobby.h/.c`: `CoopLobbyRoomApi`; Mode and Start level rows for the host; Ready row for clients with the
+  ready check on, after Ship color; HOST and READY / NOT READY player line tags; rules lines; `CoopLobby_Tick` event line
+  (4 s); 10x10 player pictures; footer chat lines (5 s).
+- `src/port/coop/ui/lobby_game.c`: host Start begins a 3 s countdown, navigation cancels it; B, Z and R emotes; view fills
+  pictures, chat and countdown; host publishes room info.
+- `src/port/coop/ui/lobby_rml.cpp`: animated starfield, pulsing selected row, 2x ship preview (52x36), `#rules`, `#log`,
+  `#chat`, `#countdown`, `pic-N` pictures and the emote key hints.
+- Tests: `coop_menu_test.c` scenario `lobby_extras`; `coop_lobby_rml_test.cpp` checks for the new elements, star twinkle, row
+  pulse and picture pixels. Docs: PROTOCOL.md, DESIGN.md, QA.md, README.md, `tools/coop/README.md`.
+
+Checked:
+- Release mirror build `b807e085b7fe-dirty`: `coop_menu_test sim` PASS 53 scenarios, `coop_lobby_rml_test` PASS.
+- Full Release menu suite on `Starship.exe` (`--game --no-build`): 42/42 scenarios passed. A first run at the same time as
+  the Debug build timed out once in `relay` (`the pick did not reach the other relay client`); `relay` passed alone in
+  0.2 s and the full suite alone passed 42/42.
+- Debug test binaries rebuilt: `coop_menu_test sim` PASS 53 scenarios and `coop_lobby_rml_test` PASS.
+- Package and dirty zip rebuilt from the same exe: 112 files; zip 6,003,772 bytes, SHA-256
+  `a8b5a2e560a16508c52f3308f65bb05d63d5b44be6d31d59f7cddc7c9e23e866`; `package.py --scan` OK on the folder and the
+  extracted zip.
+
+Unknown:
+- The lobby visuals were not viewed on screen; the lobby emotes and countdown were not pressed or watched by hand.
+
+### 2026-12-20, Landmaster and Blue Marine ship colors
+
+Observed:
+- Report: the picked ship color did not apply to the Landmaster and Blue Marine, and the dirty zip needed a rebuild to
+  test them.
+- `Display_Landmaster` (`src/engine/fox_display.c`) and `Aquas_BlueMarine_Draw` (`src/overlays/ovl_i3/fox_aq.c`) drew
+  their model display lists without calling `CoopShipPaint_Begin`, and `ship_paint.cpp` held only the four Arwing
+  texture paths, so both vehicles always kept Standard blue.
+- Decoded `sf64.o2r` RGBA16 textures and the vehicle display lists: the Landmaster main model and cannon use the dark
+  blue hull panel `D_landmaster_30054A8` (95.8% blue texels) and the cyan lamp on the hatch `D_landmaster_3001680`
+  (32 cyan texels); its tracks, beige panels, fox emblem, yellow hazard stripe and mechanics hold no blue trim. The
+  Blue Marine body and parts use the all-blue hull `D_blue_marine_3003980`, the blue stripe on the beige panel
+  `D_blue_marine_3002980` and the blue-purple hull stripes `D_blue_marine_3004180` (stripe rows mostly saturation
+  0.20 to 0.35, with four texels at 0.15); its grey panels, green arrow, red fox emblem and grayscale engine blur
+  hold no blue trim.
+- The Landmaster hull and Blue Marine hull/stripe base textures are dark navy (HSV value about 0.26). Off-line
+  recolored sheets at the Arwing's constant 1.08 value gain made Gold dark olive and Azure close to Standard blue.
+
+Derived:
+- The same hue replacement fits both vehicles. Blue Marine's hull stripes need a lower saturation floor (0.15 instead
+  of 0.22) so both light and dark stripe rows change together. Dark hull textures get a value gain (Landmaster hull
+  2.0, Blue Marine hull 2.0 and stripe 1.8; Blue Marine hull stripes 1.15; lamp and Arwing 1.08) so each scheme
+  stays clear of Standard while shading remains. Bind the overrides around the whole vehicle draw: the Landmaster
+  model and cannon in `Display_Landmaster` (not versus mode, which uses `ast_versus` textures), and all five Blue
+  Marine parts in `Aquas_BlueMarine_Draw`. Begin is all-or-nothing: every texture of the vehicle must load before
+  any override is emitted, and only then does the trace mark the scheme. Display only: no protocol, game state or
+  state hash change.
+
+Changed:
+- `src/port/coop/game/ship_paint.h/.cpp`: added the `CoopShipPaintVehicle` enum (Arwing, Landmaster, Blue Marine) and
+  per-vehicle texture arrays (4, 2 and 3 RGBA16 textures) with per-texture minimum saturation and value gain.
+  `CoopShipPaint_Begin/End` take the vehicle; Begin checks all textures before emitting any override.
+- `src/engine/fox_display.c`: `Display_Landmaster` calls Begin/End and `CoopShipColor_MarkDrawn(player->num, scheme)`
+  when in `GSTATE_PLAY` and not versus mode. `src/overlays/ovl_i3/fox_aq.c`: `Aquas_BlueMarine_Draw` does the same
+  for all Blue Marine parts. Updated comments in `ship_color.h/.c`, `view_trace.h/.c` and the draw headers.
+- `tools/coop/menu_test.py`: added `game_ship_color_landmaster` and `game_ship_color_bluemarine` (a host alone picks
+  Gold, chooses Macbeth or Aquas in the lobby's level dropdown and starts it, and the view trace must report
+  `ships=0:2` with drawing on; the dropdown shows its first 8 rows, so Macbeth row 10 is picked with keyboard Down
+  ten times and Enter) and `game_ship_color_bluemarine_pair` (host Gold, client Azure, Aquas: both view traces draw
+  `ships=0:2,1:4` with equal hashes). Updated `tools/coop/README.md`, `README.md`, `docs/coop/DESIGN.md`.
+- Rebuilt the package and dirty zip (build id `b807e085b7fe-dirty`).
+
+Checked:
+- Mirror Release build (`b807e085b7fe-dirty`): PASS.
+- `game_ship_color_landmaster`: PASS (2.2 s), solo host with Gold starts Macbeth (level 11), view trace draws
+  `ships=0:2` with drawing on. `game_ship_color_bluemarine`: PASS (2.4 s), solo host with Gold starts Aquas
+  (level 13), view trace draws `ships=0:2` with drawing on. `game_ship_color_bluemarine_pair`: PASS (10.8 s), host
+  Gold and client Azure in Aquas, both view traces draw `ships=0:2,1:4` with the same hash on 1279 frames.
+- `game_ship_color_solo` PASS (2.2 s), `game_ship_color` PASS (9.7 s, 1700 equal hash frames), `game_team_health`
+  PASS (10.3 s) and `game_radio_box_solo` PASS (7.3 s) on the same build.
+- Off-line PNG contact sheets of the five recolored textures for all 8 schemes looked at with the value gains: the
+  dark hulls take bright, distinct scheme colors (Azure clearly lighter than Standard, Gold clear), while beige,
+  grey, red emblem, green arrow and yellow hazard texels stay unchanged. The vehicle frame in game was not looked at
+  on screen.
+- Package scan passes on the package folder and on the extracted dirty zip. `Starship.exe` SHA-256
+  `a46f8e2c4b38a204223e850fd92df73e58b9074ea4ba5277fb1159d10af30e4d`; dirty zip 112 files, 5,965,653 bytes,
+  SHA-256 `d26c48f486f2f13856fad3d94355efbc2c77cdf8f69709ad4b06613a57c522d0`.
+
+Not checked: the Landmaster and Blue Marine in level viewed on screen (the view trace, drawn Fast3D run and off-line
+recolored texture sheets only); split-screen vehicle colors; an online client in a Landmaster level (a Blue Marine
+client is covered by `game_ship_color_bluemarine_pair`); Landmaster versus-mode textures (`ast_versus`, outside
+co-op); two PCs; Linux.
+
+### 2026-12-20, solo host ship color fix
+
+Observed:
+- Report: after a player picked a ship color, the ship did not change color. The earlier screenshot had a host alone
+  in a session (`Hosting on port 46464, 1 of 4 players`), where the color picker is shown in the Co-op window.
+- In `src/engine/fox_display.c` `Display_ArwingWings` called `CoopShipPaint_Begin` only when `CoopPlayers_IsCoop()` was
+  true. That is false when the session has one human and one camera (`CoopPlayers_Count() == gCamCount == 1`), so a
+  host alone picked a scheme, the session stored and synced it, and the Arwing draw skipped the recolor.
+- Reproduced before the fix with a new `menu_test.py --game` scenario `game_ship_color_solo`: solo host with Gold
+  selected emitted `ships=-` on every view trace line in Corneria.
+
+Derived:
+- The color data and the recolor code were right; the solo-host draw gate skipped them. Call the recolor for every
+  play-mode Arwing draw and let Begin decide (it returns false for Standard), so a chosen color applies in solo host,
+  host with client and split pairs, while Standard and offline play stay upstream's.
+
+Changed:
+- `src/engine/fox_display.c`: `Display_ArwingWings` now calls `CoopShipPaint_Begin` with the slot's scheme without the
+  `CoopPlayers_IsCoop()` gate (Begin returns false for Standard), and calls `CoopShipColor_MarkDrawn` only when Begin
+  registered overrides, so the trace no longer passes when paint fails. Updated comments in `ship_color.h`,
+  `ship_paint.h` and `test/view_trace.h`.
+- `tools/coop/menu_test.py`: added `game_ship_color_solo` (host alone in a session, picks Gold, starts Corneria,
+  checks `SF64_COOP_VIEW_TRACE` draws `ships=0:2` with drawing on) and a shared `ship_schemes` trace parser. Also
+  relaxed the `game_ship_color` row regexes for the ready suffix and clicked `ready` on the client, so the two-player
+  scenario starts with the current ready check.
+- Updated `docs/coop/DESIGN.md` (also corrected the old sentence that SESSION_SHIP stays one scheme per client),
+  `docs/coop/QA.md` and `tools/coop/README.md`.
+
+Checked:
+- Mirror Release build (`b807e085b7fe-dirty`): PASS.
+- `game_ship_color_solo`: PASS (2.4 s), `ships=0:2` only after paint registered; `game_ship_color`: PASS (9.7 s),
+  both games draw `ships=0:2,1:4` with the same hash on 1703 frames; `game_team_health` and `game_radio_box_solo`:
+  PASS on the same build.
+- Package scan passes on the package folder and on the extracted dirty zip. `Starship.exe` SHA-256
+  `018a178a5336becbd132b5bcf28914cd3fd24512511b50a5ef8ef9b475af7f5e`; dirty zip 112 files, 5,965,205 bytes,
+  SHA-256 `955237db488fb40077c96fe2aed2a5c7d7deaf2c25775373247d3a20ffaf376d`.
+
+Not checked: the recolored Arwing in the solo-host run viewed on screen (the view trace and drawn Fast3D run only); the
+same recolor was looked at on screen for all schemes in the two-player draw check of 2026-12-19. Landmaster and Blue
+Marine kept Standard colors in that pass (recolored by the newer 2026-12-20 vehicle entry above).
+
+### 2026-12-20, radio box picture byte order fix
+
+Observed:
+- Report with screenshot: the player's own picture in the radio box showed as a magenta/white noisy patch with rainbow
+  edge speckles, while the Co-op Settings preview of the same picture showed it clearly (the preview uses the 48 x 48
+  RGB bytes directly).
+- `src/port/coop/game/avatar.c` `CoopAvatar_Set` built each RGBA16 texel `(r5 << 11) | (g5 << 6) | (b5 << 1) | 1`
+  in a `uint16_t` array; on the little-endian x86 host that stores the low byte first. The renderer reads RGBA16
+  texture bytes as big-endian texels, as the game's own RGBA16 assets are stored and as `ship_paint.cpp` reads and
+  writes them (high byte first).
+- Swapping the two bytes of each texel moves the R/G/B bit fields and the opaque bit, so many pixels take wrong
+  colours or become transparent holes: the noisy patch in the screenshot.
+
+Derived:
+- The picture itself, its loading and scaling and the window preview were correct. Only the RGBA16 byte order handed
+  to the display list helpers was wrong; display only, no protocol, state or hash change.
+
+Changed:
+- `src/port/coop/game/avatar.c`: `CoopAvatar_Set` writes each RGBA16 texel as two bytes, high byte first.
+  `src/port/coop/game/avatar.h` documents the big-endian order.
+- Rebuilt package and dirty zip (build id `b807e085b7fe-dirty`).
+
+Checked:
+- Mirror Release build (`b807e085b7fe-dirty`): PASS.
+- `CoopAvatar_Set` byte order with the workspace compiler (one-off check): red `(255,0,0)` gives bytes `F8 01`, white
+  `(255,255,255)` gives `FF FF`, `(128,64,32)` gives `82 09`, and clearing removes the texture; PASS.
+- `python -I tools/coop/radio_text_test.py`: PASS 60 checks.
+- `python -I tools/coop/menu_test.py --game --only game_radio_box_solo,game_avatar_name,game_team_health` in the
+  mirror: `game_radio_box_solo` PASS (7.9 s), `game_team_health` PASS (10.2 s); the extra `game_avatar_name` run
+  failed before the level (`Player 2` joined but never became ready during start), unrelated to this change.
+- Package scan passes on the package folder and on the extracted dirty zip. `Starship.exe` SHA-256
+  `8085f28cfd3b367257f98d0a03a99ef0ab8b1afcb9c2f95e1688b668e1eaa240`; dirty zip 112 files, 5,965,360 bytes,
+  SHA-256 `5f90234bdf63a521823bc48791cbb2e50f2e314340946f225c535276f213a01d`.
+
+Not checked: the radio box viewed on screen after the fix (the view trace records which portrait is selected, not
+its pixels). The byte order matches the game's own RGBA16 assets and `ship_paint.cpp`.
+
+### 2026-12-20, team health bars during play
+
+Observed:
+- Team shields were drawn only on the level start card (`HUD_TitleCard_Draw`), the pause screen and the level clear
+  status screen (`HUD_TeammateStatus_Draw`, `fox_hud.c`), and in the radio box while a wingman speaks. In Co-op the
+  bars over other human ships (`CoopView_DrawShieldBars`) show humans only, not the CPU wingmen.
+- The right side of the screen below the top HUD is unused during flight (lives, bombs and boost are above y = 60; the
+  boss bar is on the left; the radar starts at y = 162; the radio box is at the bottom left).
+
+Derived:
+- An always-on display can reuse `HUD_TeamShields_Draw` and `CoopTeam_DisplayShields`, the same bar and value the
+  status screens use, with the labels and `DOWN` text of the team status rows. It is display only and must not enter
+  the game state or hash.
+
+Changed:
+- `src/engine/fox_hud.c`: new `HUD_TeamHealth_Draw`, called from `HUD_SinglePlayer` when `gCoopTeamHealth` is on
+  (default 1), `gPlayState == PLAY_UPDATE`, not versus, not training, not during the viewed player's intro/next/complete
+  states, and not on the level start or clear screens. Three rows for team ids 1, 2, 3 (Falco, Slippy, Peppy) sit at
+  x = 196..310, y = 62..106 (`COOP_TEAM_HEALTH_*` in `team.h`), inside the top 120 px band each split-screen view
+  shows, with a right-aligned label (human names follow `gCoopPlayerNames`; classic FALCO, SLIPPY, PEPPY otherwise).
+  A downed wingman gets a grey label and yellow `DOWN` inside the bar; an absent wingman (team shield -2) gets an
+  empty bar without `DOWN`.
+- `src/port/coop/game/view.c`: the same rectangle is in `sTagHudRects`, so the ship tags move clear of the bars; the
+  display-only row notes are reset in `CoopView_BeginDraw`. `src/port/coop/game/team.c` / `team.h` hold the notes and
+  layout constants; `src/port/coop/test/view_trace.c` / `view_trace.h` write them as `teamhud=`.
+- `src/port/coop/ui/menu_window.cpp`: Co-op Settings checkbox `team-health` ("Team health bars during play",
+  `gCoopTeamHealth`).
+- `tools/coop/menu_test.py`: `game_team_health` checks the switch saves off and on, the host sees WING for its human
+  Falco wingman, the client with names off sees classic FALCO, both see SLIPPY and PEPPY at 255 on an active frame
+  (`p0=3`), a local split-screen game draws them too, and a Campaign game with `gCoopTeamHealth=0` shows no `teamhud=`
+  rows. Updated `docs/coop/DESIGN.md` and `tools/coop/README.md`.
+
+Checked:
+- Mirror Release build (`b807e085b7fe-dirty`): PASS.
+- `python tools/coop/menu_test.py --game --only game_team_health`: PASS 1/1 (10.2 s).
+- `--only game_radio_box_solo,game_radio_box_campaign,game_split_mode`: PASS 3/3 (7.3 s, 7.3 s, 1.4 s).
+- `python -I tools/coop/radio_text_test.py`: PASS 60 checks.
+- Rebuilt package and dirty zip; `package.py --scan` passes on the package and extracted zip. `Starship.exe` SHA-256
+  `1cc07c6f403b7692d9c0abe287c06c40c238f88ae8a857f09054d2378091f037`; dirty zip 112 files, 5,965,374 bytes,
+  SHA-256 `4ea0736270e639b2ed0e2439300fd7b3269838dd6996687865e6b1ff3958fbab`.
+
+Not checked: the bars viewed on screen in this pass (view trace and pure tests only).
+
+### 2026-12-20, radio box in solo and campaign intro
+
+Observed:
+- Report: during the intro the radio box still showed Fox's picture and the Fox name instead of the player's chosen
+  picture and name. Reproduced in the mirror real game: a host alone in a Co-op session (name `Captain`, picture
+  loaded) on Corneria's opening Fox radio lines gave `radio=0:-1:0:-` (classic portrait and label).
+- Cause, session path: `CoopTeam_RadioPlayer` required `CoopPlayers_IsCoop()`, which is false when the session has one
+  human (`CoopPlayers_Count() == gCamCount == 1`), and `Radio_CoopText` also returned early on `!CoopPlayers_IsCoop()`.
+  With two or more humans the earlier `game_radio_box` scenario already passed.
+- Cause, no-session path: with no session `Game_SyncAvatars` cleared every picture and `Menu_Names` passed empty names,
+  so a normal single-player Campaign could not see the picture or name chosen in Co-op Settings either.
+
+Derived:
+- Player 0 is human with one player and in single-player Campaign; the custom picture and name should show there too.
+  CPU wingmen stay classic because `CoopTeam_Player` still returns -1 in a non-co-op game; versus keeps -1 too.
+
+Changed:
+- `src/port/coop/game/team.c`: `CoopTeam_RadioPlayer` maps Fox to player 0 when co-op has Fox in slot 0, when the game
+  has one human, and in a single-player campaign (`gCamCount == 1`); versus returns -1. `src/engine/fox_radio.c`:
+  `Radio_CoopText` checks only the names switch; with no typed names it still does nothing. With no picture or name,
+  the classic Fox portrait, label and text stay.
+- `src/port/coop/ui/menu_game.c`, `menu.c`, `menu_window.cpp`: with no session the Co-op menu's own pictures and names
+  for local seats 0 and 1 feed the display modules (single-player Campaign and local split); a name edited in
+  Settings is applied to the menu and to an open session at once.
+- `tools/coop/menu_test.py`: added `game_radio_box_solo` (host alone in a session, picture and `Captain` typed) and
+  `game_radio_box_campaign` (single-player Campaign outside a session through `SF64_COOP_TEST_START_LEVEL`, name and
+  picture from config); both expect `radio=0:0:0:CAPTAIN` and CPU Falco/Slippy/Peppy `-1:0:-`.
+
+Checked:
+- `python -I tools/coop/radio_text_test.py`: PASS 60 checks.
+- `python tools/coop/menu_test.py --game --only game_radio_box_solo,game_radio_box_campaign,game_radio_box,game_radio_box_boss`
+  in the mirror: PASS 4/4 (8.3 s, 7.3 s, 8.8 s, 9.9 s). Multi-player host/client switches and the Andross boss line
+  still pass; `game_split_mode` passes (1.4 s).
+- Release build pass. Intro radio box checked by view trace, not viewed on screen in this pass.
+
+### 2026-12-20, radio box player pictures and names
+
+Observed:
+- `team.c` adds `CoopTeam_RadioPlayer(radioId)`: Fox (base, +1, and `RCID_FOX_EXPERT` +1) maps to player 0 when
+  co-op runs with Fox in slot 0; Falco, Slippy and Peppy (base and +1) map through `CoopTeam_Player`, so a character
+  no human flies (a CPU wingman) and every non-player speaker return -1.
+- `fox_radio.c` uses the slot's 48 x 48 RGBA16 picture from `avatar.h` in place of the 44 x 44 character portrait,
+  scaled to 44 x 44 with the same vertical animation; without a picture the original portrait stays.
+- `fox_hud.c` `HUD_RadioCharacterName_Draw` uses `CoopNames_Label(slot)` for a player speaker (typed name, else
+  character name); bosses, ROB64, Katt, Bill and other speakers keep the original switch names.
+
+Derived:
+- Display only. No game state, state hash, protocol or lockstep change. Protocol stays 22.
+
+Not checked: the radio box viewed in a real game, a custom picture drawn in the portrait slot, split-screen lower
+view, or a radio line for each player character.
+
+### 2026-12-20, mouse aim, comms filter and monitor improvements
+
+Observed:
+- Mouse aim: `mouse_aim.c` adds `CoopMouseAim_ApplyFull` (separate X/Y sensitivity, invert Y, optional fine-aim
+  assist 0 to 100) and `CoopMouseAim_ClampAssist`; `CoopMouseAim_ApplyEx` stays as the assist-0 wrapper.
+  `mouse_aim.cpp` reads `gCoopMouseAimSensitivity`, `gCoopMouseAimSensitivityY`, `gCoopMouseAimInvertY`,
+  `gCoopMouseAimAssist`, `gCoopMouseAimSeat` and `gCoopMouseAimToggleKey` (default F8), applies to the chosen local
+  seat port, and `CoopMouseAim_StatusLine` feeds the game-screen `MOUSE AIM: LOCAL <n>  [<key>: OFF]` line.
+  `key_state.c` is the shared key helper: Windows `GetAsyncKeyState` when the foreground window is the game, SDL key
+  state otherwise. Windows raw input is used while captured, so pointer acceleration is off.
+- Microphone monitor: `voice.c` uses a 32-frame monitor ring that drops the oldest frame when full and refills
+  playback to a 4-frame (80 ms) target after each game frame, up to 8 frames per update; capture PCM feeds an input
+  level/clipping meter and gate-open state. New options `gCoopVoiceOutput` (output picker, live reopen),
+  `gCoopVoiceMonitorTalkOnly`, `gCoopVoiceSelfMute` and `gCoopVoiceMuteKey` (default M); self mute silences send and
+  monitor. Settings has level bar with clipping, gate slider/state, microphone and output pickers, talk-only, mute,
+  speaker-feedback warning, 660 Hz test tone and one-second record/playback. Talk-only mode checks the real private
+  talk state (voice chat on, private radio allowed, target selected), not raw key state; recording needs an open
+  capture device, the record button says "No microphone to record" without one, and a stalled recording times out
+  after 2.5 s.
+- Comms filter: `voice_filter.c` replaces the old 350/3000 Hz filter with the in-game comms chain: 450 Hz high-pass,
+  2.8 kHz low-pass, 1.4 kHz presence boost, `tanh` drive 2.4 scaled to 0.86 full scale, envelope-gated deterministic
+  static, 8 kHz sample-and-hold and quantisation to 1/24 steps.
+- Tests: `voice_test.py` PASS 1012 checks (887 pure + 125 real-entry); `mouse_aim_test.py` PASS 37 checks. The entry
+  harness caught monitor test playback draining the recording buffer while still recording; `Voice_MixTestRecord`
+  now returns while `sTestRecording` is true.
+
+Derived:
+- Voice, filter, monitor and mouse aim stay audio/display/input-mapping only; no game state, state hash, protocol or
+  lockstep change. Protocol stays 22.
+
+Not checked: real microphone/headphones audio heard, real mouse capture/aim/HUD seen, Settings tab clicked, Alt-Tab or
+fullscreen change during play, Windows raw-input timing, Linux, Debug build.
+
+### 2026-12-20, voice/radio follow-ups 2 to 9
+
+Observed:
+- `protocol.h`: `COOP_PROTOCOL_VERSION` 22. `VOICE` is 167 bytes and `VOICE_PRIVATE` is 168 bytes; both carry a
+  4-byte IMA ADPCM state (predictor S16 LE, step index 0 to 88, reserved 0) and 160 nibble bytes after their headers.
+  `voice_protocol.c` adds `CoopVoice_CompressFrame/DecompressFrame`, `CoopVoice_GateOpen`, `CoopVoice_BeepWrite`,
+  `CoopVoice_PreviousRadioTarget`, gamepad helpers and `CoopVoice_RadioKeysUpdateInput` (direct 1 to 4 keys and L3 +
+  D-pad radio input).
+- `voice_route.c`: pure session view and fake-transport-testable routing for team broadcast, private one-target relay,
+  host-local playback, client rejection and separate team/private sequence continuity across close/reopen. It also fixes
+  host/client private routing for transport peer 0 (the first client on a host, the host on a client); the old helper
+  assumed peer 1 to 3 and dropped the first client.
+- `voice.c`: all capture and radio input stop while `CoopVoice_Update` receives `uiBlocked`; open microphone, team PTT and
+  private radio all obey it. The silence gate drops quiet frames with 5 frames of hold. Team and private streams share
+  one `CoopVoiceStream` helper. Private radio works in a level and the lobby; names come from session names, character
+  or P<n>; `gCoopVoicePrivate` refuses incoming private voice and `gCoopVoicePrivateVolume` scales it separately.
+  Private speaking has its own mask, amber HUD line `P<n> RADIO -> YOU`, amber ship-tag speaker, and local beeps.
+- `menu_window.cpp`, `chat_game.c`, `view.c`, `lobby_game.c`, `lobby_rml.cpp`: new voice settings (gate, private switch,
+  private volume), gamepad hint (notes that optional L-to-charge also uses L), radio line with talk buttons, lobby
+  radio line, distinct private marks, and L3 + D-pad no longer sends quick messages or moves the lobby row. `Engine.cpp`
+  maps `BTN_L` to left stick click (L3) and `test_pad.c` maps `L_TRIG` to L3.
+- Entry harness (`tools/coop/voicetest/voice_entry_test.c`, fake headers in `vfakes/`): compiles real `voice.c` with fake
+  SDL/CVar/player/session/transport and drives the real entry points. It caught and now covers a first-open bug: the
+  zeroed jitter buffers were not initialized until a close, so a first received frame with sequence 0 was dropped;
+  `Voice_Open` now calls `Voice_ResetAllStreams()`. It also covers the ADPCM overflow fix (64-bit error sum), the team
+  outgoing peer-list fix for a small buffer, lobby radio, capture blocking/gate, L3 + D-pad, host/client private routing
+  and sequence continuity.
+
+Derived:
+- Voice, radio, beeps and markers remain display/audio only and add no game-state, state-hash or lockstep data.
+
+Not checked: real audio heard, real microphone, three- or four-player session over a transport, HUD/lobby/radio line
+looked at in a game window, menu widgets clicked, Steam/Open Net, Linux, Debug build.
+
+### 2026-12-20, private player-to-player radio
+
+Observed:
+- `protocol.h`: `COOP_PROTOCOL_VERSION` 21; `VOICE_PRIVATE` is 0x0084 (644 bytes: target, sender, sequence, reserved 0,
+  320 samples). The normal 643-byte `VOICE` packet and team relay/mix path stay as they were.
+- `voice_protocol.c`: `CoopVoice_PrivatePacketWrite/Read`, `CoopVoice_NextRadioTarget` (ascending through other active
+  slots, then OFF/-1) and `CoopVoice_PrivateRelayPeer` (host sends one copy to the target's client peer, plays locally
+  for host slot 0, drops forged senders and own split-screen targets).
+- `voice.c`: in a level T cycles the local target and holding G sends private voice; private capture suppresses team
+  capture while held. Separate private jitter, filter and heard state play at full volume with per-slot volume/mute and
+  the radio filter. Host route, client own-seat check, speaking marker, `RADIO: P<n>` / `RADIO: OFF` HUD line, and key
+  pickers in the co-op window.
+
+Derived:
+- Private voice is display/audio only and adds no game-state, state-hash or lockstep data. Only the target and the
+  sender's own screen mark the sender as speaking.
+
+Not checked: real audio heard, three- or four-player relay over a real transport, in-game HUD and target selection
+seen, menu key pickers clicked in the game window, Linux.
+
+### 2026-12-20, speaker mark on the ship
+
+Observed:
+- `view.c` draws the speaking mark in the existing ship tag (`CoopView_DrawTag`) from `CoopVoice_SpeakingMask()`, and
+  includes it in tag bounds and overlap placement. The lobby `[SPEAKING]` and game `P<n> SPEAKING` markers stay.
+- `voice.h` has a test-only `CoopVoice_TestSpeaking` hook; `view_trace.c` reads `SF64_COOP_TEST_SPEAKING` and writes
+  `speaks=<player>,...`. `view_check.py` checks it with mask 2 (player 1 speaking).
+
+Derived:
+- The speaking mark needs no network message or game-state change: each client already holds the voice mask from the
+  existing voice packets.
+
+Not checked: real game draw and `view_check.py` run (no `sf64.o2r`), visual look of the icon.
+
+### 2026-12-19, follow-up items 1, 2, 4, 5, 6 and 11
+
+Observed:
+- `protocol.h`: `COOP_PROTOCOL_VERSION` 20. HELLO is `flags(1) + joinCode(8) + identity`. HELLO flag bit 0 is a split
+  pair, bit 1 is a live spectator; both set is malformed. Refusal bit 13 is `COOP_SESSION_REFUSE_JOIN_CODE`.
+- `session.c`: `joinCode[9]` with `CoopSession_CleanJoinCode` (ignore dashes/spaces, upper-case, 1-8 letters/digits),
+  `SetJoinCode`/`JoinCode`; `JoinCode_FromWire` validates the fixed 8-byte field on the host; spectator peers have
+  `Peer.spectator`, seat count 0, welcome `0, 0`, no roster/wingman use, are not counted by `Host_JoinedCount`, and
+  their leave does not clear seats or start a recovery. Client spectator self count 0, self -1, no pick. Per-seat ship
+  colors use `ownShip[2]`/`sentShip[2]` and `CoopSession_SetSeatShip`.
+- Lockstep: `CoopLockstepConfig.spectator` gives local mask 0 and `Link_Carries` false; `CoopSyncGame_BeginSpectator`
+  sets self -1, skips desync/repair and record writing; `menu_game` marks spectator peers in `spectatorPeers`, which
+  opens their host link for all input and refuses any input block from them.
+- Menu: join code field and `CoopMenu_SetJoinCode`; "Join as spectator" checkbox (`spectatorJoin`); player list mute
+  toggle (`player-mute-N`) and `[MUTED]`; Results tab with `CoopMenu_RankLine`; second ship picker `ship-color2`;
+  `lastRelayServer`/`lastRelayRoom` and `CoopMenu_TakeOverHost` with `takeover-host` button.
+- Fixed from Debug build: `JoinCode_FromWire` now zeroes `out` before filling it (the trailing byte was uninitialized).
+
+Derived:
+- Spectator adds no simulation input; host sends all inputs and spectator sends only confirmations.
+- Relay takeover re-hosts the same room; the old session state is not transferred.
+
+Review changes:
+- A `LEFT` event for a spectator now carries `spectator`, so the host menu does not end the session when a spectator
+  leaves a level. Client spectator views use `self = 0xFF` (no seat, no choice rows), and status says spectator.
+- Menu rejoin and session open share `Menu_ApplySeatSettings`, which restores both seats' names, pictures and ship
+  colors (fixes pair rejoin losing them and the broken indentation).
+- After each welcome every local ship color is sent again, Standard included (a sentinel in `sentShip`), so a rejoin
+  cannot leave the host and client showing different colors.
+- Direct `coop_lockstep_test spectator` checks header-only spectator messages (no input blocks), input reads, no
+  stalls, host `spectatorPeers` link, and refusal of a forged input block from the spectator link.
+- The five mutation survivors: a rejoin while `recovering` is under way now has direct `host_resume` coverage (JOINED
+  `resumed == 0`, then the level starts again), `host_rejoin` checks `resumed == 0` with resume off, and the redundant
+  `CLIENT_ACTIVE` guards in all four client send helpers (`Client_SendPlayerName`, `Client_SendReady`,
+  `Client_SendAvatar`, `Client_SendShip`) plus the dead `!q.resume` recovery branch in `Host_Rejoin` were removed; their
+  stale mutant entries were deleted. `Client_Poll` says why the `selfCount == 0` check is enough before the welcome.
+  `names_258_client_never_sends` now breaks the local loop, and `resume_other_slot_resumes` is renamed
+  `resume_during_recovery_resumes`. PROTOCOL.md states the rejoin-during-recovery rule without the obsolete other-slot
+  case.
+
+Not checked: real game window, live spectator in a level, two-PC relay takeover. Full Debug mutation run after
+this cleanup: all 526 breaks caught, no survivors.
+
+### 2026-12-19, follow-up items 6, 5, 7, 9, 10 and 8
+
+Observed:
+- `COOP_PROTOCOL_VERSION` is 19; `SESSION_READY` (0x001E) is 4 ready bytes + 4 partner bytes + 1 flags byte from host to
+  client, and 4 ready bytes from client to host. The host sends the room state only when a ready check, ready flag or
+  pair partner needs sharing (and once to clear it), so a plain room keeps its old message sequence.
+- Per-seat identity: `SESSION_NAME` and `SESSION_AVATAR` accept any owned slot; clients send each local seat's name and
+  picture in turn. `SESSION_SHIP` stays one scheme per client and covers both seats of a pair. Voice accepts any owned
+  sender seat and mirrors the speaking marker to the pair partner. `menu.c`
+  `CoopMenu_SetName` keeps the session's started name (the menu test relies on this); names are applied at session
+  open, while avatar changes still apply live.
+- Item 5: `CoopPlayers_RumbleSlot` maps local seats to controller ports 0/1; `CoopSplitPads_Refresh` runs each
+  `CoopSplit_Tick` and re-applies pads when the connected set changes; `CoopSplitPads_Status` is shown in the menu.
+- Item 7: the ending-seen byte is kept in the own save; new ranking rows go to `coop_ranking.dat` (10 rows, 21 bytes
+  each) in the app folder. `save_merge_test.py` had lost its final-file comparison check; restoring it made the
+  existing merge mutants (`whole_byte`, `assigned`, `unused_bits_kept`, `note_played_as_clear`, `ending_not_kept`) fail
+  as intended. The complete save test passes 23 cases and 21/21 mutants when run from a short path (the deep Windows
+  workspace path hit `WinError 206`).
+- Item 8: `CoopBalance_FireTimer` scales fire timers down for 2 to 4 players (rounded, at least 1 frame);
+  `CoopBalance_ExtraShots` adds 1 extra enemy projectile for 3 players and 2 for 4. Applied at selected enemy shoot
+  sites; scripted/animation-cue bursts get extra density only.
+- Item 9: menu ready check, random pick, pair labels, ready suffixes and AFK hints. Pair random pick originally let
+  both local seats choose the same wingman because local 0's pending pick was not excluded for local 1; fixed in
+  `CoopMenu_RandomPickSeat` and `Menu_CanPickSeat`.
+- Item 10: `.sfcrec` v1 records have a 16-byte header (`SF64REC1`, version, self seat, local mask), level-start records
+  and per-frame input records; `lockstep_test` replays one offline with delay 0. `gCoopRecord` is off by default.
+- Tests in the Release mirror: `coop_session_test sim` PASS, including direct protocol 19 coverage (ready validation
+  on host and client, pair partners, per-seat names and pictures, malformed ready/room/name/avatar messages, host
+  random pick); `coop_lockstep_test` 12/12, 2610866 checks; `coop_menu_test sim` PASS 51 scenarios;
+  `coop_input_test` 16893/16893; `save_merge_test.py` PASS 23 cases, 21/21 mutants; `session_mutants.py --check`
+  passes (534 patterns), and the focused run of the 65 new/changed protocol 19 and per-seat breaks caught all 65
+  (the full mutation run was not run).
+- Review: removed redundant `readyDue` sets in `Host_Hello` and `Host_Rejoin` (`Host_RoomChanged` sets it for every
+  joined peer), renamed `Peer.readySent` to `roomShared` to match its meaning, simplified host `SetSeatName`, and made
+  client room-state validation reject a host that is not ready or a partner map that is not a matching pair.
+
+Derived:
+- Pending local picks must be part of the menu's pick rule: the roster only changes after the host answers, so two
+  seats of the same client can otherwise ask for the same wingman in one frame.
+- Any header layout change needs all objects that include it rebuilt (including test objects); the flat mirror object
+  folders do not track header dependencies reliably, and stale test objects produced a stack-cookie crash.
+
+Unknown:
+- Real game/UI, live in-game spectator, hot-plug hardware and Steam paths were not run in this workspace (no
+  `sf64.o2r`); the full `session_mutants.py` mutation run was not run.
+
+### 2026-12-19, follow-up item 8: split-screen pair joins online as one client
+
+Observed:
+- `COOP_PROTOCOL_VERSION` is 18. `SESSION_HELLO` is `u8 flags` (bit 0: pair) + identity; `SESSION_WELCOME` is
+  `u8 seat0`, `u64 session id`, `u8 seat1` (0 for one player), identity; `SESSION_PICK` is `u8 slot, u8 character`;
+  `SESSION_REJOIN` is `u64 id`, `u8 char1`, `u8 char2` (0 for one player), identity.
+- The host now stores explicit seats per peer (`Peer.seats[2]`, `Peer.seatCount`). Single and pair clients take the
+  first free seat(s), not `peer + 1`; pair late joins take the first two free wingmen; a pair join is refused with
+  `FULL` when fewer than two seats or two wingmen are free. Before the level both pair seats hold `UNPICKED`; remove,
+  kick and away keep both seats together. The primary seat owns name, avatar and ship color, which the host copies
+  to the second seat. [wrong for names and pictures, see 2026-12-19, follow-up items 6, 5, 7, 9, 10 and 8: each seat
+  now has its own name and picture; ship color stays one scheme per client for both seats.]
+- Lockstep has per-endpoint local and peer seat masks (`Config.localMask`, `Config.peerMask[]`,
+  `CoopLockstep_AdvanceSeats`); input routing captures controller ports 0 and 1 (`CoopInput_RouteSeats`,
+  `CoopInput_ControllerAt`); players hold a local seat list; split views use the local seats; the menu has a split
+  join flag, a second choice row and pair join/rejoin (`CoopSession_JoinPair`, `CoopSession_RejoinPair`).
+- Tests added: `Script_HostPair` and `Script_TestClientPair` in `coop_session_test.c`; `Sc_Pair` in
+  `coop_lockstep_test.c`; `Test_SplitPair` in `coop_menu_test.c`; `TestSeats` in `coop_input_test.c`. All passed in
+  the Release mirror build; `session_mutants.py --check` matches all 469 patterns.
+
+Derived:
+- A split pair needs no separate pick message or roster layout: explicit seat ownership plus the slot byte in
+  `SESSION_PICK` lets the host validate each pick against the peer's seats and validate both local seats in
+  `SESSION_ROSTER` / `SESSION_LEVEL_START`.
+
+Unknown:
+- The real game's split-screen view, menu window and pair join/rejoin were not run (the mirror has no `sf64.o2r`);
+  game/asset scenarios and the full mutation run were not run.
+
+### 2026-12-19, follow-ups 2 to 8: late join, browser paging, room controls, balance, callout, lobby voice
+
+Observed:
+- Protocol version is 17. New messages are `SESSION_REMOVE` (0x001D) and `CALLOUT` (0x0083); `SESSION_REFUSE` has bits
+  11 (room closed) and 12 (room full), and `SESSION_RECOVER` reason 5 is a late join.
+- `CoopSession` carries `lateJoin` (default off; the menu turns it on for hosted rooms), `maxPlayers` (2 to 4, default 4)
+  and `closed`. `Host_Hello` checks closed, started-without-late-join, room capacity (counting joined and connecting
+  peers) and a free wingman; a late join calls `Host_RecoverBegin` with reason 5 and clears `recoverDue` for the new peer.
+- Incoming player damage is scaled in `Player_ApplyDamage` by `CoopBalance_IncomingDamage`; enemy fire timers are not
+  scaled. The callout marker is stored per sender for 8000 ms and drawn by `Display_LockOnIndicator` in the caller's
+  chat color. Lobby voice works while a session is open and no level is playing; push-to-talk key is the CVar
+  `gCoopVoicePushToTalkKey` (default `V`).
+- The C test objects under the Release mirror were stale after struct layout changes (`menu.h`); deleting the `.obj`
+  files and rebuilding fixed a false `lobby is not active` failure. The session test's arbitrary refusal mask
+  `0x04030804` used old unused bit 11, which is now `COOP_SESSION_REFUSE_CLOSED`; the test now uses `0x04050004`.
+
+Derived:
+- Item 8 (a local split-screen pair joining online as one client) is not implemented: it needs seat pairs per peer, a
+  different welcome/roster layout, owner mapping, multi-local lockstep and split view/pad remap, plus another protocol
+  version bump.
+
+Unknown:
+- Real game menus with the new room rows and the Open Net room browser were not run in this workspace (no game assets
+  and no Open Net server binary available).
+
 ### 2026-11-16, #370: play with a bot, a launcher for a pilot client that joins a person's session
 
 `tools/coop/play_with_bot.py` starts one more game, the bot, that joins the session a person hosts from the co-op window
@@ -1871,6 +3708,305 @@ Unknown:
 - Release config and macOS: not tried in this session.
 
 ## Engine and players
+
+### 2026-12-19, save docs follow the earned planet events
+
+Observed: `save.h`, `PROTOCOL.md`, `DESIGN.md` and `hub/star-fox-64.md` now say that a planet the host had cleared before
+is earned by every player who plays it when the save hooks note the play, clear or medal event of the session. No
+code change; `save_merge_test.py` 19 cases, 17/17 mutants, and `check.py` ALL OK.
+
+### 2026-12-19, a planet the host had already cleared counts as earned, and the bosses go after the nearest flying human
+
+Observed:
+
+- Before, a session kept only flags new in the session's copy of the host's progress (decision 0017): a host who had
+  cleared Corneria before meant nobody earned it. Now `save.c` records events during the session with
+  `CoopSave_NoteEarn(slot, played|clear|medal, expert)`, called by the game's own save hooks:
+  `Map_PlanetSaveSlot_Setup` (`fox_map.c`), `HUD_Bolse_Area6_SaveData` (`fox_hud.c`) and the Venom 1 and Venom 2 ending
+  flags (`fox_option.c`). At `CoopSave_Leave` the noted flags are ORed with the copy's new flags, then ORed into each
+  game's own save as before. The notes are cleared at the first `CoopSave_Enter` of a session and ignored outside a
+  session. The old copy-diff rule stays, so writes without a hook still count.
+- `save_merge_test.py` now has 19 cases (`host_had_earn`, `host_had_medal_earn`, `host_had_expert`,
+  `earn_before_enter` added) and 17 mutants (`earned_dropped`, `note_ignored`, `note_played_as_clear`,
+  `note_expert_ignored`, `note_medal_ignored` added), all caught. The lockstep scenarios `save_kept_host_had` and
+  `map_saves_host_full` (Windows Release, 2026-12-19) show the client keeping Corneria's clear and played flags when
+  the host already had them; the host's Meteo stays the host's.
+- Boss aim: no source change was needed. All the bosses named in #220 already call `CoopAim_*`: Granga, the Shoguns
+  and robots of Sector Y, the Crusher rings and missiles, the Sarumarine, the Bacoon, the Spyborg, the Vulkain, the
+  Goras, Macbeth's train end, bombs, beams, turrets and car 7 blast, Bolse's laser cannons, the Gorgon, Andross, and
+  the explosions of Andross' escape. `other_bosses` ran all ten named runs on Windows Release (2026-12-19) and every
+  one kept equal hashes and its nearest-human checks. The README's stale "some boss fights still follow Fox alone"
+  issue was removed. Macbeth's ram at the end of the track still belongs to player 0 by the owner's choice, and
+  Titania's scripted cutscene path is player 0 as before.
+
+Unknown (not checked): no person has played these bosses; no three- or four-player run was made this session; Linux
+was not tried.
+
+### 2026-12-19, Boss Rush and Arcade: clearing the last stage leaves the map, not a next stage
+
+Before, `game_boss_rush_route` and `game_arcade_route` (`tools/coop/menu_test.py`, `mode_route`) cleared only the stages
+before the last one and stopped in the last stage; the final stage's clear was not run. Now `mode_route` clears every
+stage, reads each `clear frame=N level=L` line from the lockstep report and checks that both games cleared the same
+levels on the same frames, in the mode's stage order. It then waits for both games to show 300 consecutive
+`GSTATE_MAP` frames at level 9 with enough frames for the hash check, checks that the host and client still show
+their open session, compares the state hashes through the map, and compares every `route` line of both games:
+`L1,M1,L2,M2,...` through `M4` (Boss Rush) or `M8` (Arcade), with the last line `state=4`, `level=9`, `phase=1` or
+`0`. The co-op log still holds only the intermediate `stage clear, next level ...` lines. `Mode_NextStage` returns NULL
+for level 9, so `CoopModes_OnGamePreUpdate` leaves the final clear to the map; both games stay in the map and start no
+next stage. The last `route` line is written on the first map frame, before `Map_Setup_Play`, so the test shows the map
+was entered and stayed up with equal hashes; it does not check the map's mission counter, save update or idle state.
+
+Observed (Windows Release build of this working tree, two real games, no drawing):
+- `game_boss_rush_route`: PASS (7.7 s): 4 stage clears including level 9 on the same frames in both games, 3 stage
+  transitions, then the map at level 9 for at least 300 frames with no next stage; same hash on 1274 frames.
+- `game_arcade_route`: PASS (30.1 s): 8 stage clears including level 9 on the same frames in both games, 7 stage
+  transitions, then the map at level 9 for at least 300 frames with no next stage; same hash on 6260 frames.
+- `python -I tools/coop/check.py`: ALL OK.
+
+Unknown: the forced `SF64_COOP_LOCKSTEP_CLEAR` fadeout is not the real boss ending (Andross' ending cutscene in Boss
+Rush and Venom (Andross)'s escape in Arcade were not run); nobody looked at the map screen or pressed a button on it;
+the map's `Map_Setup_Play` path for Venom (whose `dest2` is `PLANET_NONE`) and its mission/save update were not
+checked, driven with input or run under a sanitizer; Linux was not run.
+
+### 2026-12-19, a player's picture sits above its name over the ship
+
+Earlier a picture stood in place of the name over the ship: `CoopView_DrawTag` drew the picture and returned, and
+`CoopView_NameBox` boxed only the picture. Now `CoopView_DrawTag` always draws the player's name from
+`CoopNames_Label(i)` (custom name when set, else the character name), shadow included, and when `CoopAvatar_Has(i)` draws
+the picture above it (`src/port/coop/game/view.c`). `TAG_PICTURE_BOTTOM` is 72 name units (the 64-unit name plus a
+one-texel gap) and the picture is 160 units square up to `TAG_PICTURE_TOP` 232. `CoopView_NameBox`, `CoopView_DrawTag`
+and `CoopView_TagGroupBox` use the union box of name and picture, so `CoopView_PlaceTags` keeps the whole stacked tag
+clear of other tags, the HUD, the radar and the screen edges. The hits list (`score.c`) and split screen do not change:
+the picture still replaces the face in the hits list. The Settings preview line, `README.md` and `tools/coop/README.md`
+say the picture is above the name. The view trace adds `pics=<player>,...` for the tags that drew a picture
+(`src/port/coop/test/view_trace.c/.h`, recorded by the draw path in `CoopView_TagPicShown`).
+
+Observed (Windows Release build of this working tree, two real games per session, no drawing):
+- `menu_test.py --game --no-build --only game_avatar_name`: PASS (9.4 s). Settings loads a 4x4 PNG picture and the name
+  Captain; the client's view trace shows tag `0:CAPTAIN`, `pics=0`, and its tag box is taller than 0.8 of its bar box
+  width (the name and picture together; a picture alone was 160 units and 2/3 of the bar width). The host's trace shows
+  tag `1:FALCO` with no `pics` and a shallow tag box. The box-height check tells the stacked tag from the old
+  picture-only tag: the picture alone made a square box about 2/3 of the bar's width, while name and picture together
+  are about as tall as the bar is wide.
+- `lockstep_test.py --no-build --speed max --only player_names,names_four`: PASS (7 s, 11 s). `player_names` keeps
+  CAPTAIN and SAM.OK! over the ships with the same hash on 2700 frames; `names_four` has no name or bar covering another,
+  a bar on a name, or a tag on the HUD, radar or screen edge on 1681 frames per game (same hash on 1728 frames), with
+  two or more names on screen on 351, 560, 748 and 681 frames and moved apart on 96, 184, 172 and 246.
+- `python -I tools/coop/check.py`: ALL OK.
+
+Unknown: nobody has looked at the screen to judge the stacked tag's look (gap, size and readability); the geometry
+check only sees the 320x240 trace boxes. The picture still replaces the face in the hits list; the split-screen tag uses
+the same draw code but was not run with a picture. A session with two or more pictures on one screen was not run:
+stacked tags are taller than the name-only tags that #7 fitted inside the HUD band, so more than one can clamp and
+overlap when three other ships are close.
+
+### 2026-12-18, game modes: Endless survival, Boss Rush and Arcade
+
+Added three modes beside Campaign. The host picks one in the Co-op window's Play tab, or in the Split tab for local split
+screen (`src/port/coop/ui/menu_window.cpp`). The mode is `gCoopGameMode`, in the level start values (value 172, 1-based;
+`COOP_LEVEL_START_VALUES` 183, `COOP_PROTOCOL_VERSION` 14) and in the state hash. `src/port/coop/game/modes.c` builds the
+start for each mode and advances Boss Rush and Arcade: after a real level clear the map is entered with `gLastGameState`
+`GSTATE_PLAY`, and on that frame `CoopModes_OnGamePreUpdate` builds the next stage with `CoopLevelStart_Entering` and
+enters it, without the map. Game over enters the map with `gLastGameState` `GSTATE_GAME_OVER` and is not advanced. Endless
+survival starts Training (`LEVEL_TRAINING`), and `CoopModes_OnPlayInit` sets `gChangeTo360` at the end of `Play_Init` so the
+next frame enters the all-range arena (`Training_Setup360`); `fox_tr360.c` skips the tutorial radio and R call in Endless,
+and player 0's down refills Fox in place while the team's lives remain, as Campaign's Fox refill does. The split screen
+mode combo fills the same level start through `CoopModes_FillStart`; `CoopSplit_End` resets the mode to Campaign.
+`CoopMenuGame_SessionEnded` resets it too, so a player who goes on alone after a network session plays Campaign.
+
+Observed (`menu_test.py --game`, Windows Release build of this working tree, two real games per session, no drawing):
+- `game_endless`: PASS, level 10 phase 0, same hash on 1454 frames (8.3 s); the host's player trace holds frames with
+  `level=10` and `mode=1` (`gLevelMode`, all-range), so the arena was entered.
+- `game_boss_rush`: PASS, level 1 phase 1, same hash on 1457 frames (8.3 s).
+- `game_arcade`: PASS, level 0 phase 0, same hash on 1454 frames (8.3 s).
+- `game_boss_rush_route`: PASS, 3 stage transitions (levels 2, 16, 9; phases 1, 0, 1), last level 9, same hash on 1454
+  frames (8.3 s).
+- `game_arcade_route`: PASS, 7 stage transitions (levels 1, 5, 14, 16, 13, 7, 9; all phase 0), last level 9, same hash
+  on 5882 frames (28.5 s). The route runs Corneria to Venom (Andross) with the team's upgrades kept through
+  `CoopLevelStart_Enter` and the map entered only for one frame between stages.
+- `game_split_mode`: PASS (1.5 s): Boss Rush picked in the Split tab hides the level dropdown, Start split screen enters
+  Meteo (level 1 in the player trace), Stop ends it and the mode shows Campaign again.
+- `game_mode_reset`: PASS (2.6 s): player 2 leaves an Endless session in Training; the host shows the session-over
+  message and goes on flying alone, and its trace's new `game_mode` field (`gCoopGameMode`; `mode` stays `gLevelMode`) goes
+  from 1 to 0. Before the reset, a solo game after a mode session kept the mode's behavior (Endless Training or an
+  Arcade/Boss Rush auto-advance) and the session-end path left `gCoopGameMode` at 1.
+- Earlier route attempts cleared stages with `gDebugLevelComplete` L presses in the host's replay; the replay's pads do not
+  reach lockstep's local input (the lockstep driver feeds port 0) and debug L does not finish Corneria on its own
+  (NOTES.md 2026-11-06, #61), so `game_arcade_route` timed out in the map after the level ran on to game over. Boss Rush's
+  earlier pass had come from Meteo and Sector X phase 1 ending by themselves. The lockstep driver's new test switch
+  `SF64_COOP_LOCKSTEP_CLEAR` (`lockstep_driver.h`) puts player 0 on `PLAYERSTATE_NEXT` with fadeout type 4 and a black
+  screen after a fixed number of active frames; both games then take the level's own fadeout to the map on the same
+  lockstep frame, and the hashes stay equal across every transition.
+
+Derived: `gLastGameState == GSTATE_PLAY` keeps a stage clear apart from game over on the way to the map; at the last stage
+`Mode_NextStage` returns NULL, so the mode listener does nothing and leaves that stage's clear to the game.
+
+Unknown: nobody played a mode by hand or looked at a drawn window; the Endless refill, down, game-over and skipped radio
+were not exercised; the last stage's clear, ending and game over inside a mode were not run; reset was tested only for
+player 2 leaving an Endless session; split-screen modes were checked by UI and player trace only.
+
+Observed (code): the engine already draws several players in versus mode through `gCamCount` and viewports, but the
+co-op player code keeps `gCamCount = 1` and picks the client's own player with `CoopPlayers_ViewIndex` / `IsViewed`.
+`Game_Update` draws the HUD (`Radio_Draw`, `HUD_Draw`) once per frame outside `Game_Draw`, so a second view needs the
+draw-only radio path and a HUD state stepped once a frame (`HUD_Draw`'s shield gauge timer, incoming calls, radio
+damage, gold ring and bomb animations). 2D texture rectangles bypass the viewport in libultraship's Fast3D, so the
+lower view's HUD moves its texture rectangles by hand, while the mesh HUD follows the overlay viewport.
+`Display_Update` clears `sPlayersVisible[gPlayerNum]` at the end of the frame, and `Display_CheckPlayerVisible`
+reads the view's camera matrix.
+
+What changed: `src/port/coop/game/split.h/.c` and `split_pads.cpp` (state, test start, per-view HUD first flag,
+texture y offset, port 0/1 gamepad routing), `input_game.c` (port i drives player i while split runs), `fox_game.c`
+(two stacked views: one viewport helper, 3D `vscale=(640,240)` with scissor `(0,0,320,120)` and `(0,120,320,240)`,
+overlay `vtrans=(640,960)` for the lower half, a divider line, full-screen pause HUD once), `fox_display.c`
+(`CoopPlayers_IsCurrentView` at the cockpit and lock-on checks), `view.c` (the other player's shield bar),
+`fox_radio.c` (`Radio_DrawOnly`), `fox_hud.c` (once-per-frame guards, lower view bomb lane), `fox_std_lib.c` and
+`fox_message.c` (texture rect y shift), `sys_lib.c` (`Lib_InitPerspectiveAspect`), `menu_window.cpp` (section
+"Local split screen (2 players)" in the idle view above Relay, two combos on one row), `switches.c`
+(`SF64_COOP_TEST_SPLIT=<level>[,<wingman>]`).
+
+Observed (runs, Windows Release build of this working tree, drawn, real time, test pad):
+- `SF64_COOP_TEST_SPLIT=0`: two players active, each ship moved by its own port (x +1100 / -1100); the lower view's
+  viewtrace shows its own shield gauge 0.843 and the other ship tagged FOX; screenshots show two views, two HUDs, the
+  FALCO tag in the top view and the divider.
+- From the Co-op window: the section is visible without scrolling; picking Slippy, Start split screen, then START on
+  port 0 pauses (hash repeats, one pause screen over both views); START again resumes (hash moves); Stop split screen
+  returns to GSTATE_TITLE (hash game state 2) and the label goes back to "Start split screen".
+- A first menu start crashed in `Background_DrawStarfield` (`yStar` NULL): the split start ran during the boot logo's
+  one-second timer (`GSTATE_CHECK_SAVE` adds 1 to `gGameState` when it fires), so `GSTATE_PLAY` became
+  `GSTATE_ENDING`. `CoopSplit_Start` now refuses a start before `GSTATE_TITLE` (the wait `menu_game.c` has for the
+  session start); the button stays enabled, and a click during the boot second does nothing.
+- The two combos first sat at the window bottom, where their popups opened off screen and clicks closed them without a
+  pick; the section was moved above Relay, and both combos pick (start-level to Meteo, wingman to Slippy).
+- The split campaign (`tools/coop/split_test.py`, 16 times real time, no drawing): Sector Z ends by itself when a
+  missile hits the Great Fox, player 0 goes to level complete at level frame 4380 (4428 at speed 4, drawn), and the
+  map comes at frame 7355 to 7357 in every run. Split screen now stays on through the map (`CoopSplit_Tick` ends it
+  only when the game leaves for a state that is not the map or a level: title, game over, ending, or Stop): the next
+  level (Bolse, 17) runs with `players=2`, both flying, the look-at point is player 1's on the frames the ships are
+  apart, and player 0's tag is drawn. On the map port 1's A presses do nothing; port 0's A starts Bolse after the
+  map's zoom (482 frames). `CoopSplit_Stop` from a level or the map goes to `GSTATE_TITLE`; the split form of the
+  status line (item 14) draws in `status_game.c`. A single-player level after split ends no longer reports the last
+  split frame's bars and names in the view trace: `CoopView_BeginDraw` clears them when co-op is off. The Co-op window's
+  split level and wingman are saved as `gCoopSplitLevel` and `gCoopSplitWingman` and loaded at startup; the lobby's
+  bottom line shows the build (or release) and `UPDATES: CO-OP WINDOW - F1`.
+- The wait line (item 14) was drawn only in `GamePostUpdateEvent`, which runs inside the game frame; while the game
+  waits for a player or for the host to come back, `push_frame()` holds the frame (`CoopSyncGame_HoldFrame`) and pushes
+  the last frame again, so the bar never showed for those two lines. `CoopStatusGame_PushHeldFrame` (`status_game.c`)
+  now draws the line into the empty end list (`unkDL2`) that the last frame's master display list shows before its sync
+  and end, pushes that frame, and makes the end list empty again. Looked at on screen in a drawn windowed run (two
+  games, 1024x768, 8 times real time): the host shows `WAITING FOR PLAYER 2 - 2 S` / `- 5 S` while the client process
+  is frozen, and the client shows `WAITING FOR THE HOST - 28 S LEFT` / `- 24 S LEFT` / `- 21 S LEFT` / `- 19 S LEFT`
+  while the host process is frozen; both screens show `WAITING FOR THE LEVEL TO START AGAIN` after the host resumes.
+  The Co-op window opens by itself and on the host covers the lower part of the first words. `tools/coop/wait_bar_test.py`
+  (the `wait-bar` step of `test_all.py`) guards the held-frame line: it freezes each game's process in turn, decodes the
+  small-font text of every held frame's pushed display list (`src/port/coop/test/wait_trace.h`, `SF64_COOP_WAIT_TRACE`)
+  and fails when a held frame loses the wait line after it has shown in that hold. It fails on a build without the
+  fix (exit code 1).
+
+Unknown: a person at real pads (the test pad stood in), real gamepads on ports 0 and 1, Linux, frame interpolation
+while split runs (the two views' cameras alternate each frame).
+
+### 2026-12-17, #343: a level start sets the pool of lives even when the host flew alone
+
+Observed (code): `LevelStart_Fill` (`src/port/coop/game/level_start.c`) copied the host's `gClearPlayerInfo` into the
+level start. A host that had flown a level alone had it 0 (`Player_Setup` clears it at the end of its new-game block,
+`src/engine/fox_play.c:4934-4955`), so the block and `CoopScore_StartLives()` did not run and the pool kept the host's
+own `gLifeCount[0]`. In a session `gCamCount` stays 1 and `gPlayerNum` is 0, so the block still clears it after it
+writes the pool.
+
+What changed: for a level started from outside one (`newLevel`), `LevelStart_Fill` writes 1 for `gClearPlayerInfo` (and
+still writes the single laser and 3 bombs for players 2-4, #380, #384). Every other level start is unchanged.
+
+Observed (run, Windows Release build of this working tree): `lockstep_test.py --no-build --speed max --only pool_start`
+passes. The host's game starts its first level with `SF64_COOP_JOIN_HOST_ALONE=1`: `gClearPlayerInfo = 0`, seven lives.
+With two, three and four games every game's pool is 3, 4 and 5 from the first frame player 0 flies, and the hashes are
+equal on 2000 frames.
+
+Unknown: a hand-played session; a host whose menu or retry left other per-player values from a level it flew alone. The
+run checks the pool and hashes, not those values.
+
+### 2026-12-17, #346: a Macbeth tank bump moves only the tank that hit the wall
+
+Observed (code and a four-tank run before the change): in Macbeth `func_tank_80046704` case 3 set the global
+`D_800C9F00 = 12` and rewrote `baseSpeed` and `vel.z`; `func_tank_80044868` overrode `vel.z` while the timer ran. In
+co-op the followers copy player 0's path fields and `pos.z` from player 0 (`CoopPlayers_FollowPath`), so one tank's
+slowdown and jump went to the whole team: in a four-tank run the four tanks' `trueZpos` all went from -52838.5 to
+-52814.5 to -52724.5 at the bump.
+
+What changed: `CoopTankState` (`src/port/coop/game/vehicles.h`, hashed with the other player arrays) has a per-tank
+`bumpZ`. `CoopVehicles_TankBumpUpdate` adds `delta = 2 * D_800C9F00 - vel.z` to that tank's `bumpZ`, `pos.z` and
+`trueZpos` while the timer runs: the tank's update already moved it forward one normal step, and upstream replaces
+`vel.z` with `2 * D_800C9F00` for the bump, so `delta` is the change from that step to the bump step. `Player_UpdatePath`
+calls it for player 0 after the shared path update and for followers after
+`CoopPlayers_FollowPath`. Followers take `owner->pos.z - gCoopTankState[0].bumpZ + gCoopTankState[num].bumpZ`, so the
+shared base path never holds a bump and each tank keeps its own offset. In co-op `func_tank_80044868` no longer
+overrides `vel.z` and `func_tank_80046704` case 3 no longer rewrites `baseSpeed` and `vel.z`; the timer, damage and
+sound stay. Players 1-3 already swap their own `D_800C9F00` with the rest of their tank state around `Player_Update`
+(`Tank_Save`/`Tank_Load`); player 0 uses the global.
+
+Observed (run, Windows Release build of this working tree): new `ma_bump` scenario, four tanks on Macbeth, 4900
+frames. Only player 1 steers: a short way right, straight on, then left before a wall (`ma_bump_script`). Same hash on
+all frames. The first bump is at frame 2259; only tank 1 moves back, the other three go forward together, and 12 frames
+later tank 1 is 335.9 units behind the other three (the sum of 24, 22, ..., 2, plus the 15 a frame the others went on
+for 12 frames: 336). All 157 frames where a tank moves back in the run have only tank 1 moving back.
+
+Unknown: the picture was not looked at (the trace's `trueZpos` is checked, not the tank on the screen); whether the
+original game bumps again when a tank holds its stick into a wall (not changed); three tanks are not tested by this
+scenario, but the state is per player. The default `ma_turret_four` and `macbeth_bombs_four` scenarios fail on this
+build: their steering scripts hold tanks at the track edges for most of the run, and each tank's own bumps now leave
+the four tanks at different `trueZpos` values, which those scripts and their probes did not expect. They need new
+steering scripts; their rule checks were not changed.
+
+### 2026-12-17, #220: Bolse's laser cannons go after the nearest flying human or wingman
+
+Observed (code): `Bolse_8018CCE8` (`src/overlays/ovl_i4/fox_bo.c`) tested player 0 and the three wingman actor slots
+for every cannon. In co-op a human-flown wingman slot has a body actor that stays where the human was when it is parked
+or down (`CoopTeam_HoldBody`, `src/port/coop/game/team.c`), so a cannon could keep aiming at that stale body while the
+human flew elsewhere or was out; a down or parked human was still a candidate. The compare is not a nearest distance:
+it starts from `dx = dz = 10000`, replaces the pick only when the candidate is no worse in both x and z, gives a tie
+to the later slot and leaves slot 0 when no candidate passes both.
+
+What changed: the candidate order is now slots 0 to 3 in one loop with that exact compare (`var_fv1`/`var_fa0`,
+`!((best_dx < dx) || (best_dz < dz))`). In co-op a slot flown by a human uses `CoopTeam_Player(slot)`'s player
+position unless `CoopPlayers_IsParked(player)` or `gTeamShields[slot] <= 0`; such a parked or down human is skipped and
+its stale actor is not used. Other slots keep the game's actor. `CoopTeam_Player` is public (`team.h`), and single-player
+keeps the upstream candidates.
+
+Observed (run, Windows Release build of this working tree): `lockstep_test.py --no-build --speed max --only
+other_bosses --levels bolse`: same hash on 3200 frames; 3071 frames with active cannons, 36,840 cannon checks (12
+before the cannons update, when player 0 is in STANDBY). Player 1 is parked on 480 checks where the old stale body
+actor would be picked, and on all of them the cannon's target is the new pick, never the stale body. While player 1
+flies, every target is one of player 0, player 1 or the two computer wingmen. The new `bo<i>` and `bw<i>` fields of the
+boss trace (`src/port/coop/test/boss_trace.c`) record this; the scenario does not run an old build.
+
+Unknown: three or four humans in Bolse are not run here (the scenario has two games); the picture is not involved;
+other bosses in #220 are not changed by this entry.
+
+### 2026-12-17, #7: the tags of three other ships stay clear and inside the screen
+
+Observed (code and earlier runs, #332, #342): `CoopView_PlaceNames` moved only names up; bars stayed on ships. With
+three other ships a name could lie on the HUD, on the radar, at the screen edge, on another bar or on another name, and
+bars of bunched ships lay on each other. #342 fixed the draw order (all bars before all names) but not the boxes.
+
+What changed (`src/port/coop/game/view.c`): `CoopView_PlaceTags` builds one group box per other ship from its bar and
+name in pixels of the 320x240 screen. Nearest ship first (by view-space distance). A group wholly off the screen is left
+unmoved, as upstream draws it. Each on-screen group is moved horizontally inside `TAG_MARGIN` (2 pixels) from both
+sides and vertically inside `TAG_TOP` to `TAG_BOTTOM` (56 to 170; the top HUD ends above 56 and the radio portrait and
+text start at 174), and kept off the radar rectangle (244,150)-(320,216). Its vertical moves are tried in this order:
+no move or upward (as #332), then smallest move; candidate shifts are the band edges, above and below each nearer
+group, and above and below the radar, checked against every nearer group and the radar. If no candidate fits it clamps
+to the band. `CoopView_TagShiftView` turns the pixel shift into view units for the same depth for both the bar and the
+name; the trace boxes are recorded from the draw matrices, so they show where the display list puts them.
+`CoopView_TagLift` returns `-sTagShiftY` for the old callers.
+
+Observed (run, Windows Release build of this working tree): `lockstep_test.py --no-build --speed max --only
+names_four` passes. Four clients in Fortuna, 1501 trace frames each, same hash on 1505 frames. On every frame of every
+game: no name covers another name, no bar covers another bar, no bar lies on any name (0 frames), no box crosses a
+screen edge, and no box touches the top HUD band or the radar. Without the old name-only lift the names would have met
+on 96, 180, 172 and 246 frames of the four games, so the layout was exercised.
+
+Unknown: nobody has looked at the screen; how the tags read frame to frame while moving is not judged; the trace does
+not know when the radio box shows, so only its fixed start at y 174 is used; a window wider than 4:3 keeps the 320x240
+box coordinates; the HUD band and radar rectangle are fixed numbers from the game's layout.
 
 ### 2026-11-18, #382: a lock-on is let go by the camera of the player that holds it
 
@@ -11536,6 +13672,1125 @@ killed on the frame the stack holds a large value).
 
 ## Networking
 
+### 2026-12-19, follow-up items 2, 6, 8, 10 and 11
+
+Observed:
+
+- **Balance (item 10).** `src/port/coop/game/balance.c` holds `gCoopBalance` (0 original, 1 co-op). It travels in the
+  level start as value 173; `COOP_LEVEL_START_VALUES` is now 184 and `COOP_PROTOCOL_VERSION` is 16. `Object_Init` in
+  `src/engine/fox_enmy.c` scales positive actor and boss health after the type-specific init, skipping all-range
+  wingmen (`aiType <= AI360_PEPPY`). It also scans every `OBJ_INIT` actor and boss slot and marks what it scaled, so
+  enemy and boss parts set by an init function (for example `Corneria_CoCarrier_Init`'s 200-health carrier parts) are
+  scaled once and not a second time by their own `Object_Init`; `ActorEvent_Update` in `fox_enmy2.c` scales script
+  health, `fox_360.c` scales its direct 50 and 100 spawns and `fox_tr360.c` its direct 24 and 50 spawns.
+  `Play_CheckMedalStatus` (`src/engine/fox_play.c`) scales the medal hit target. Health rounds with `lroundf` and
+  clamps at 32767; medal hits round up. `CoopModes_Reset` resets the choice and `CoopModes_FillStart` writes it;
+  `menu_game.c` sets it from the host's menu choice before the fill.
+- **Voice controls (item 8).** `voice.c` checks `gCoopVoicePushToTalk` before buffering capture (V held in a level),
+  applies `gCoopVoiceMute` and `gCoopVoiceVolumeP1..P4` in `Voice_MixFrame` through `CoopVoice_PlayerGain`, and
+  keeps `sSpeakingUntil[]` for local sent frames and remote accepted frames when `CoopVoice_Loud` (peak at least 300)
+  holds, for 400 ms. `CoopVoice_SpeakingMask()` is exposed through the menu backend (`voiceSpeaking`), shown as
+  `[SPEAKING]` in the lobby player line and `P<n> SPEAKING` on the game screen.
+- **Quick radio (item 11).** `chat.h/.c` adds `COOP_CHAT_QUICK_WATCH_OUT` (index 3, "Watch out!"). `chat_game.c`
+  adds D-pad Down to the quick-send map and a hold-Q small panel with keys 1 to 4, edge detected; `menu_window.cpp`
+  adds the fourth quick button `chat-quick-watch-out` in the same order.
+- **Open Net public rooms and saved friends (item 6).** `transport_open_net.c` adds `CoopNetOpenNet_HostPublic`
+  (`cfg.public_room = 1`), `CoopNetOpenNet_ConnectRoom` (join by numeric room ID; `OpenNet_Open` now requires a room
+  code only when the room ID is 0) and `CoopNetOpenNet_Search` (`SEARCH_ROOMS` with start 0 and max 16). A real
+  loopback run showed the first version of `ConnectRoom` returned NULL because the code check ran even with room ID
+  set; fixed and covered by `coop_open_net_test`. The Open Net tab has Host public room, Refresh public rooms, a room
+  list with one-click Join, a friend-name field saved in `gCoopOpenNetFriends` (comma separated, case-insensitive
+  match) and `[FRIEND]` marking in the list. `CoopMenu_HostOpenNetPublic`, `CoopMenu_JoinOpenNetRoom`,
+  `CoopMenu_JoinOpenNetAny` (the Join Open Net field: an 8-symbol invite code goes to the code join, else decimal
+  digits go to the room-ID join; the audit found this field still called only the code join),
+  `CoopMenu_RefreshSteamFriends`, `CoopMenu_InviteSteamFriend` and `CoopMenu_JoinSteamFriend` were added, with
+  optional backend callbacks appended at the end of `CoopMenuBackend` and fields in `CoopMenuView`.
+- **Steam friends list and handoff (item 2).** `steam_backend_flat.c` binds `GetFriendCount`, `GetFriendByIndex`,
+  `GetFriendPersonaState`, `GetFriendRichPresence`, `GetLobbyData` and `InviteUserToLobby`, and exposes
+  `CoopSteamFlat_FriendCount/Friend/InviteFriend/Handoff/LobbyClose`. `menu_steam.c` publishes a public Open Net
+  room in rich presence (`opennet_server`, `opennet_port`, `opennet_room`, `status`) and a friends-only Steam lobby
+  with the same data keys plus the `lobby` key; `Flat_GotLobbyEnter` reads the handoff from the joined lobby.
+  `CoopMenu_Tick` consumes the handoff and joins the public Open Net room; `CoopMenu_JoinSteamFriend` does the same
+  from the friends list, and `CoopMenu_InviteSteamFriend` invites one friend while hosting on Steam or in a public
+  Open Net room. Clearing an old Open Net room's presence and lobby now waits while a Steam session is open
+  (`sSession != NULL`), so it cannot wipe the Steam session's own presence set earlier in the same tick.
+
+Derived:
+
+- `coop_menu_test sim` passes 48 scenarios, including balance scaling (2p 1.5x, 3p 2x, 4p 2.5x, original
+  unchanged), the one Join Open Net field routing a room ID or an invite code, the four quick texts, public Open Net
+  host/join by ID, Steam friend list view state, one-friend invite, one-click Open Net friend join and the
+  Steam-lobby handoff. `voice_test.py` passes 678 checks including peak/threshold and player gain;
+  `coop_open_net_test` passes against the real open-net server on loopback with a public room listed by
+  `SEARCH_ROOMS` and joined by room ID; `steam_test.py` passes 45 scenarios; `session_test.py` passes `sim` and
+  `level_start` after `session_test.py` `LEVEL_VALUES` was updated to 184 and the session test target was rebuilt
+  fresh (the audit found the old 183 expectation had been hidden by stale objects); `game_steam` passes with a
+  16-digit room ID in the Join Open Net field giving the server failure line (not the code error), proving the
+  room-ID route; `game_start_level` passes with two games equal on 1452 frames from Meteo; `check.py` prints
+  `co-op checks: ALL OK`.
+- The 64-bit Steam friend ID is parsed with `strtoull` from the text in the friend struct; IDs are 17 digits, within
+  range.
+
+Guess:
+
+- Real Steam friend presence keys may not refresh immediately after a public room is created; the menu republishes
+  them every tick while the room ID is non-empty, and the Steam client may cache rich presence for a short time.
+- An Open Net public host with no Steam library still shows the Steam friend controls disabled by the backend and
+  the normal "no Steam support" line in the Steam tab.
+
+Unknown / not tried:
+
+- A person looking at the UI widgets in a running game window (`balance`, voice push-to-talk/mute/per-player volume,
+  Open Net public room controls, Steam friend list rows, `[SPEAKING]` and `P<n> SPEAKING` markers); the menu driver
+  clicked the controls in `game_voice_settings`, `game_start_level`, `game_steam` and `game_chat`, but nobody has
+  looked at them on a screen. Nobody has listened to the voice changes, tried the quick radio with Q+1..4 in a real
+  level, or seen a `[SPEAKING]` or `P<n> SPEAKING` marker in a real session.
+- Two-PC Steam run with a real Steam library and a public Open Net room over the internet, or a room search against
+  a server with more than 16 rooms; no enemy fire or rate scaling is included in co-op balance.
+
+### 2026-12-19, lobby ship preview in grey hull and trim, microphone picker fixes
+
+Observed:
+
+- The first preview put the swatch classes `.ship-0` to `.ship-7` on the preview box, so the box itself got the scheme
+  background. The pixel spans now use `.ship-px-trim` under `.ship-preview-0` to `.ship-preview-7`, and `.ship-preview`
+  is explicitly transparent. The 13 by 9 pattern and colors live in `ship_color.c` (`CoopShipPreview_At` /
+  `CoopShipPreview_Rgb`): light and dark grey hull, dark cockpit, scheme color only on the trim. The Co-op window's Ship
+  color picker draws the same preview (`DrawShipPreview`), and the lobby row markup is built only when the scheme or
+  label changes. `coop_lobby_rml_test` checks the transparent box and the computed background of every pixel against
+  the shared table for Gold and then Azure. Nobody has looked at it on a screen.
+- The microphone picker leaves System default unhighlighted when the saved name is not found (`name (not found)`), and
+  the tooltip says "the microphone the system chooses". `Voice_Open` and `CoopVoice_Update` cut the CVar name to 255
+  bytes before comparing with `sInputCvar`, so a config value longer than 255 bytes no longer reopens playback and
+  capture every tick. `voice_test.py` 663 checks, 0 failed; `game_voice_settings` 1/1; `coop_menu_test sim` 47/47;
+  `check.py` ALL OK. `tools/coop/README.md` now says the voice test runs without sanitizers when the compiler cannot
+  link them.
+
+### 2026-12-19, lobby ship preview, microphone picker and radio voice filter
+
+Observed:
+
+- Lobby ship preview: `CoopLobbyView` carries `shipScheme` from the menu (`COOP_SHIP_SCHEME_DEFAULT` when out of range).
+  The RmlUi lobby's Ship color row now puts a 13 by 9 grid of 2 by 2 pixel spans before the color name
+  (`lobby_rml.cpp`): scheme classes `.ship-0` to `.ship-7` color the pixels, one dark cockpit pixel, transparent empty
+  pixels; the row is 22 pixels high so the 26 by 18 preview fits. `coop_lobby_rml_test` checks the preview, its size,
+  117 pixels and one cockpit pixel, the color name after it, and that the scheme class changes with the color. Nobody
+  has looked at it on a screen.
+- Microphone picker: `CoopVoice_InputCount` / `CoopVoice_InputName` in `voice.c` list SDL's capture devices (cached
+  for 1000 ms, at most 16 unique names of up to 255 characters; the audio subsystem is initialized if needed).
+  `gCoopVoiceInput` holds the chosen name, empty for the system default. The Settings tab's Microphone combo lists
+  System default and the devices; a saved name that is not there shows as `name (not found)`; choosing System default
+  sets the CVar to empty and saves it. Opening a missing device falls back to the default microphone and the status
+  line says so; changing the CVar closes and reopens the capture device.
+- Radio voice filter: new pure `voice_filter.h`/`voice_filter.c` (16 kHz mono S16): a second-order high-pass at 350 Hz
+  and low-pass at 3000 Hz (Q 0.7071), then soft saturation (`tanh`, drive 2.0, scaled to 0.9 of full scale). It runs on
+  each sender's decoded frame in `MixFrame` when `gCoopVoiceRadio` (default 1) is on, before the distance gain; its
+  state clears at a sender's first frame and after a 600 ms silence. Packets still carry the unfiltered 16 kHz PCM.
+  `voice_test.py` has 663 checks on the packet, gain, jitter and filter; all pass. Nobody has listened to it by hand.
+- The game's `UIWidgets::Checkbox` draws the visible label as a separate text item after the square, so a click on the
+  words did not toggle it. The voice and radio checkboxes use a local `VoiceCheckbox` in `menu_window.cpp` that puts
+  the label in the ImGui checkbox itself (same look and CVar saving), so the words toggle it too. The
+  `game_voice_settings` menu scenario passes (enables voice, shows an unknown saved microphone as not found, picks
+  System default, saves the radio filter off then on, 2.1 s).
+
+Unknown (not checked): a real microphone or voice session, the sound of the filter on speakers or headphones, two PCs,
+Linux, a co-op-off build; the game ran headless with the test driver and nobody looked at the new widgets on a screen.
+
+### 2026-12-19, drawn Arwing look check for all ship colors
+
+Observed:
+- Drawn screenshots of the host Arwing were looked at for Standard, Crimson, Gold, Emerald, Azure, Violet, Teal and
+  Rose. The six runs with host Crimson, Emerald, Azure, Violet, Teal and Rose (client Falco Azure) passed
+  `game_ship_color` with both games drawing ships `0:<scheme>,1:4` and keeping the same state hash (1699 to 1720
+  frames each). The host scheme was set per run with a temporary edit of `menu_test.py` and the host window was
+  created last so it was on top; the edit is not kept in the tree.
+- In the close-up and in-level screenshots the wing trim, wing light and the blue part of the Fox emblem changed to
+  the scheme color with no blue left: Crimson red, Gold gold, Emerald green, Azure light sky blue, Violet purple,
+  Teal aqua and Rose pink. Azure is lighter and more cyan than Standard's deeper blue. Sampled wing hues match the
+  preview hues: Crimson 0, Gold 49, Emerald 140, Azure 204-206, Violet 276-281, Teal 176 and Rose 327-328 degrees
+  (Standard 216-218). No color looked wrong.
+
+Derived:
+- The hue replacement and saturation scale in `ship_paint.cpp` give a correct look for all seven non-Standard
+  schemes; no game source, test or package changed.
+
+Unknown (not checked): two PCs; Landmaster and Blue Marine (still Standard); split-screen ship colors; relay or
+Steam; Linux; a co-op-off build.
+
+### 2026-12-19, Open Net server helper script and package copy
+
+Observed:
+- Added `tools/coop/open_net_server.py`. It finds a local `open-net`/`open-net.exe` in this order: `--server PATH`,
+  `OPEN_NET_SERVER`, beside the script, on `PATH`, then the cache; with none it downloads the source zip of pinned
+  commit `30d8ceb725e03e321c0da576a35acf42ba538aa4` (the same commit as the vendored room kit) and builds the server
+  with Go (`CGO_ENABLED=0`) into the cache (`OPEN_NET_CACHE`, otherwise the user's local cache folder), so later runs
+  need no Go. It runs `open-net -addr :<port> -http "" -db off -relay` (or `127.0.0.1:<port>` with `--local`) on TCP and
+  UDP port 36100 (`--port`), and prints the address, both ports, a firewall note and the **Open Net server** field
+  hint. `--check` prints what it would do without starting or building anything. It handles Ctrl+C and exits 1 with one
+  line for a missing `--server`/`OPEN_NET_SERVER`, a failed download or build, or a server that cannot start.
+- `tools/coop/open_net_server_test.py` checks find order, command building, the pinned URL/commit, printed help and
+  `--check` with made-up files and a fake executable (5 scenarios, no network, no build). `tools/coop/check.py` runs it.
+- `tools/coop/package.py` copies the helper into a package as `open-net-server.py` (in `ALLOWED_NAMES`) and adds a
+  README paragraph about the Open Net tab helper, `36100`, `--local`, `--server` and the Go build. `package_test.py`
+  checks the copy equals the source and the README text (38/38 scenarios pass).
+- Tests: `open_net_server_test.py` PASS 5/5; `package_test.py` PASS 38/38; `check.py` ALL OK. The real Open Net loopback
+  test (see the block below) used a server built by hand from the same pinned commit, not the helper.
+
+Derived:
+- A player can start a compatible Open Net server from a package or the repository without knowing the server command
+  line; the server remains a separate AGPL-3.0 program and is not vendored. The helper changes no game code.
+
+Unknown (not checked): the helper starting a real server with two game clients; the download and Go build path on a
+machine with no cached build; a fresh firewall rule; Linux; a real internet connection or NAT traversal.
+
+### 2026-12-19, Star Fox-style lobby drawing, gamepad ship color pick, and Arwing recolor
+
+Observed:
+- `src/port/coop/ui/lobby_rml.cpp`: the RML/CSS was replaced with a Star Fox-like look: navy starfield with small
+  stars, planet glow, gold frame and corner brackets, blue header with red accents and a gold title, blue bordered
+  content panel, player panel with color swatches, row states (current green, ship cyan, selected gold, disabled grey)
+  and a footer with build, update hint and a two-line control hint that follows the selected row. Screenshot checks of
+  drawn runs found three layout faults that the headless DOM test cannot see: divs laid out inline (fixed with
+  `div { display: block; }`), an unused seventh row drawn as an empty bar (removed `row-6`), and tight footer lines
+  (increased line height and moved the content bottom up). After the fixes the clean lobby screenshot shows all rows,
+  players and the footer without overlap. RmlUi's renderer has no gradients, so the look uses flat colors and
+  alpha-blended shapes only.
+- Gamepad: `ui/lobby.h/.c` gained `COOP_LOBBY_LEFT` and `COOP_LOBBY_RIGHT`; they cycle the ship color preset backward
+  and forward (wrapping) only while the Ship color row is selected and do nothing elsewhere. `ui/lobby_game.c` reads
+  D-pad/C Left/Right and the stick X edge, uses `CoopPlayers_LocalIndex()` for the pad in co-op and keeps the title
+  screen's presses cleared. Controls text shows `LEFT RIGHT CHANGE COLOR  A NEXT` on the Ship color row and
+  `UP DOWN MOVE` on other rows (Left/Right do nothing there, so no hint mentions them).
+- `tools/coop/menutest/coop_lobby_rml_test.cpp` checks the ship-row class, selected state and controls text;
+  `coop_menu_test.c` Test_Lobby checks no-op Left/Right off the row and backward/forward wrap; `menu_test.py` game_lobby
+  drives Slippy/Crimson with D-pad and Peppy/Rose with C-down and stick left and starts with Start on the host's pad.
+- Arwing recolor: new `src/port/coop/game/ship_paint.cpp/.h` registers tinted RGBA16 copies of four Arwing textures
+  (`D_arwing_300D448`, `D_arwing_300F448`, `D_arwing_30119F0`, `D_arwing_30129F0`) with `G_REGBLENDEDTEX` before the
+  Arwing skeleton draw and unregisters them after it (`src/engine/fox_display.c`, every change marked `// COOP:`). Only
+  blue/cyan texels (hue 160-280 degrees, saturation at least 0.22, value at least 0.12) change to the scheme's preview
+  hue; cream, yellow, grey, white and red texels keep their color. The old light-color tint block was removed from
+  `Display_ArwingWings`; the unused `CoopShipColor_Tint` was removed. The display list uses two Gfx
+  entries per command; the tree's `gSPRegisterBlendedTex` macro writes both halves to the same entry, which left a
+  pointer byte as the opcode and faulted a drawn run in the Fast3D interpreter (`GfxSpVertex`), so `ship_paint.cpp`
+  writes both entries itself. Drawn screenshots then showed the host's Gold Arwing with gold wings and yellow wing
+  lights where Standard is blue. `game_ship_color` now runs with `SF64_COOP_TEST_NO_DRAW=0` so the interpreter executes
+  the override commands, and passed on 1699 frames (it also passed normal no-draw runs before, and drawn runs of 4098
+  frames during the fix).
+
+Derived:
+- The lobby remains display only and reads the same `CoopLobbyView`; Left/Right only call `CoopMenu_SetShip` on the
+  Ship color row, so no simulation, lockstep or state hash code changed. The recolor touches only the Arwing draw's
+  texture overrides for the ship skeleton and restores them after it; co-op off and Standard keep the upstream draw.
+
+Unknown (not checked): the other six ship colors looked at by eye; Azure's ship in its own topmost window; Landmaster
+and Blue Marine recolor (not implemented; they stay Standard); split-screen colors; relay/Steam; Linux; a real gamepad;
+co-op-off rebuild.
+
+### 2026-12-19, real Open Net loopback run with an open-net server room kit
+
+Observed:
+- Built the undecuple/open-net server from source at commit `30d8ceb725e03c321c0da576a35acf42ba538aa4` (the same
+  commit as the vendored client room kit) with Go 1.27.5 on Windows amd64 (`go build -o open-net-server.exe ./server`).
+  The server is a separate AGPL-3.0 program and stays outside the tree. It ran on loopback with
+  `-addr 127.0.0.1:<free port> -http "" -db off -relay -log-level debug`.
+- Added `tools/coop/opennettest/coop_open_net_test.c` (target `coop_open_net_test`) and `tools/coop/open_net_test.py`.
+  The Python driver picks a free loopback port, starts the server, waits for its `msg=started` line, runs the test and
+  stops the server; logs go to `local/test-open-net/<stamp>/`. The test uses only the real `CoopNetOpenNet_Host`,
+  `_Connect`, `_State` and `_Room` wrapper and `CoopTransport` operations: no fake backend. The root `CMakeLists.txt`
+  adds the target directory with a `# COOP:` line.
+- Loopback runs on 2026-12-19 passed (for example rooms `S1QY-MAEN`, `FQJK-ECV1` and `35NY-7RSH`). The server log
+  showed `hello ... comm_id=STARFOX_0001`, `room created ...
+  max=4`, `room access ... mode=1` (invite-only), then `room joined ... online_id=CLIENT member=2`; the client closed
+  and the server logged `disconnected ... online_id=CLIENT`, then the same name joined the same room as `member=3` and
+  the room closed at host exit. The transport test saw both transports reach `CONNECTED`; reliable and unreliable
+  datagrams arrived both ways with the same bytes, including a 1176-byte (`COOP_NET_MAX_MESSAGE`) reliable datagram
+  from host to client; closing the client made the host see `COOP_NET_EVENT_DISCONNECTED` with `COOP_NET_END_CLOSED`
+  while the host room stayed `READY` with the same code (`S1QY-MAEN` in the first run, `FQJK-ECV1` in the second); a
+  new client joined the same room with the lower-case dashed code (`s1qy-maen`), reached `CONNECTED` and exchanged
+  reliable and unreliable datagrams both ways again. `build/x64/coop-open-net-test/Release/coop_open_net_test.exe`
+  built, `check.py` ended `co-op checks: ALL OK` (683 `COOP:` markers).
+
+Derived:
+- The real wrapper loop works against a room-kit server on loopback: invite-only room creation and code receipt,
+  join by normalized code, room member id to `CoopNetCore` address mapping, owner datagram filtering, `MEMBER_LEFT` to
+  `CoopNetCore_AddrLost` (`CLOSED`), room survival after a client leaves, and rejoin to the same room code with the same
+  player name. No protocol or handshake change was needed.
+- Loopback links used direct UDP. The server ran with `-relay`, but the room kit's relay fallback path was not forced,
+  so relay fallback, NAT, internet and two-PC runs remain untested.
+
+Unknown (not checked): the relay fallback path, UDP punching across routers, two PCs or the internet, Linux, a Debug
+build, the Open Net tab drawn or clicked in a real game window, a co-op-off (`USE_NETWORKING=OFF`) rebuild, and server
+versions later than the tested commit.
+
+### 2026-12-19, Open Net room kit as an optional transport beside relay and Steam
+
+Observed:
+- `src/port/coop/net/open_net/` vendors the open-net client room kit from `undecuple/open-net` commit
+  `30d8ceb725e03c321c0da576a35acf42ba538aa4`: `psnr.c/h`, `psnr_peer.c`, `psnr_peer_internal.h`, `psnr_room.c/h` and
+  its MIT `LICENSE`. The Go server is a separate program under AGPL-3.0 and is not vendored. The room kit is on open-net
+  main after v0.17.0; the server must support invite-only rooms (`SET_ROOM_ACCESS`) and offer its relay (`-relay`).
+- `src/port/coop/net/transport_open_net.c/h` wraps `psnr_room_kit` as a `CoopTransport` and sends its game datagrams
+  through `CoopNetCore`: the host creates an invite-only room (`public_room = 0`, `max_members = 4`, title
+  `STARFOX_0001`), a client joins by the 8-character code, and the room kit punches per member and falls back to the
+  server relay (`PSNR_ROOM_RELAY_FALLBACK`). The room kit's 32-byte compat key is all zeros so a mismatch is reported by
+  our own `SESSION_HELLO` (build, ROM, CVars) with the game's text instead of a room-kit refusal.
+- `CoopNetCore` addresses on this transport are room member ids on the host; a client uses one opaque host address and
+  sends only to the room's owner. Received datagrams are fed to `CoopNetCore_Receive`; `CoopNetCore_AddrLost` was added
+  (`net_core.c/h`, co-op code) so a host sees `MEMBER_LEFT` as a closed peer at once. A client sees an owner change or
+  its original host leaving as `COOP_OPENNET_CLOSED`, and the menu ends the session with the host-left line.
+- `psnr_room_wait(room, 4)` is called per poll while connecting (the kit soft-caps its blocking TCP connect/HELLO to that
+  budget and retries), then `psnr_room_recv(..., 0)` is drained up to 256 datagrams per poll; the server hostname is
+  resolved once in the transport with SDL2_net, so the per-frame room step does no DNS lookup. The room kit's total room
+  entry time-out is 8000 ms, shorter than `COOP_MENU_TIMEOUT_MS` (10000 ms), so room failures reach the menu before the
+  session core times out. When the room first reaches `IN_ROOM`, `CoopNetCore_BeginConnect` restarts the connecting
+  link's time-out and retry clock, so a slow room join leaves the full 10 s handshake budget. Empty player names get a
+  `FOX-XXXX` fallback; room codes accept dashes, spaces, case and `O`/`I`/`L` look-alikes (`CoopOpenNet_NormalizeCode`).
+- `CoopNetOpenNet_State` and `_Room` check the transport's ops before casting and return `PENDING` / `""` for any other
+  transport, as their header says. During an Open Net rejoin, `Menu_CheckOpenNet` waits on a taken player name as it
+  does on a missing or full room (`NAME_TAKEN`): the open-net server keeps a dropped member's name until its own time-out.
+- `CoopMenu` (`menu.h/.c`) has `CoopMenu_HostOpenNet` and `CoopMenu_JoinOpenNet`, four optional backend callbacks
+  (`hostOpenNet`, `connectOpenNet`, `openNetState`, `openNetRoom`), Open Net status, room code and invite text, error
+  lines for room-kit states, and rejoin with the saved server, port, player name and room code. A build without the
+  callbacks says it has no Open Net support. `menu_window.cpp` adds the **Open Net** tab beside Play, Steam, Relay,
+  Split and Settings, with server and room-code fields, Host and Join buttons and the shared room-code and invite copy
+  buttons. The default tab (`Play`) and the Relay tab and relay methods are unchanged.
+- `CMakeLists.txt` excludes `src/port/coop/net/open_net/` from `ALL_FILES` when `USE_NETWORKING` is off and links
+  `ws2_32` on Windows when it is on; `tools/coop/menutest/CMakeLists.txt` builds the wrapper and vendored room kit into
+  `coop_menu_test` (also linking `ws2_32` on Windows) so the real wrapper compiles with the menu tests.
+- Tests on 2026-12-19: `coop_menu_test sim` PASS with 47 scenarios, including `open_net_bad_input`,
+  `open_net_host_join`, `open_net_rejoin` and `open_net_errors` through the simulated backend (parsed server and default
+  port, player names, code aliases, room code display, invite, status, waiting host, error lines, host stays while a
+  client sees the host leave, rejoin retry and give-up). `Starship`, `coop_session_test` and `coop_lobby_rml_test` build;
+  `coop_session_test sim` and `coop_lobby_rml_test` PASS; `check.py` ALL OK. The vendored room kit was compiled in the
+  Release MSVC build; a live open-net server, real sockets and NAT traversal were not run in this working tree.
+
+Derived:
+- The game protocol, handshake, lockstep and checks are unchanged: the room kit only carries whole `CoopNetCore`
+  datagrams (1200 bytes at most, within `PSNR_ROOMKIT_MAX_PAYLOAD`), and reliable messages lost or dropped by the room
+  kit are resent by `CoopNetCore` as on UDP.
+- A host leaving the room cannot hand the live game session to another room member: the client sees `CLOSED` and ends
+  the session; a client losing its connection in a level can rejoin by the same room code while the host's room exists
+  and its rejoin wait lasts.
+- If the server does not support invite-only rooms, the host gets no invite code and the menu fails with the
+  `COOP_OPENNET_NO_CODE` line instead of showing a public room ID the Join button cannot use.
+
+Unknown (not checked): a live undecuple/open-net server with the room kit (loopback or two PCs), TCP/UDP NAT punching,
+relay fallback, real packet loss and time-outs, the server's version compatibility with the vendored commit, the drawn
+Open Net tab and copy buttons in a live game, Linux, a co-op-off (`USE_NETWORKING=OFF`) rebuild, and whether the room
+kit's per-poll 4 ms wait is smooth on a slow or busy machine.
+
+### 2026-12-19, RmlUi replaces the title-screen lobby drawing
+
+Observed:
+- `CMakeLists.txt` fetches RmlUi 6.2 with FetchContent only when `USE_NETWORKING` is on, builds it with
+  `RMLUI_FONT_ENGINE=none`, samples/tests/PCH/compiler options off and the static MSVC runtime, and links `rmlui_core`.
+- `src/port/coop/ui/lobby_rml.cpp` implements RmlUi's `FontEngineInterface` with the embedded public-domain 8x8 bitmap
+  font (untextured pixel quads) and `RenderInterface` over ImGui's `ImDrawList` (`PrimReserve`, `PrimWriteVtx`,
+  `PrimWriteIdx` with the font atlas white UV and straight-alpha colors). The document is 320x240 and is scaled to the
+  game image rectangle; scissoring is applied, textures/layers/transforms are not used. RML and RCSS are embedded in the
+  source file. The bitmap advances follow `lobby.c`'s `GlyphWidth` (4 px for `I`, `!`, `:`, 6 for `-`, 9 for digits,
+  8 otherwise) so the lobby's own 288 px wrap still fits. Rows `row-0..row-6` have click listeners; `CoopLobbyView`
+  updates title, status, players with ship color swatches, rows, hint, message, version, update hint and controls.
+  Mouse hover/click uses the context's mouse path; while the lobby is active `CoopLobbyRml_Update` releases fullscreen
+  mouse capture (and restores it when the lobby hides), and `GameDraw` blocks lobby mouse input while the Co-op window,
+  the F1 menu/popup or any other ImGui window is hovered.
+- `libultraship/src/window/gui/Gui.h/.cpp` gained a COOP-marked `GuiPostGameDrawCallback` called in `Gui::DrawGame`
+  after the game image and before `ImGui::End`; the lobby therefore draws above the game and below floating ImGui
+  windows (Co-op window, F1 menu).
+- `src/port/coop/ui/lobby.c/.h`: `CoopLobbyView` carries `ships[COOP_SESSION_PLAYERS]`; `CoopLobby_Choose` selects a row
+  and confirms it when the row is enabled. `src/port/coop/ui/lobby_game.c/.h` drops the old title-screen `Lobby_Draw`,
+  layout and GamePostUpdate listener, adds `CoopLobbyGame_View` and `CoopLobbyGame_ChooseRow`, and calls
+  `CoopLobbyRml_Update` from the pad tick; the pad still calls `CoopLobby_Key` and clears the title screen's presses.
+  `src/port/coop/ui/menu_window.cpp/.h` sets up/shuts down the RmlUi view, sets the row action and exposes
+  `CoopUi::WindowVisible`; mouse input is blocked while the Co-op window or F1 menu/menubar is visible.
+- `tools/coop/menutest/coop_lobby_rml_test.cpp` (target `coop_lobby_rml_test`, compile define `COOP_LOBBY_RML_HEADLESS`)
+  loads the document with a dummy renderer, checks DOM text/classes and clicks rows through RmlUi, including after
+  hide/show and shutdown/setup.
+- Tests on 2026-12-19: `coop_lobby_rml_test` PASS; `coop_menu_test sim` PASS (43 scenarios, with Choose and ships[]);
+  `coop_session_test sim` PASS (120 lossy runs); `session_mutants.py --check` all 469 patterns; `game_lobby`,
+  `game_ship_color`, `game_level`, `game_avatar_name` PASS (same hashes; game_ship_color 1731 frames); `check.py` ALL OK.
+
+Derived:
+- The lobby remains display only: it reads `CoopLobbyView`, and every action goes through `CoopLobby_Choose` to the same
+  `CoopMenu_*` calls the Co-op window and pad use. No simulation, lockstep, state hash or network message changed.
+- No font files, FreeType, textures or extra runtime DLLs are needed for the RmlUi lobby: the font is pixel geometry and
+  the renderer draws into the existing ImGui draw list.
+
+Unknown (not checked): the drawn lobby looked at by eye; a mouse click in a live game; Linux; co-op-off build
+(`USE_NETWORKING=OFF`); relay and Steam; per-frame draw-list geometry cost.
+
+### 2026-12-19, ship color schemes in the co-op lobby
+
+Observed:
+- `src/port/coop/game/ship_color.h/.c` holds 8 preset schemes (Standard 0, Crimson 1, Gold 2, Emerald 3, Azure 4,
+  Violet 5, Teal 6, Rose 7), their preview RGB and per-frame draw marks for the test trace. Standard is untinted.
+- `src/port/coop/net/protocol.h`: `COOP_PROTOCOL_VERSION` 15 and `COOP_MSG_SESSION_SHIP` 0x001C. `SESSION_SHIP` is on
+  the reliable lane after the welcome: a client sends `{u8 player, u8 scheme}` for its own slot when its scheme changes
+  (Standard sends nothing); the host holds all four schemes, sets the slot Standard when a player leaves, swaps it with
+  the player in a recovery slot swap, and sends the 4-byte list to every joined client when a slot changes or a client
+  joins while any slot is not Standard. Bad size, slot or scheme from a client ends it with `BAD_MESSAGE`; a bad host list
+  ends the client with `BAD_MESSAGE`.
+- `src/port/coop/ui/menu.h/.c`: `CoopMenu` keeps the player's own `shipScheme` across sessions; `CoopMenu_SetShip`
+  updates the open session at once. The title lobby (`ui/lobby.c`) has a `SHIP COLOR: <NAME>` row that cycles to the
+  next preset on A and shows every player's scheme on its player line. When the full line would pass the 288-pixel
+  small-font width (an unpicked line with a ping, or an eight-letter name), `PlayerLine` uses a tight form with a
+  three-letter scheme code (`STD`, `CRM`, ...), and `NONE` only if that is still too wide. The Co-op window
+  (`ui/menu_window.cpp`) has a `Ship color` combo (`ship-color`, `ship-color-0..7`) while in the lobby and a preview
+  swatch in each player row; the row text (`ui/menu.c`, `View_Player`) ends in ` - <Name>` for a non-Standard scheme,
+  so Standard rows keep their old text.
+- `src/port/coop/ui/menu_game.c` copies the session's schemes into the display module on every game pre-update tick
+  and clears them when the session ends. `src/port/coop/game/view.c` resets the draw marks each frame and
+  `test/view_trace.c` writes `ships=<player>:<scheme>,...`.
+- `src/engine/fox_display.c`, `Display_ArwingWings`: in co-op and `GSTATE_PLAY`, a non-Standard scheme scales the
+  light and ambient RGB passed to `Lights_SetOneLight` around `Animation_DrawSkeleton`, then restores the original
+  light before the cockpit and everything after it. Outside co-op, or for Standard, the upstream draw is unchanged.
+  Every added line there is marked `// COOP:`.
+- Tests: `coop_session_test sim` gained `Script_Ships` (host and client changes, second client, Standard reset, leave
+  clearing, bad scheme/wrong slot/short message, bad host list); `coop_menu_test sim` covers the new row, cycling,
+  tight lines and sync; `menu_test.py` gained `game_ship_color` (host Gold, client Azure; window rows show the scheme
+  names, both view traces draw 0:2,1:4 and the state hashes stay equal on 1730 frames). Both recovery away-timeout
+  paths and `Host_Left` clear the slot's scheme through `Host_ShipClear`; one `session_mutants.py` pattern was updated
+  for that call.
+
+Derived:
+- Ship colors are display only: no simulation, lockstep or state-hash code reads `ship_color.h` or `SESSION_SHIP`, and
+  the draw applies and restores the light around the wing skeleton alone. The network rules match the names and
+  avatars: display data changes nothing in the roster, level start or lockstep.
+
+Unknown (not checked): drawn swatches or tints looked at by eye; relay and Steam paths; Linux.
+
+### 2026-12-18, gamepad one-button quick messages in a level
+
+Observed:
+- `src/port/coop/chat/chat.h/.c`: `CoopChat_QuickText` owns the three quick-message texts in the window's order
+  (`COOP_CHAT_QUICK_HELP` Help!, `COOP_CHAT_QUICK_NICE` Nice shot!, `COOP_CHAT_QUICK_THANKS` Thanks!, count 3);
+  `menu_window.cpp`'s quick buttons and the gamepad map both use it, so the texts cannot drift apart.
+- `src/port/coop/ui/chat_game.c`: `ChatGame_OnGamePreUpdate` listens on `GamePreUpdateEvent` with
+  `EVENT_PRIORITY_HIGH`, after `input_game.c` routes the pad slots on `EVENT_PRIORITY_NORMAL`. While
+  `gGameState == GSTATE_PLAY`, `gPlayState == PLAY_UPDATE`, `gPlayer != NULL` and a session is open, it reads
+  `gControllerPress[CoopPlayers_LocalIndex()].button` (the local player's pad slot, host or client; the same pad
+  the game reads) and sends one quick message through `CoopChat_Send(CoopChat_Game(), session, text, SDL_GetTicks())`:
+  D-pad Left `Help!`, Up `Nice shot!`, Right `Thanks!`. The routed press edge sends once while a direction is held.
+  It changes no pad and no game state; the overlay and trace still draw in `ChatGame_OnGamePostUpdate`. In a level
+  the Co-op window's existing gamepad block zeroes the pad while the window is open, so the D-pad sends nothing then.
+- `ui/menu_window.cpp`: the quick-message buttons take their labels from `CoopChat_QuickText`; their widget ids
+  stay `chat-quick-help`, `chat-quick-nice` and `chat-quick-thanks`.
+- `ui/chat_game.h`: its comment names the D-pad quick messages.
+- `tools/coop/menu_test.py`, `game_chat`: both games get an empty `SF64_COOP_TEST_PAD` file. After the host's
+  Co-op window is closed in the level, the host's SDL test pad sends `gamepad left`, `gamepad up` and `gamepad right`
+  (6 frames each). New host chat-trace rows (state 7) show `CAPTAIN:_Help!`, then
+  `CAPTAIN:_Help!|CAPTAIN:_Nice_shot!`, then `CAPTAIN:_Nice_shot!|CAPTAIN:_Thanks!`; the client's open window
+  shows the three lines in `chat-log`; the host's window stayed closed (`chat-input` absent). Then the client's
+  window is closed in the level and its test pad sends `gamepad left`: a new host trace row shows `SAM!:_Help!`.
+  The blocked tests also check that the blocked D-pad right added no chat line (the client's `chat-log` still ends
+  with `SAM!: In the level, café!`), and the old release check still sees A and D-pad right reach pad0 bits 0x8100.
+- Tests: `coop_menu_test sim` PASS 43 scenarios; `game_chat` PASS (7.5 s); `menu_test.py --game` PASS 17/17;
+  `python -I tools/coop/check.py` ALL OK.
+
+Derived:
+- In a level the D-pad is not a flight control (the pause menu uses it outside `PLAY_UPDATE`), so a press sends a
+  quick message without steering or firing; closing the Co-op window gives both the D-pad quick messages and the
+  flight controls to the game. Chat is display only, so this adds nothing to the state hash or lockstep. The local
+  player's slot gives both the host and a client's local pad their own quick messages.
+
+Unknown (not checked): real gamepad hardware and the Win32 XInput path (the SDL virtual test pad stood in); Linux;
+local split screen with a session (not tested); the default keyboard keys F, T and H map to the same D-pad slot and
+should send the same quick messages, not tested.
+
+### 2026-12-18, gamepad input blocked while the Co-op window is navigated
+
+Observed:
+- `libultraship/src/controller/controldeck/ControlDeck.h/.cpp`: COOP adds gamepad-only blockers, `BlockGamepadInput(int32_t)`
+  and `UnblockGamepadInput(int32_t)`, stored in `mGameInputBlockers` with the sign bit (0x80000000) set on the id;
+  `AllGameInputBlocked()` ignores ids with that bit and `GamepadGameInputBlocked()` returns true when any blocker is
+  held. The SDL gamepad mappings already ask `GamepadGameInputBlocked()`, so gamepad input reads zero while keyboard
+  and mouse mappings keep working.
+- `menu_window.cpp`: `SetGameInputBlocks(bool navBlocked, bool gamepadBlocked)` holds two block ids on the ControlDeck:
+  `kNavGameInputBlock` (0x434F4F50) with `BlockGameInput` / `UnblockGameInput` while the navigation cursor is visible
+  (`io.NavVisible`) or a text field takes input (`io.WantTextInput`), which stops all game input and leaves ImGui
+  working; and `kLevelGamepadBlock` (0x434F4F51) with `BlockGamepadInput` / `UnblockGamepadInput` while the Co-op
+  window is shown in a level (`gGameState == GSTATE_PLAY`), which stops the gamepad only. `MenuWindow::UpdateElement`
+  calls it every frame after the navigation flags are set, and `CoopUi::Destroy` clears both. The level block catches
+  the first D-pad or A press before ImGui shows the navigation cursor (game input is read at the start of a frame,
+  before ImGui's NewFrame), so opening the window with the mouse and pressing D-pad does not steer once. On the title
+  screen (the lobby) only navigation or text input blocks, and the SDL test pad (`SF64_COOP_TEST_PAD`) never opens
+  ImGui navigation, so its D-pad, A and C-down picks still reach the lobby with the Co-op windows open. Hiding the
+  window releases both blocks.
+- `test_pad.h/.c`: `CoopTestPad_LivePress(const char* button, bool pressed)` presses or releases one button of port 0's
+  SDL virtual gamepad at any time, attaching the virtual pad lazily if needed: a, b, x, y map to SDL A, B, X, Y like
+  `menu_driver.cpp`'s `pad` command, plus up, down, left, right, start, back. It is the game input road only: it does
+  not feed ImGui.
+- `menu_driver.cpp/.h`: the new `gamepad <name>` command calls `CoopTestPad_LivePress(name, true)`, holds 6 frames and
+  releases it. It sends no ImGui event, so a test can press gamepad input while ImGui navigation stays active.
+- `tools/coop/menu_test.py`, `game_chat`: the host gets `SF64_COOP_TRACE=game-trace.txt` and an empty
+  `SF64_COOP_TEST_PAD` file; the host's chat trace and player trace are read by the scenario. After the in-level chat
+  overlay check: (1) with the navigation cursor still hidden after the mouse click on Start, `gamepad a` and
+  `gamepad right` are sent; 180 new trace rows all have `pad0` button 0. (2) Tab moves focus until `host.focus` is
+  `chat-quick-help`, then `gamepad a` and `gamepad right` are sent while navigating the quick messages; 180 new rows
+  all have `pad0` button 0. (3) `chat-quick-nice` is clicked (sends "Nice shot!" through the window), the Co-op
+  window is closed through the menu bar, and `gamepad a` and `gamepad right` are sent again: new rows show `pad0`
+  button bits 0x8000 (A) and 0x0100 (right), proving the virtual pad and trace work and the block was released. The
+  180-row wait covers both 6-frame presses even when rows written before them are still buffered (the trace flushes
+  every 60 game frames).
+- Tests: `coop_menu_test sim` PASS 43 scenarios; `game_chat` PASS; full `menu_test.py --game` PASS 17/17, including
+  `game_lobby` PASS (D-pad and C-down picks and pad Start still reach the lobby with the Co-op windows open);
+  `python -I tools/coop/check.py` ALL OK.
+
+Derived:
+- In a level the open Co-op window owns the gamepad, including the first press that starts navigation, so D-pad and A
+  on the quick messages cannot also steer and fire; closing the window gives the gamepad back to the game. Keyboard
+  and mouse game input stay available while the pad is blocked, and all game input stops while navigating or typing.
+  On the title screen an open window stops nothing unless it is being navigated or typed in, so the lobby's test pad
+  picks still reach the game.
+
+Unknown (not checked): real gamepad hardware and the Win32 XInput path (the test drives ImGui navigation with Tab
+and game input with the SDL virtual pad); Linux. The previous entry's note that gamepad input is not blocked while the
+Co-op window has navigation focus is superseded by this entry.
+
+### 2026-12-18, chat follow-up: Enter opens chat, quick messages, colors and times, window navigation, lower case and accents
+
+Observed:
+- New `src/port/coop/chat/chat_font.h/.c` holds an 8x8 IA8 bitmap font for what `sSmallChars` lacks: lower case a-z, the
+  rest of printable ASCII, Latin-1 accented letters and `¿ ¡ ß` (54 ASCII, 55 accented letters and 3 signs; 8 px
+  advance). A glyph pixel is `0xFF` (white), its dark outline `0x0F`, clear `0xF0`; textures are cached in 128 static
+  slots for the life of the process. `CoopText_Next` decodes UTF-8 (bad bytes give U+FFFD and move one byte);
+  `CoopChatChar_Allowed` accepts space, printable ASCII and the extra glyphs. `CoopText_Advance` is the one advance rule
+  for drawing, measuring and wrapping: space and A to Z 8, `! : I` 4, `-` 6, `.` and digits 9, extra glyphs 8, and 0
+  for a character neither draws. `Graphics_DisplaySmallText` and `Graphics_GetSmallTextWidth` in
+  `src/engine/fox_std_lib.c` decode UTF-8; characters in `sSmallChars` take the same ROM path as before, the rest take
+  the extra glyph and its advance only while `CoopExtraFont_Enabled()` is true. That flag is off by default;
+  `ui/chat_game.c` turns it on around the chat box and off after it, so ordinary game text, and every game with co-op
+  off, draws and measures exactly as upstream.
+- `chat.h/.c`: a message holds at most `COOP_CHAT_MAX` 48 code points and 96 UTF-8 bytes (`COOP_CHAT_TEXT_SIZE` 97,
+  `COOP_CHAT_PACKET_SIZE` 98); the packet's length byte is now the byte length (1 to 96). `CoopChat_Clean` keeps case,
+  punctuation and accents, turns other characters into gaps, collapses spaces, and stops before either limit (a space
+  is added only if the next character also fits). `CoopChat_PacketRead` rejects bad UTF-8, a character not allowed, a
+  zero byte, spaces out of place, or more than 48 characters. `COOP_PROTOCOL_VERSION` stays 13: same layout, and an
+  older build drops a message longer than 48 bytes or with a character it does not know.
+- Each `CoopChatLine` gets `minuteOfDay` from the local clock (`localtime_s`/`localtime_r`, 0xFFFF unknown);
+  `CoopChat_TimeText` gives `HH:MM` or `--:--`. `CoopChat_PlayerColor` gives P1 orange (255,172,82), P2 sky blue
+  (112,190,255), P3 green (128,235,142), P4 pink (248,152,224). `CoopChatScreenLine` adds `sender` and `speakerBytes`
+  (`strlen(speaker) + 2` on the first wrapped line, 0 after); wrapping uses the real glyph widths and UTF-8 code
+  points. `ui/chat_game.c` draws the `NAME: ` prefix in the speaker's color and the rest in the warm yellow (255,235,150).
+- `ui/menu_window.cpp`: the session view has quick-message buttons `chat-quick-help` (Help!), `chat-quick-nice` (Nice
+  shot!) and `chat-quick-thanks` (Thanks!), disabled outside a session and CONNECTING. The log's last three lines draw
+  a gray `HH:MM`, the speaker's name in the player's color, then `: text`; the driver's `chat-log` line keeps
+  `HH:MM SPEAKER: text`. `ChatFilter` checks `CoopChat_CharAllowed` in `CallbackCharFilter` and limits the text in
+  `CallbackAlways` (the filter callback sees no buffer): it counts code points and UTF-8 bytes and deletes the rest
+  from the last character that fits, so the field keeps at most 48 characters and 96 bytes. With a session open, no
+  text input active and no visible navigation cursor (`!io.NavVisible`), Enter or keypad Enter
+  (`MenuWindow::UpdateElement`) opens the Co-op window if hidden, sets `sChatFocusRequested` and
+  `sWindowFocusRequested`; `DrawChat` calls `SetKeyboardFocusHere` before the input, and Enter in the input submits
+  through `EnterReturnsTrue`. Enter on a focused navigation item activates that item instead of moving the cursor to
+  the field.
+- Window navigation: while the Co-op window is visible, `UpdateElement` saves the previous `NavEnableKeyboard` and
+  `NavEnableGamepad` flags, turns both on, and restores the saved values when the window hides. A newly shown window
+  gets `SetNextWindowFocus()`. `menu_driver.cpp` gains `focus <id|none>` in its state, `key <name>` and `pad <name>`
+  commands (down and up over two frames). The Win32 ImGui backend clears `ImGuiBackendFlags_HasGamepad` each frame when
+  no XInput pad is present, so the driver sets it in `CoopMenuDriver_PreNewFrame` once a pad command was used.
+- Tests: `chat` in `coop_menu_test` covers advances and the extra-font enable flag, case and punctuation, accents,
+  the 96-byte limit edge, the byte-length packet, clock text, colors and `speakerBytes`; `game_chat` in
+  `tools/coop/menu_test.py` exercises the Enter hotkey with the window hidden and with it open, Enter to send, the
+  48-character field limit (60 typed digits send 48), quick Help!, Tab to `chat-quick-help`, D-pad right to
+  `chat-quick-nice` with A, D-pad right to `chat-quick-thanks` with Enter, typed accents both ways, and the in-level
+  overlay trace `SAM!:_In_the_level,_café!`. `coop_menu_test sim` PASS 43 scenarios; `game_chat` PASS; full
+  `menu_test.py --game` PASS 17/17 including `game_lobby` (the SDL test pad still reaches the game with the Co-op
+  windows open); `check.py` ALL OK.
+
+Drawn windows (2026-12-18, Release build, real time, DirectX 11, screenshots looked at):
+- `screenshots/coop-chat-window.png`: session window at 1040x807 with the Message field and Send, the three quick
+  buttons, and three log lines: gray `16:54`, orange `CAPTAIN:` and blue `SAM!`, lower case and `café señor. ¿Listo?`
+  all readable, Leave below.
+- `screenshots/coop-chat-ingame.png`: window closed in Corneria with Arwings in flight; the dark box near the top
+  shows `SAM!: In the level, café!` (blue name) and `CAPTAIN: Nice flying, Sam!` (orange name), message text yellow,
+  the accented `é` and punctuation readable.
+
+Derived:
+- Chat stays display only: no game state, state hash or lockstep touches it. Lower case and accents cost 2 bytes per
+  accented letter on the wire, so a 48-character message can be 96 bytes. The extra font is drawn only when text has
+  those characters; game strings use the ROM characters and draw as before.
+
+Unknown (not checked): real keyboard or gamepad presses and gamepad input reaching the game while the Co-op window
+has navigation focus (game input is not blocked while the window is open; the `game_lobby` test uses the SDL test
+pad, which does not feed ImGui); Linux; hand play through the relay or Steam.
+
+### 2026-12-18, text chat in the Co-op window and on the game's screen
+
+Observed:
+- The Co-op window's session view has a **Text chat** row above **Leave** (`DrawChat`, `menu_window.cpp`): an input
+  (`chat-input`, the same `NameFilter` as the name field: `COOP_NAME_CHARS` only, upper case as typed, at most 48
+  characters), **Send** (`chat-send`, enabled with non-space text outside CONNECTING; Enter sends too), and the last
+  three lines (`chat-log`, `NAME: TEXT`, from a history of 8). `sChatInput` is cleared when no session is open and in
+  `CoopUi::Destroy`.
+- `CHAT` is 0x0082 on the reliable lane after the welcome (PROTOCOL.md, Text chat; `protocol.h`): u8 sender player,
+  u8 length, then 1 to 48 characters of `COOP_NAME_CHARS` with one space between words and none at either end. A
+  client sends to the host; the host takes a client's message only with the sender of that peer's slot, stores it
+  and passes it on unchanged to the other clients; a client takes only from the host and another player's slot, never
+  its own. Anything else is dropped; it ends nothing. When a send fails, `CoopChat_Send` returns false and adds no
+  line, so the window keeps the text. `COOP_PROTOCOL_VERSION` stays 13: a new message, no existing layout changed.
+- `src/port/coop/chat/chat.c/.h` holds a `CoopChat` per game (`CoopChat_Game` for the running game, one per menu in
+  the sim test): the packet read and write, `CoopChat_Clean`, the history, `CoopChat_Speaker` (the session name,
+  else P1 to P4, stored in each line when the line is added so an old line keeps its speaker) and
+  `CoopChat_ScreenLines` (the last two messages sent or received less than `COOP_CHAT_SHOW_MS`, 10000 ms, ago,
+  each as `NAME: TEXT` wrapped to 304 px in at most two lines: words move whole where they fit, a second try breaks
+  words at the line edge rather than cut, and a message too long for two lines ends in `..`). `menu_game.c` hands
+  `COOP_MSG_CHAT` to `CoopChat_Message` and resets the chat in `CoopMenuGame_SessionEnded`; `ui/chat_game.c/.h`
+  draws the box on `GamePostUpdateEvent` while `gGameState == GSTATE_PLAY`, like the wait line: dark fill (6, 12,
+  32, 200) at x 4 to 316, y 50 down (text at y 52, line pitch 10), below the top HUD band (which ends at y 48), warm
+  yellow (255, 235, 150) small-font text. Display only: nothing is in the game state, the state hash or lockstep.
+- `chat_game.c` has a test trace, off unless SF64_COOP_CHAT_TRACE names a file: while the box draws, a line when its
+  text changes or every 250 ms, `chat ms=<ticks> sys=<gSysFrameCount> state=<gGameState> text=<lines, | between, _ for
+  a space>`.
+- Tests: `chat` in `coop_menu_test` (a fake backend hands CHAT to the receiving menu's own `CoopChat`) covers
+  cleaning, packet bounds (sender above 3, a zero byte, spaces out of place), empty and forged messages, relay both
+  ways (the sender's line once), names and P2, the stored speaker, history of 8, the two messages, the 10 s expiry,
+  a 48-character message wrapping into two lines and a long message with two digit groups keeping all its text;
+  `game_chat` in `tools/coop/menu_test.py` runs two real games: names typed, messages both ways in the window, Falco
+  picked, the host starts Corneria, player 2 sends IN THE LEVEL, and the host's trace shows `state=7` with
+  `SAM!:_IN_THE_LEVEL`.
+
+Drawn window (2026-12-18, Release build, real time, DirectX 11):
+- `screenshots/coop-chat-window.png`: in a level the session window shows `Text chat`, the Message field, Send and
+  three lines (`SAM!: STAY CLOSE FOX`, `SAM!: HI FROM FALCO`, `SAM!: STAY CLOSE FOX`) above Leave, all inside the
+  window with room below.
+- `screenshots/coop-chat-ingame.png`: with the Co-op window closed, in active Corneria with the HUD visible (shield
+  bar and 000 score top-left, lives, boost bar and bombs top-right), the game draws the last two lines (`SAM!:
+  OVERLAY CHECK TWO`, `SAM!: OVERLAY CHECK ONE`) in the dark box just below the HUD; yellow text, readable, the box
+  spans the screen width and the HUD is clear above it.
+
+Derived:
+- A player in a level can read chat without opening the Co-op window, and nobody needs a microphone; the window keeps
+  the input and the last lines. The cost is one reliable message per line and one small-font draw per frame while a
+  line is on screen.
+
+Not checked: Linux; hand play; a message through the relay or Steam (the session's reliable lane is the same).
+
+### 2026-12-18, the idle Co-op window is a row of tabs
+
+Observed:
+- The idle Co-op window (no session open) draws a row of five buttons under the version line (`menu_window.cpp`, `Tab`
+  and `DrawTabs`): **Play**, **Steam**, **Relay**, **Split**, **Settings**. The selected tab is ArwingBlueBright; the
+  others are PanelNavyLight. Each button is a menu-driver widget (`tab-play`, `tab-steam`, `tab-relay`, `tab-split`,
+  `tab-settings`), sized to its label with the leftover width shared evenly, so no label clips.
+- The content of the tabs: **Play** is the old direct host/join fields (`port`, `host`, `address`, `join`) and a hint
+  that name, picture and voice chat are in Settings; **Steam** is the old Steam controls (`steam-check`, `host-steam`,
+  `steam-status`, `steam-host-id`, `join-steam`); **Relay** is the old relay controls (`relay-server`, `relay-check`,
+  `host-relay`, `join-relay`, `room-code`, `host-room`); **Split** is the old local split screen controls
+  (`split-toggle`, `split-note`, `start-level`, `split-wingman`); **Settings** is `DrawName`, `DrawPicture`,
+  `DrawVoice` and `DrawUpdates` (`name`, `picture-*`, `voice*`, `check-updates`, `copy-releases-link`,
+  `open-releases`, `update-status`).
+- The status and version lines stay above the tabs, and the message and kept line stay below them, on every tab. The
+  session view (players, characters, Start at, Start, picture, voice, Leave) has no tabs, as before.
+- A pending Steam `+connect_lobby` lobby makes the window open on the Steam tab (`UpdateElement` sets `sTab = Tab::Steam`
+  when the window is shown for the first time with `sMenu.steamLobby` set), so the missing-library line shows.
+- Tests: `menu_test.py` clicks the tabs (`join` and `host_session` click `tab-play`; `game_names` clicks
+  `tab-settings`; `game_remember` and `split_test.py` click `tab-split`; `game_relay` clicks `tab-settings` and
+  `tab-relay`; `game_steam` clicks `tab-steam`; `game_update` clicks `tab-settings`, `tab-play` and `tab-settings`).
+  `game_steam_lobby` did not change: the window comes up on the Steam tab by itself.
+
+Derived:
+- The idle window is shorter and each tab holds one group of controls; every player can find the direct, Steam, relay
+  and split screen ways to play, and the name, picture, voice chat and updates, without scrolling through one column.
+
+Drawn window (2026-12-18, Release build, real window with the menu driver clicking the tabs; screenshots looked at):
+- Play: the five tabs fit on one row, Play highlighted, status and version lines above, Host a game and Join a game
+  below, and the hint about Settings. Every control is inside the window.
+- Steam: Check Steam and Host on Steam on one row, the missing-library line, Host's Steam ID and Join with Steam ID on
+  one row, all inside the window.
+- Relay: Relay server, the three relay buttons on one row, Room code and Host this room on one row, all inside the
+  window.
+- Split: the Start split screen button was cut off at first ("Start a split scree"): its width came from the shorter
+  label "Stop split screen". It is sized from the wider of the two labels now; both labels fit.
+- Settings: Your name, Your picture with Browse..., Use picture and Clear picture, Voice chat (proximity), Updates with
+  Check for updates, Copy link, Open releases and the status line, all inside the window.
+- The tabs leave empty space below the Play, Steam, Relay and Split controls, because the window keeps its 420 x 700
+  default size for the taller session view; the window can be resized by its corner.
+
+Not checked: Linux.
+
+### 2026-12-18, #24, Steam names in the Steam section and join lines; rich presence and lobby data for friends
+
+Observed:
+- Names: CoopMenuSteamInfo gained name (this player's Steam name) and hostName (the host's Steam name steamConnect was
+  given). Steam_FillInfo fills name with CoopSteamFlat_Name(backend, self) (ISteamFriends::GetPersonaName;
+  GetFriendPersonaName for another SteamID; a zero ID, an empty answer or "[unknown]" give ""); CoopMenuSteam_Connect
+  fills out->hostName with CoopSteamFlat_Name(backend, host) before the transport starts. Steam_Text for OK shows
+  "Your Steam name: <name>", else "Your Steam ID: <id>"; the host block line (menu_window.cpp) does the same with
+  view.steamName; the Steam invite reads "My Steam name is <name>, Steam ID <id>." when the name is known (else as
+  before); the connecting and coming-back lines read "Connecting to <name> over Steam..." / "Coming back to <name>
+  over Steam..." when the host's name is known, else "Connecting to Steam ID <id>...". CoopMenu keeps steamHostName
+  (set by CoopMenu_JoinSteam and Menu_Rejoin, cleared by Menu_ClearSteam). The tooltips say Steam name and point to
+  Copy Steam ID.
+- Rich presence and lobby data: steam_backend_flat.c binds five more exports of the player's Steam library in its
+  lobby group (ISteamFriends::GetPersonaName, GetFriendPersonaName, SetRichPresence, ClearRichPresence, and
+  ISteamMatchmaking::SetLobbyData; the names were checked in the export table of the real 64-bit library) and adds
+  CoopSteamFlat_Name (a name longer than the window's size is cut at a UTF-8 character boundary),
+  CoopSteamFlat_LobbySetData, CoopSteamFlat_SetPresence, CoopSteamFlat_ClearPresence; the last backend to close
+  clears the rich presence before SteamAPI_Shutdown. A Steam Host or Connect whose session cannot start calls
+  sessionEnded, so sSession is cleared like at any session end. CoopMenuBackend.steamPresence(hosting, players)
+  is optional; CoopMenu_Tick calls it on every tick of a Steam session (hosting; players in the roster, 0 while a
+  client connects or with no session). CoopMenuSteam_Presence tells Steam only when the status text changes: rich
+  presence key "status" = "Hosting on Steam, N of 4 players - <version>" (host) or "In a Co-op game on Steam, N of 4
+  players - <version>" (client), and on the host, once the lobby exists, lobby data "players" = "N/4" and "version" =
+  <version>; players 0 clears the rich presence. <version> is the short version label of version_text.c
+  (CoopUi_VersionLabelText: the release tag such as v0.2.0-a2 for a clean release, else the 8-character build id with
+  -dirty). menu_steam.c keeps the backend of the open Steam session (sHost renamed sSession, set by Host and Connect,
+  cleared by Forget together with the presence and lobby-data caches).
+- Tests: coop_menu_test sim new steam_presence (the host tells the backend (hosting, 1); a connecting client (not
+  hosting, 0); once in, host and client tell (., 2); a client that leaves drops the host's count to 1; a client that
+  comes back is 0 on the way and 2 once in; nothing after the session ends; a build without the call ticks and stays
+  in its session); steam_info, steam_host_join, steam_rejoin and steam_friends expect the Steam name in the
+  Steam line, invite, connecting and coming-back lines, plus the Steam ID fallback when no name is known (PASS 42
+  scenarios). coop_steam_test new presence mode reads the account's Steam name (a zero ID is refused), sets the rich
+  presence, creates a lobby, sets its "players" and "version" data and clears the rich presence.
+- Real Steam: coop_steam_test presence --library <real steam_api64.dll> printed "name: OK <name>", "presence: OK",
+  "lobby: OK <id>", "lobbydata: OK", "clear: OK". Desktop copy (refreshed package) with the real steam_api64.dll:
+  started with "+connect_lobby 109775240917155234", the window came up by itself with "Your Steam name: <name>",
+  "Could not join your friend's Steam game. the lobby no longer exists (Steam code 2)" and "Not in a session."; a
+  second run opened the window idle ("Your Steam name: <name>"), Host on Steam showed "Hosting on Steam, 1 of 4
+  players." and the host block "Your Steam name: <name>" with Invite friends enabled, and Leave returned to "Not in a
+  session." with the Steam name line (that run set the rich presence and the lobby data in the real game).
+- menu_test.py --game PASS 16/16 (the scenarios with no Steam library expect the missing-library line, unchanged);
+  steam_test.py Release PASS 45/45; check.py ALL OK.
+
+Derived:
+- A player's own Steam name and the host's Steam name show wherever the window showed a 17-digit Steam ID (Steam
+  line, host block, invite, connecting and coming-back lines); the Steam ID stays for typing and copying (Copy Steam
+  ID) and as the fallback when Steam has no name.
+- Steam friends see the session in their friends list with the player count and the game version; the host's lobby
+  carries "players" and "version"; no status remains after the session ends.
+
+Unknown: the Steam friends list drawn on another account (the status text and the player count there), two real Steam
+accounts, a user whose persona name Steam does not have yet ("[unknown]" falls back to the ID), Linux.
+
+### 2026-12-18, #24, Steam's +connect_lobby joins a friend's lobby at startup; the Co-op window comes up for it
+
+Observed:
+- Game.cpp main: before GameEngine::Create(), scans argv for "+connect_lobby <id>" (first match) and calls
+  CoopUi::SetConnectLobby(id) (menu_window.cpp stores it; Setup calls CoopMenu_JoinSteamLobby(&sMenu, id) after
+  CoopMenu_Init and CoopMenuSteam_SetAppId). Steam's own launch of the game on a friend's "Join game" or accepted
+  invite passes the lobby's ID, not the host's Steam ID.
+- menu.c: CoopMenu_JoinSteamLobby takes 1 to 20 digits, no leading zero, and a value that fits 64 bits (else false,
+  nothing stored); without the Steam controls (steamInfo/steamHost/steamConnect) it sets "This build has no Steam
+  support." and eyes. Otherwise it stores the lobby ID. CoopMenu_Tick (idle, backend has steamJoinRequest or a lobby
+  ID is pending): the first tick asks Steam once; with Steam OK, Menu_SteamIdle calls backend->steamJoinLobby(lobbyId,
+  ...) each tick until it answers 1 (host ID) or 2 (failed, why) (or a build without the call: 2, "This build cannot
+  join Steam lobbies."), clears the pending lobby on an answer, then joins (CoopMenu_JoinSteam) or says "Could not
+  join your friend's Steam game. <why>" and sets eyes, so the window comes up once. With Steam not OK the window comes
+  up once (steamLobbyShown) to show the Steam line, no lobby join starts, and the lobby stays pending until Steam is
+  OK (e.g. Check Steam or opening the window). Menu_OpenHost/Menu_OpenClient clear a pending lobby: a session the
+  player opens drops it.
+- menu_steam.c CoopMenuSteam_JoinLobby: parses the lobby ID to uint64 and calls Steam_PumpLobby (shared with
+  CoopMenuSteam_JoinRequest): keeps the idle Steam connection open (Steam_Keep, IDLE_RETRY_TICKS meanwhile), calls
+  CoopSteamFlat_LobbyJoin then CoopSteamFlat_LobbyPump: 1 with the owner's Steam ID, 2 with Steam's error, 0 while the
+  lobby join is on its way.
+- transport_steam.h/steam_backend_flat.c: CoopSteamFlat_LobbyJoin(lobby) starts the same JoinLobby the friends-list
+  join request uses (Flat_StartJoin, shared with Flat_GotJoinRequested; a second call for the same lobby while it is
+  on its way is fine, a different lobby while one is being joined is an error). Flat_GotLobbyEnter reads
+  GetLobbyOwner and leaves the lobby as before. CoopSteamFlat_LobbyId returns the lobby a host created.
+- Fake backend tests (menu_test.py sim, 41 scenarios): new steam_lobby (bad IDs refused and nothing pending; a good
+  ID joins on the tick once Steam is OK, joins the named host, sets WantsEyes once, is asked once; a failed lobby join
+  shows the line and WantsEyes once and is not retried; Steam not running at the first tick brings the window up
+  once, starts no lobby join, keeps the lobby pending and joins it after Check Steam; a build without the lobby call
+  or without Steam says why and brings the window up; a session opened while the lobby is pending drops it; in the
+  tick loop a game given the lobby joins the host's Steam game with no window opened).
+- Real window, no Steam library next to the exe (menu_test.py --game, new game_steam_lobby): started with
+  "+connect_lobby 109775240917155234", the Co-op window came up by itself with "No Steam library found...", closed
+  through the menu bar and stayed closed; started with "+connect_lobby not-a-lobby", the window stayed closed at boot.
+- Real Steam (desktop copy with the real steam_api64.dll, menu driver, started outside Steam, with
+  "+connect_lobby 109775240917155234"): the Co-op window came up by itself, showed "Your Steam ID: <17 digits>" and
+  "Could not join your friend's Steam game. the lobby no longer exists (Steam code 2)", status "Not in a session.".
+- Real Steam, lobby join success path (new `coop_steam_test lobby-join --library <dll>`): a friends-only lobby was
+  created on the real library, a second backend joined it by its ID with CoopSteamFlat_LobbyJoin, LobbyPump returned
+  COOP_STEAM_LOBBY_JOIN with the owner (this account), and the lobby was left; printed `lobby: OK <id>` and
+  `join: OK owner <id>`.
+
+Derived:
+- A friend's "Join game" works when the game is not running: Steam starts the game with the lobby ID, the game joins
+  that lobby on its first tick, reads the host and connects over Steam, and the window comes up by itself.
+- The lobby ID is not the host's Steam ID: the game joins the lobby as an ordinary member, reads the owner (the
+  host) and leaves again, like a join request from the friends list.
+- A bad "+connect_lobby" value is ignored; a missing library or Steam not running at launch leaves the lobby pending
+  and shows the window once with the Steam line.
+
+Verified: coop_menu_test sim PASS 41 scenarios; menu_test.py --game PASS 16/16 (game_steam_lobby, game_steam,
+game); steam_test.py Release PASS 45/45; check.py ALL OK; the real-Steam run above.
+
+Unknown: two real Steam accounts: a friend's "Join game" with the game closed and the real Steam launch that passes
+"+connect_lobby" (the argument format itself), a lobby join on another account's lobby, and the session over Steam;
+whether Steam passes "+connect_lobby" before or after other arguments (the scan finds it anywhere); Linux; a drawn
+window.
+
+### 2026-12-18, #24, Steam friends' join requests work from game start; the Co-op window comes up by itself
+
+Observed:
+- menu.c `CoopMenu_Tick`: while no session is open and the backend has `steamJoinRequest`, the first tick asks Steam
+  (`CoopMenu_CheckSteam`) when `steamInfo` is `UNCHECKED` and the backend has the Steam controls (`steamInfo`,
+  `steamHost`, `steamConnect`); then, when Steam is OK, it polls for a friend's request on that tick and on each
+  later idle tick. An answer other than OK is not asked again by the tick: the player asks in the window (Check
+  Steam, or a host or join click). Before, polling needed `steamInfo == OK`, which was first set when the Steam
+  section of the Co-op window was drawn, so the window had to be opened once.
+- A friend's request (`request == 1`) sets `m->eyes` before `CoopMenu_JoinSteam`, and a failed one (`request == 2`)
+  sets it before the message, so `CoopMenu_WantsEyes` returns true once and `MenuWindow::UpdateElement` calls
+  `Show()`: the window comes up by itself for the join, or for the line that says why it failed.
+- In the game `CoopMenuGame_OnGamePreUpdate` calls `CoopMenu_Tick` from the first frame after the boot logo wait, and
+  `CoopUi::Setup` applies `gCoopSteamAppId` (`CoopMenuSteam_SetAppId`) before any tick, so the first tick runs Steam
+  with the right app ID.
+- Regression closed: opening the Co-op window after a first check that was not OK (Steam started after the game)
+  used to be the automatic retry path (`DrawSteam` checked an `UNCHECKED` state, which the first tick now consumes).
+  `MenuWindow::UpdateElement` (run by `Gui::DrawMenu` before `DrawElement`, also while the window is closed) now
+  calls `CoopMenu_CheckSteam` when the window becomes visible and the last state is not OK, so opening it asks Steam
+  again as before and also asks when no tick has run yet. `DrawSteam`'s own `UNCHECKED` check is removed: the update
+  has asked already.
+- menu_steam.c: when the idle connection cannot be opened again (after a Steam session took `sWatch` and Steam is
+  gone), `CoopMenuSteam_JoinRequest` waits `IDLE_RETRY_TICKS` (60) ticks, about two seconds at 30 frames a second,
+  before it loads and starts Steam again; Check Steam, Host and Join clear the wait and try at once. So a game whose
+  Steam went away does not try on every frame, keeps its last Steam answer (`steamInfo` stays OK), and hears friends
+  again once Steam is back.
+- Fake backend tests (`menu_test.py sim`, 40 scenarios): new `steam_friends_start` covers a menu that never checked
+  Steam (first tick asks Steam once, then polls; later ticks do not ask again; a friend's request joins and sets
+  `CoopMenu_WantsEyes` once; a failed request sets the message and `WantsEyes` once; Steam not running at the first
+  tick is asked once, polls nothing and leaves the window shut; a backend without the friends calls does not ask
+  Steam from the tick; then in the tick loop, with no Check Steam, a host that only ticked hosts over Steam and a
+  friend's request gets into its session). `steam_friends` now gives the three unused menus (`B`, `C`, `D`) the
+  non-Steam `sSurviveBackend`, because idle menus now ask Steam and poll on every tick and its request counts are
+  per menu; the Steam-without-friends backend is one file-scope constant used by both scenarios.
+- Real window with the real `steam_api64.dll` (desktop copy, started outside Steam, menu driver): the Co-op window
+  stayed closed at boot; `steam_appid.txt` with `480` appeared in the run folder before the window was opened (the
+  first tick asked Steam); opening the window showed "Your Steam ID: <17 digits>", Host on Steam showed "Hosting on
+  Steam, 1 of 4 players." with copy-steam-id, copy-invite and steam-invite enabled, and Leave returned to Not in a
+  session.
+
+Derived:
+- A friend's request now reaches a game whose Co-op window was never opened, and the window opens itself; the game
+  still has to be running (no `+connect_lobby`). The same menu logic runs on the fake Steam backend in the sim.
+- A game started before Steam (first check NOT_RUNNING) does not poll until the player opens the Co-op window
+  (which asks Steam again) or clicks Check Steam; the first check is not repeated on every tick.
+- A friend's request while a co-op session is already open is not polled (unchanged); a request while this game is
+  in the middle of a single-player level is handled like any idle tick (the sim has no game state to check it).
+
+Verified: `coop_menu_test sim` PASS 40 scenarios; `menu_test.py --game` PASS 15/15 (real games with no Steam library:
+Steam is asked at the first tick, `game` still sees no window at boot, `game_steam` shows the missing-library line);
+`steam_test.py --config Release --no-build` PASS 45/45; `check.py` ALL OK; the real-window run above.
+
+Unknown: two real Steam accounts: a friend's request arriving at a game whose Co-op window was never opened, and the
+window coming up on that request; a request while in a single-player level; a late Steam start seen in the window;
+a failed lobby join on real Steam; a session over Steam in the game; Linux; a drawn window.
+
+### 2026-12-18, #24, Steam friends and lobbies, and a Steam app ID setting for the Co-op window
+
+Observed:
+- The loaded library (a shipped `steam_api64.dll` from a game installed here) exports `SteamAPI_SteamMatchmaking_v009`,
+  `SteamAPI_SteamFriends_v018` (not v017), `SteamAPI_ISteamMatchmaking_{CreateLobby,JoinLobby,LeaveLobby,
+  SetLobbyJoinable,GetLobbyOwner}`, `SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog` and
+  `SteamAPI_ManualDispatch_GetAPICallResult`. The lobby exports are bound optionally (`Flat_BindLobby`, with both
+  accessor versions tried): a library without them still runs the transport. Callback ids come from Valve's public
+  headers (SDK 156 on GitHub): GameLobbyJoinRequested_t 333, LobbyEnter_t 504, LobbyCreated_t 513,
+  SteamAPICallCompleted_t 703.
+- `coop_steam_test lobby --library <real dll>` printed `lobby: OK` then `invite: OK` (exit 0): CreateLobby(1, 4)
+  returned a SteamAPICall_t, SteamAPICallCompleted_t led to LobbyCreated_t through
+  SteamAPI_ManualDispatch_GetAPICallResult with result OK and a lobby id, SetLobbyJoinable accepted it, and
+  ActivateGameOverlayInviteDialog was called. The window itself was not looked at: the Steam overlay may or may not
+  have shown the invite dialog.
+- App ID: `CoopSteamFlat_Open` takes the app ID to run as; 0 writes nothing to steam_appid.txt and lets Steam decide.
+  On this PC: `--app-id 480` and the default wrote `steam_appid.txt` 480 and opened; `--app-id 0` with no file and no
+  SteamAppId env failed with Steam's own message "No appID found.  Either launch the game from Steam, or put the file
+  steam_appid.txt containing the correct appID in your game folder." (code 1); `--app-id 0` with SteamAppId=480 in
+  the environment and no file opened OK and wrote no file; SteamAppId=480 with a steam_appid.txt holding 0 also opened
+  OK (the environment wins).
+- menu_steam.c: `CoopMenuSteam_SetAppId` holds the game's `gCoopSteamAppId` setting (0 automatic; menu_window.cpp
+  clamps a negative or junk value to 0). A nonzero setting passes that app ID (written to steam_appid.txt) on every
+  launch, a Steam launch too; setting 0 is automatic: started from Steam (SteamAppId env nonzero) passes 0 (Steam's own
+  app, nothing written), started any other way passes 480 (Spacewar). Real window on a copy of Release with the real
+  DLL: started outside Steam it wrote steam_appid.txt 480, showed "Your Steam ID: <17 digits>", Host on Steam showed
+  the top block with copy-steam-id, copy-invite and steam-invite enabled, clicking Invite friends left no message and
+  the status stayed Hosting on Steam, Leave returned to idle; with SteamAppId=480 in the environment it showed the
+  Steam ID and wrote no steam_appid.txt.
+- `CoopSteamFlat_LobbyInvite` waits up to 500 ms (25 frames of 20 ms, pumping callbacks each time) for
+  LobbyCreated_t before it says Steam has not answered, so Invite friends clicked right after Host on Steam works.
+- Hosting over Steam creates a friends-only lobby (`CoopMenuSteam_Host` calls `CoopSteamFlat_LobbyCreate`); the idle
+  Steam connection (opened or replaced by `CoopMenuSteam_Info`) stays open so Steam callbacks arrive, and Host/Join
+  take it over. `CoopMenuSteam_JoinRequest` pumps it on each tick while idle and Steam is OK: GameLobbyJoinRequested_t
+  → JoinLobby → LobbyEnter_t success → GetLobbyOwner → LeaveLobby → the owner's Steam ID joins through
+  `CoopMenu_JoinSteam`. **Invite friends** (`steam-invite`) calls `CoopMenu_InviteSteam` →
+  `CoopSteamFlat_LobbyInvite`; the copy buttons and Invite friends share one row in the host block (SameLine), so the
+  hosting window grew no row.
+  The menu backend has two optional calls, `steamInvite` and `steamJoinRequest` (menu.h); a build without them has no
+  Invite friends button and says "This build cannot invite Steam friends." if asked.
+- Fake backend tests (`menu_test.py sim`, 39 scenarios): `steam_friends` covers Invite friends (host, failure line,
+  idle and client refused, build without friends calls) and a friend's join request (joins on the tick while idle
+  and Steam OK, not polled in a session or with Steam not OK, failure message, one-shot reporting).
+
+Derived:
+- The Steam friends calls work in the menu layer without Steam (fake backend), and on real Steam their library side
+  works (lobby created, invite call made); a friend's join request has run only against the fake backend: one real
+  account cannot exercise it here.
+
+Verified: `coop_menu_test sim` PASS 39 scenarios; `menu_test.py --game` PASS 15/15; `steam_test.py --config Release`
+PASS 45/45; `check.py` ALL OK; `coop_steam_test lobby` and the app-id `open` runs above; the two real-window runs
+above. (The real SteamID is kept out of tracked files.)
+
+Unknown: two real Steam accounts (friends list Join game, GameLobbyJoinRequested_t, JoinLobby, the invite window on
+screen); a friend launching the game from an invite (`+connect_lobby` is not read, so the game must be running); a
+failed lobby join on real Steam; a session over Steam in the game; the live two-PC run; Linux; a drawn window.
+
+### 2026-12-18, #24, the Co-op window hosts and joins over Steam; the Steam controls fit the default window
+
+Observed:
+- The Co-op window's Steam section is wired to the real backend (`src/port/coop/ui/menu_steam.c`, `CoopMenuSteam_Info`,
+  `_Host`, `_Connect`, behind `CoopMenuBackend.steamInfo`, `steamHost`, `steamConnect`); `USE_STEAM_RELAY` is on by
+  default with networking, as a target compile definition (`CMakeLists.txt`). `menu.c` knows nothing of Steam:
+  `CoopMenu_CheckSteam`, `CoopMenu_HostSteam` and `CoopMenu_JoinSteam` turn the backend's `CoopMenuSteamState` into the
+  line the player reads, and the window draws it (`DrawSteam`, the top Steam block with "Your Steam ID: ..." and the
+  copy buttons while hosting over Steam).
+- `CoopSteamFlat_Open` takes an optional `CoopSteamOpenResult*` (`COOP_STEAM_OPEN_OK`, `_NO_LIBRARY`, `_NOT_RUNNING`,
+  `_FAILED`); `menu_steam.c` maps it to the menu's state. With no `steam_api64.dll` (or `libsteam_api.so`) next to
+  `Starship.exe` and none on the search path, the real window shows "No Steam library found. Put steam_api64.dll
+  (Windows) or libsteam_api.so (Linux) in the game's folder, then try again." on its own, the first time the Steam
+  section is drawn; Host on Steam and Join with Steam ID (with a 17-digit ID) show the same line, and a short ID gets
+  "Enter the host's Steam ID: 17 digits." before Steam is asked (`menu_test.py --only game_steam`, 1.4 s).
+- First layout, from the menu driver's item rectangles relative to the window (420 x 700, clip ends at 699; Pos
+  160,160 on the test's 1024 x 768 screen): with the Steam rows stacked under the old relay section and its note,
+  `steam-host-id` sat at 726-751 and `host-steam` / `join-steam` at 757-786, below the clip. The driver found the
+  items and pressed at their centers, so the clicks hit nothing and no message showed (`game_steam` failed after
+  60 s). After the change: Steam, Check Steam and Host on Steam on one row (577-606), the status line under it, and
+  Host's Steam ID, the field and Join with Steam ID on one row (field 657-682, Join 657-686, with the two-line
+  missing-library line shown). Relay buttons at 489-518 and the room row at 524-553, still inside the clip.
+- What made room (`menu_window.cpp`): the split screen heading and its Start/Stop button share one row; the relay note
+  line and the extra separator before `DrawRelay` are gone (the Relay server tooltip still says what a relay server
+  is for); the Steam section is two rows plus its status line. The idle status lines are now "Hosting on Steam, N of
+  4 players.", "Connecting to Steam ID <id>..." / "Coming back to Steam ID <id>..." and "In the session via Steam as
+  player N.".
+- A backend that leaves the state UNCHECKED after the Steam check does not make the window ask again every frame:
+  `CoopMenu_CheckSteam` turns that into FAILED ("Steam could not start.").
+- After `menu.h` changed, this build folder kept old object files: 223 of 242 in `build/x64/Starship.dir/Release`
+  (`lobby.obj` from the day before among them) and `lobby.obj` in the menu test's Release folder. The stale
+  `lobby.obj` held the old, smaller `CoopMenuView`, so `CoopMenu_View` wrote past it and the process died with
+  0xC0000409 (stack cookie), in the menu test (`Test_Lobby`) and in the game (`game_steam`). A clean rebuild of the
+  target's Release object folder fixed it. The folder's CMake cache also still had `USE_STEAM_RELAY=OFF` after the
+  default changed to ON, so the window said "This build has no Steam support." until `cmake -DUSE_STEAM_RELAY=ON`.
+  Fresh build folders and CI configure from scratch.
+- With a copy of `build/x64/Release` in `local/` and the real `steam_api64.dll` next to the copied `Starship.exe`
+  (Steam running and logged in on this PC), the real window: showed "Your Steam ID: <17 digits>" when opened; Host on
+  Steam showed "Hosting on Steam, 1 of 4 players.", the top Steam block with the same Steam ID and "Player 1 (you):
+  Fox", and Copy Steam ID / Copy invite put "Steam ID copied." / "Invite copied." in the copy line; Leave went back
+  to "Not in a session."; Join with Steam ID holding the shown ID said "That is your own Steam ID. Enter the host's
+  Steam ID."; a short ID said "Enter the host's Steam ID: 17 digits.". Check Steam (open, read, shut down) and then
+  Host on Steam (open again in the same process) both worked on real Steam.
+- `coop_steam_test open` prints the open result class: `open: ERROR NO_LIBRARY: ...` for a missing file and `open:
+  ERROR FAILED: the Steam library is too old: it has no SteamAPI_InitFlat` for an unrelated DLL (both seen); the
+  Linux mock scenarios now expect `open: ERROR NOT_RUNNING:` too (they skip on Windows).
+- `game_steam` stops at once with "game_steam needs no Steam library next to the game, but <path> is there; move it
+  away and run the scenario again" when a Steam library sits next to the exe (seen with a dummy file, 0.0 s).
+- A rejoin over Steam opens its new transport before the old session is closed (`Menu_Rejoin`, menu.c), and every
+  `Flat_Destroy` called `SteamAPI_Shutdown`: on real Steam the new backend's Steam API would have been shut down
+  under it. The flat backend now counts starts (`sStarted`): the first open calls `SteamAPI_InitFlat`, the last close
+  calls `SteamAPI_Shutdown`. Host, Join, HostRelay, JoinRelay, HostSteam and JoinSteam in menu.c now share
+  `Menu_OpenHost` and `Menu_OpenClient` instead of repeating the session setup.
+- `coop_steam_test overlap` opens two flat backends in one process, checks both give the same Steam ID, destroys the
+  first, then checks the second still reads its user and clock, then closes it. On the real `steam_api64.dll` it
+  printed `overlap: OK <SteamID>` and exited 0 (both opens, the second's reads after the first closed, and the last
+  close all worked); with a missing file it printed `overlap: ERROR NO_LIBRARY: ...` and exited 1.
+- `CoopMenuSteam_Connect` (menu_steam.c) leaves `out->state` OK and `out->id` filled for the player's own ID instead
+  of a FAILED state with "that is your own Steam ID": menu.c already words that line from `info.id`.
+
+Derived:
+- The Steam controls work with no Steam account and no SDK in the menu layer (fake backend: Check Steam and the
+  player's own ID, missing-library / not-running / failed lines, bad and own IDs, Host on Steam, Join with Steam ID,
+  coming back over Steam with the saved host Steam ID, a backend without Steam calls), in the real window without the
+  library, and on this PC with real Steam from opening the window to hosting (no peer yet) and own-ID refusal; the
+  real backend's open path passes `coop_steam_test.exe open` on real Steam with the new open-result parameter.
+
+Verified: `coop_menu_test sim` PASS 38 scenarios; `menu_test.py --only game_steam` PASS (1.4 s); `menu_test.py --game`
+PASS 15/15 (about 2 min 15 s); `steam_test.py --config Release` PASS 45/45; `coop_steam_test.exe` Debug `open
+--library <real steam_api64.dll>` printed `open: OK <SteamID>`; Release `open` on a missing file and on system
+`version.dll` printed `NO_LIBRARY` and `FAILED`; `coop_steam_test overlap` on the real `steam_api64.dll` printed
+`overlap: OK <SteamID>` (exit 0) and on a missing file `overlap: ERROR NO_LIBRARY: ...` (exit 1); the menu driver's
+real-Steam window run passed all steps above; `menu_test_test.py` 47 checks; `package_test.py` PASS 38/38;
+`python -I tools/coop/check.py` ALL OK.
+
+Unknown (until a real two-PC run in the game): a session over Steam in the game with a second player; the live host
+on this PC waited 3600 s and ended `finished: false`, never connected; the not-running / not-logged-in line in the
+real window and `COOP_STEAM_OPEN_NOT_RUNNING` outside the Linux mock (Steam was running on this PC; the line is
+tested with the fake backend only); a full rejoin in the game over real Steam (the backend overlap it uses passes
+`coop_steam_test overlap` on the real library); two real Steam IDs; Linux; a drawn window (layout read from item
+rectangles and the driver's mouse clicks).
+
+### 2026-12-18, #24, the Steam backend opens on real Steam; a live host waits for the second PC
+
+Observed:
+- Steam is installed on this PC and the client was running and logged in. Several installed games ship a 64-bit
+  `steam_api64.dll` with all 20 exports `steam_backend_flat.c` binds; Steam's own `bin\win64` library has no
+  `SteamAPI_InitFlat`.
+- `coop_steam_test.exe open --library <steam_api64.dll from an installed game>` printed `open: OK <SteamID>` and
+  exited 0; it wrote `steam_appid.txt` (480) into the working folder. Spacewar itself is not installed.
+- `python tools/coop/steam_test.py --config Release --live host --library <same dll> --max-seconds 3600` printed
+  `live: my SteamID is <SteamID>` and waits for the other PC. Its build log is in `local/test-steam-live/host-run/`;
+  the result file goes there too and holds SteamIDs, so it stays in `local/`.
+
+Derived:
+- Loading a player's own `steam_api64.dll`, binding the flat API, `SteamAPI_InitFlat` as app 480 with
+  `steam_appid.txt`, the user and networking interfaces, `BLoggedOn`, `GetSteamID` and `InitRelayNetworkAccess` all
+  work with a running, logged-in Steam client and an account without Spacewar installed.
+
+Unknown (until the live client runs on the second PC with the other account):
+- Whether frames cross Steam (the message size and sender offsets, the callbacks, the lanes); the connect time and
+  round trip; whether the two accounts must be Steam friends.
+
+### 2026-12-18, game_platform gives the probe the host's ROMs (US 1.1 archive on this PC)
+
+Observed:
+- On this PC the game archive is ROM US 1.1 (94F1D5A7). `python tools/coop/menu_test.py --game` failed in
+  `game_platform`: the first probe (`coop_session_test`, default ROM US 1.0, 76924CA9, `Id_Default`) was refused
+  with `diff` 3 = DIFF_BUILD | DIFF_ROM and `Different ROMs: host US (94F1D5A7), joining player US 1.0
+  (76924CA9)`. The scenario wants only the build to differ there, so that a bot with this game's build then differs
+  in the platform alone.
+- A host writes its identity to its own co-op log when it starts hosting (`CoopSession_Host`, `Log_Identity` in
+  `src/port/coop/session/session.c`; `CoopIdentity_Line`): `hosting a session; this game: build <id>, <platform>,
+  ROM US (94F1D5A7), <N> sim CVars` (each archive as `<name> (<8 hex digits>)`, `none` when there is none). The log
+  flushes every line.
+- Fix (`tools/coop/menu_test.py`): `host_rom_options(game)` waits for that line in the host's own log (player1) and
+  returns `--rom <id>` for every ROM id in it; `scenario_game_platform` passes these to the first probe and to the
+  "Other platform" bots, and fails with the log tail if the host reports no ROM data or no identity line.
+
+Derived: a probe with the host's ROM ids differs in the build alone (first probe) and then in the platform alone
+(the bots), whatever ROM version the local archive is. A host with no ROM data cannot be matched this way:
+`coop_session_test` can only replace its default ROM, not remove it.
+
+Verified: `menu_test.py --only game_platform` PASS in 20.8 s (host view, joining view, both sessions);
+`menu_test.py --game` 14/14 PASS, and `test_all.py --no-build --only menu --config Release` PASS 3/3 steps (menu
+129 s); `menu_test_test.py` ok, 45 checks (new `check_host_roms`: US 1.1 line, two ROMs, another player's log
+ignored, no ROM data, no identity line); `python -I tools/coop/check.py` ALL OK.
+
+Unknown: a US 1.0 archive on this PC, a PC whose archive has no version file, Linux, a real other-platform player.
+
+### 2026-12-18, the relay controls of the Co-op window stay inside its default size (menu_test game_relay)
+
+Observed:
+- `python tools/coop/menu_test.py --only game_relay --no-build --exe build/x64/Release/Starship.exe` failed at the
+  client's click on `join-relay`: no `message` text after 60 s, `relay-check-result` still showed the earlier check and
+  `status` stayed "Not in a session.". The driver wrote no `no widget` error: it found the item on screen and pressed at
+  its center (`CoopMenuDriver_Item`, `src/port/coop/test/menu_driver.cpp`).
+- With the idle window at 420 x 700 (Pos 160,160 on the test's 1024 x 768 screen), item rectangles relative to the
+  window were `host-relay` y 638-667, `room-code` 673-698, `host-room` 704-733 and `join-relay` 739-768, below the
+  two-line `relay-check-result`; the window's clip rect ended at 699. ImGui presses a button only where the mouse
+  hovers inside the window, so the click at 753 hit nothing. Above the relay section were the update row, the name,
+  host and join fields, the split-screen notes and combos, and inside it six stacked rows.
+- Fix (`src/port/coop/ui/menu_window.cpp`): `DrawRelay` puts Check relay, Host with relay and Join with relay in one
+  row (`RowBefore` and `ButtonSized`, as `DrawUpdates` does) and the Room code field on the row of Host this room; all
+  widget ids and labels stay the same.
+- After the fix, the driver's rectangles (same window) put `relay-server` at y 527-552, the three buttons at 558-587
+  and, before a check result shows, `room-code` at 593-618 and `host-room` at 593-622. The two-line result is drawn
+  between the buttons and the room row and pushes that row down by its height, still inside 699; in `game_relay` the
+  clicks on the check, the missing room, the room code, Host this room, Join with relay and the takeover all land,
+  and the scenario passes in about 6 s. In `menu_test.py --game` 13 of 14 scenarios pass; the one that fails is
+  `game_platform`, because this PC's game archive is ROM US 1.1 while the probe is US 1.0, so the handshake stops at
+  the different ROMs before the platform warning that scenario checks. Fixed the same day, see the entry above.
+- `picture` and `picture-browse` (y 677-706), `picture-use` and `picture-clear` (712-741) and `voice` (771-784) stay
+  at or below the clip rect (699) at the default height; only the relay controls and the controls above them fit.
+
+Derived: the visible content of the default window is 674 pixels tall (relative y 25 to 699). The relay section ends
+near 666 with the two-line result shown, about 33 pixels inside the bottom. A new row above the relay section, or a
+relay message of three or more lines, reaches that margin.
+
+Unknown: the look on a drawn screen (read from widget rectangles, no screenshot); screens taller than 768 pixels;
+the lobby and in-session views (only the idle view changed).
+
+### 2026-12-17, in-game co-op lobby: live windowed run, and the word wrap it found
+
+Follow-up to the entry below (its Unknown is answered here). Runs on Windows, Release, real time, windows drawn, on one
+PC over loopback: host and client pairs, and a host alone. Pad input came from `SF64_COOP_TEST_PAD` on port 0 (SDL
+virtual gamepad: stick up/down and A, Start, B, R, Z); the client's pick in run 2 came from the Co-op window through the
+menu driver. Screenshots were saved and looked at (system temp folder, not kept in the repo).
+
+Observed:
+- The first screenshots showed the lobby's text broken inside words ("A / S PLAYER 2", "LEV / EL", "CHARACT / ER"):
+  `Wrap` in `src/port/coop/ui/lobby.c` split at the last space that fit and then carried part of the next word up.
+  Rewritten as a greedy word wrap: whole words fill a line, a word wider than the line is split, and the ".." cut
+  trims the last line. `Test_Lobby` in `tools/coop/menutest/coop_menu_test.c` now joins the lobby's lines
+  (`Lobby_JoinLines`) and compares the whole status and hint text, so a split word fails; `coop_menu_test sim` 33/33.
+- After the fix the lobby fills the 1024x798 window as designed: dark blue background, yellow "CO-OP LOBBY" and
+  enabled selected row, cyan "PLAYERS" and "CHOOSE YOUR CHARACTER", white rows and status, blue selection bar, pale
+  text for the selected disabled row, hints and messages in yellow and pink, controls at the bottom. Host lines:
+  "HOSTING ON PORT 50666 2 OF 4 PLAYERS.", "P1 YOU: ALEX - FOX", "P2: SAM! - NO CHARACTER YET - 33 MS", hint
+  "EVERY PLAYER HAS TO CHOOSE A / CHARACTER FIRST."; after the client picked Falco: "P2: SAM! - FALCO - 33 MS",
+  START row bright, hint gone, "PLAYER 2 JOINED." Client lines: "IN THE SESSION AT 127.0.0.1:50666 / AS PLAYER 2.",
+  "P2 YOU: SAM! - FALCO", "FALCO YOU", "SLIPPY", "PEPPY", "LEAVE THE SESSION", hint "WAITING FOR THE HOST TO
+  START THE / LEVEL.", "UP DOWN MOVE  A SELECT"; the host adds "START GO".
+- Pad (client, run 1): Down moved the bar FALCO -> SLIPPY -> LEAVE, and a fourth Down kept it on LEAVE; four Ups
+  brought it back to FALCO, and a further Up kept it there (frames 1950 and 3750). A picked FALCO (`FALCO YOU`, P2
+  line FALCO, host START enabled); A on a disabled row and the client's Start changed nothing; A on LEAVE after
+  three Downs ended the client's session: its window returned to the title's 3D hangar scene, and the host showed
+  "1 OF 4 PLAYERS" with "PLAYER 2 LEFT. THE OTHER PLAYER / CLOSED THE CONNECTION.".
+- Host pad (run 2): A and Start on the disabled Start row did nothing; after the client picked Falco, Down selected
+  LEAVE, Up selected START, and A started Corneria (hash state 2 for 4600 frames on both games, then 7). Start alone
+  (run 3) started Corneria at frame 1500 (state 2 for 1500 frames, then 7). Down and A on LEAVE alone (run 4) closed
+  the lobby and left the title (state 2 only, 2837 frames).
+- The title screen did not react behind the lobby: in run 1 both hash logs stayed state 2 (`GSTATE_TITLE`) on all
+  7994 and 7995 frames, through Down, Up, A on a disabled row and the client's Start, while A or Start on the bare
+  title goes to `GSTATE_MENU` (`src/overlays/ovl_menu/fox_title.c:3426`).
+- A screenshot called through the desktop tools can land a step later than asked: the one meant for PEPPY already
+  showed LEAVE, so PEPPY alone is not in a saved picture.
+
+Derived:
+- The drawn lobby follows the session as it lands: the host's P2 line, START row and hint changed with the client's
+  pick, and both games went from state 2 to state 7 on the same frame when Start was pressed.
+- Port 0 of the test pad takes the same road as a real pad (SDL virtual gamepad, default mapping) and reaches
+  `gControllerHold[0]` two frames after the step.
+
+Guess:
+- A real controller or keyboard will behave the same, as both write the same `gControllerHold`/`gControllerPress`
+  slots; not tried.
+
+Unknown:
+- Hand play with a real pad or keyboard; D-pad and C-buttons (the test pad does not make them); three or four players
+  in the in-game lobby; a second PC.
+
+### 2026-12-17, in-game co-op lobby on the title screen
+
+The Co-op window stays the place to host, join, type a name and change settings. While a session is open and no level
+has started, the game now draws its own waiting room over the title screen (`src/port/coop/ui/lobby.c` and
+`lobby_game.c`): the status, every player with name, character and ping, the wingmen a client can pick, Start for the
+host, Leave for everyone, hints and messages, in the game's small font.
+
+Observed:
+- The game's small font has 41 glyphs only: space, A-Z, 0-9 and - . ! : (`sSmallChars`,
+  `src/engine/fox_std_lib.c:929`), 8 pixels a glyph (4 for `! : I`, 6 for `-`, 9 for `.` and digits,
+  `Graphics_DisplaySmallText`, `:1229`). The lobby filters and upper-cases every line (`lobby.c`, `Filter`) and wraps at
+  288 pixels (`Wrap`), so no line draws a missing glyph or leaves the screen. The unit scenario `Test_Lobby` in
+  `coop_menu_test sim` asserts this for every line of the lobby views.
+- `Graphics_FillRectangle` changes the render setup (`fox_std_lib.c:811`), so the lobby draws its dark screen and the
+  row bar first and calls `RCP_SetupDL(&gMasterDisp, SETUPDL_83_OPTIONAL)` (`src/port/mods/PortEnhancements.h:23`)
+  plus `G_TF_POINT` once before the text.
+- The title screen reads `gControllerPress[gMainController]` (`src/overlays/ovl_menu/fox_title.c:3374-3406`, `:3446`),
+  and Start there opens the game's own option menu. The lobby runs in `CoopMenuGame_OnGamePreUpdate` (HIGH priority,
+  after the session tick and the replay's LOW input): `CoopLobbyGame_Tick` reads the pad and clears
+  `gControllerPress[0..3]` button and stick for that frame while it is active, so the title screen does not react.
+  `gControllerHold` stays as it is, so the next frame's edges are still right.
+- `gControllerPress[].stick_x/y` is the deadzoned hold value (`Controller_AddDeadZone`, `src/sys/sys_joybus.c:48`),
+  not an edge. Up and Down from the stick use `gControllerHold[].stick_y` with a 30 threshold and remember the last
+  side (`sStickDir`); D-pad and C-buttons use the press edge.
+- `CoopMenuGame_OnGamePreUpdate` returns early in `GSTATE_BOOT..GSTATE_LOGO_WAIT` (`menu_game.c`), and the lobby draws
+  only in `GSTATE_TITLE`. In the map, in a level and in the game's own menus the Co-op window works as before; the
+  lobby view is inactive once the session says the level has started (`CoopMenuView.inLobby`).
+- A client's Start key does nothing; the host's Start key starts only when the session says `canStart`; A on a
+  disabled row does nothing; Leave calls `CoopMenu_Leave` and puts the selection back on row 0.
+- `tools/coop/menu_test.py` scenario `game_level_map` now lets the host reach the map before it hosts: with a session
+  open the title screen belongs to the lobby and its A presses are not the title screen's any more.
+
+Derived:
+- The lobby needs no new wire message and no game state: it only calls `CoopMenu_Pick`, `CoopMenu_Start` and
+  `CoopMenu_Leave`, which the window's buttons call too.
+- All game text for the lobby comes from `CoopMenuView` (`menu.c`), so a test of the menu can check every line the
+  lobby can show.
+
+Guess:
+- Players will find the gamepad flow faster than the mouse for picks and Start; a keyboard still works through the
+  port's default bindings (X = A, Space = Start, arrows = C-buttons, T/G = D-pad, WASD = stick).
+
+Unknown:
+- No person has played the lobby by hand, and no screenshot of it has been looked at. The real game runs below built
+  the lobby's display lists on the title screens; nobody pressed its keys in a real game.
+
 ### 2026-11-12, #267, the session survives beyond Corneria: the map, the levels after it, the game's own checkpoints, four players
 
 Identity: ROM US 1.0, branch `issue/267-survive-gaps` on `wave7-base` (`07c03c1f`), Linux, GCC, Debug, OpenGL on a
@@ -12797,3 +16052,189 @@ Guess:
 
 - The Archipelago fork (`keraion/Starship`) has client networking code that may be worth reading for how it talks to a
   server from inside the port. Not opened yet.
+
+### 2026-12-20, private radio edge fixes
+
+Observed:
+- `voice.c`: `Voice_ResetPrivate` no longer clears `sPrivateSeq`; a private sequence continues across voice close and
+  reopen. `menu_game.c` passes `CoopUi_WindowOrTyping()` (co-op window visible or ImGui `WantTextInput`) into
+  `CoopVoice_Update`; `voice.c` has no UI window header dependency.
+- `voice_protocol.c`: `CoopVoice_RadioKeysUpdate` is the pure radio key state. It ignores target and talk keys while
+  blocked or out of a level, tracks both keys across the block so a held key is not a fresh press, stops talk on
+  release/block/target loss, resets a gone target to OFF with a 2 s notice, and requires release and a new press to
+  talk again after a block. `voice_test.py` passes 771 checks.
+
+Not checked: real window/typing interaction in the game, audio playback.
+
+### 2026-12-20, radio box follow-ups 2 to 7 and picture crash fix
+
+Observed:
+- Picture crash: the build mirror's `build/x64/_deps/stb/stb_image.h` was 0 bytes (libultraship's `file(DOWNLOAD)` left it
+  empty offline), so `avatar.c` compiled an implicit `int stbi_load_from_memory(...)`; the 64-bit pointer was cut in
+  half and `Avatar_Fit` read a bad address (0xc0000005, reproduced in a real window with exit 139). `CMakeLists.txt`
+  now copies `tools/Torch/lib/n64graphics/stb_image.h` (v2.29, 290,831 bytes) over the build copy after
+  `add_subdirectory(libultraship)`; `avatar.c` has a compile-time `STBI_VERSION` guard. After the fix the same real
+  window loaded `test.png` (and another PNG) with "Picture loaded." and stayed running.
+- Radio text names: `radio_text.c` replaces whole words only; the engine keeps `gRadioMsg` original for the state
+  machine and draws the mapped copy via `func_radio_800BB388`. A first version put the transformed buffer into
+  `gRadioMsg` and changed the radio timing/state, which desynced games; the final version does not touch state.
+- Red-alert wingmen (`RCID_*_RED`): `CoopTeam_RadioTeam` normalizes all frames and red variants to a team id; the
+  wingman shield gauge and `DOWN` mark, the low-shield line guard and the names-off classic label now cover red-alert
+  lines and expert Fox too. `CoopTeam_RadioPlayer` is built on that helper.
+- Longer names: an 8-character name adds at most 5 columns to a word. `CoopRadioText_MaxLine` measures lines and
+  `CoopRadioText_FitScale` gives a horizontal draw scale for text over the radio box's 19 columns; the radio box draws
+  the named text through `Message_DisplayTextScaled` at that scale (original text and message state stay unchanged).
+- `radio_text_test.py` 60 checks pass (including line widths and fit scales at the 19-column boundary).
+  `menu_test.py --game --only game_radio_box,game_radio_box_boss` passes (9.8 s and 11.2 s with the lockstep clear
+  set to 500 frames), including the changed-text flag `text_changed=1` for Falco's named line.
+
+Not checked: red-alert lines in a real game, team status screen viewed in a real game, split-screen lower radio view,
+audio, full `test_all.py`, Linux, Debug build, `check.py` or the older `menu_test.py` scenarios.
+
+### 2026-12-20, co-op customization: colors everywhere, two-color vehicles, presets, rules, scaling, split layout
+
+- Color everywhere: `CoopShipColor_PlayerRgb` feeds the player's scheme color to name tags and shield bars, team
+  health rows/labels, teammate status, lives icons/numbers, radio speaker name and gauge, status names, window player
+  lines and lobby RML ship text/swatches. Display only.
+- Two-color vehicles: primary scheme plus accent (`COOP_SHIP_ACCENT_MATCH 0`, `COOP_SHIP_ACCENT_COUNT 9`: 0 follows
+  the primary, 1 to 8 are Standard to Rose). `ship_color.c/.h` resolves and names the accent; `ship_paint.cpp` paints
+  primary and accent parts on Arwing, Landmaster and Blue Marine. `SESSION_SHIP` is protocol version 23: a client
+  sends 3 bytes (player, scheme, accent), the host list is 8 bytes (four schemes then four accents). Leaves reset to
+  Standard with Match primary. View trace adds `accents=`.
+- Rules: `rules.c/.h` holds `gCoopSharedLives` (default 1) and `gCoopFriendlyFire` (default 0), in the level-start
+  table at values 174 and 175 (`COOP_LEVEL_START_VALUES` 186; checkpoint flag is now 176 and its values 177 to 186).
+  Host room adds Shared lives and Friendly fire checkboxes. Separate lives gives each human two lives of its own
+  (`CoopPlayers_*`, `CoopScore_LifeSlot`); friendly fire lets human laser shots (all-range and on rails) and bomb
+  blasts damage other humans (`fox_beam.c`). Rules travel at level start and are in the state hash.
+- Presets: four config CVars `gCoopRoomPreset1` to `gCoopRoomPreset4`, value
+  `name|balance|shared|friendly|max|late|ready|mode|level`; host room combo `room-preset` with slots 1 to 4, Preset
+  name field, Load and Save. `CoopMenu_PresetCapture`/`CoopMenu_PresetApply` plus mode and start level. The preset
+  Load and Save buttons first used full-row buttons after `SameLine` and Save fell outside the window; both now use
+  `ButtonSized`. Shared lives and Friendly fire share one row and one separator is gone, so the level selector and
+  Start stay reachable in the existing 420x700 Co-op window (the update modal size is unchanged).
+- Display scaling: `gCoopTagScale` and `gCoopTeamHealthScale` (50 to 150, default 100), Settings sliders `tag-scale`
+  and `team-health-scale`; `CoopView_BarScale` multiplies `CoopView_BaseBarScale` by the overlay scale and
+  `CoopView_NameScale` divides by the base scale, so names, pictures, placement boxes and shield bars scale together;
+  `fox_hud.c` scales team health widths, steps and fonts with `HUD_TeamShields_DrawTint`, fitting long labels to the
+  base label width before scaling. View trace adds `display=`.
+- Split layout: `gCoopSplitLayout` (0 stacked, 1 side by side) and `gCoopSplitSwap`; Split tab `split-layout` and
+  `split-swap`. `split.c/.h` maps views, texture rects and fill rectangles; `game_init` and the draw loop set
+  viewports/scissors, divider and glare, with a half-scale HUD side by side and swapped view selection through
+  `CoopSplit_ViewPlayer`. Removed the dead `CoopSplit_TextureYOffset`/`SetTextureYOffset` API.
+- Tests: `game_customization` in `menu_test.py` exercises layout/swap save, display sliders, Gold/Violet ship pick,
+  preset save and load (default `Preset 1` name), two-player Corneria active frames checking both view traces for
+  `rules=0,1`, `accents=0:6`, player 2 with 2 separate lives, `ships=0:2`, and `display=150,150`/`100,100`; two
+  side-by-side split games (tag scale 100 and 150) draw 60+ active frames with drawing on and the 150% `tagbox=`
+  widths are about 1.5x over 20+ matching frames. `coop_session_test` ship scripts match the accent payload; the stale
+  `LEVEL_VALUES = 184` in `session_test.py` is now 186 and `level_start` passes. `coop_menu_test sim` 52 scenarios and
+  `coop_lobby_rml_test` pass. Final build: `game_customization` PASS (10.6 s), `game_ship_color_bluemarine_pair` PASS
+  (10.8 s), `game_team_health` PASS (10.2 s), `game_split_mode` PASS (1.4 s), `game_ship_color` PASS (9.7 s),
+  `game_radio_box_solo` PASS (7.3 s); earlier on the change `game_ship_color_solo`/`landmaster`/`bluemarine` passed.
+  QA.md has the full list and package hashes (`Starship.exe` eba76e73..., dirty zip 112 files, 5,975,672 bytes,
+  SHA-256 a7af239f...).
+- Not checked: the visuals were not viewed on screen (colors, accent paint, scaling, side-by-side layout); tag
+  scaling is checked by the split-game `tagbox=` geometry, but team health scale pixels and long-name fit are not
+  measured. Friendly fire damage is not forced in a test, only the rule value and state hash (the rails laser-hit
+  path is compiled but not forced-hit tested). Typed preset names, reloading presets after a restart and 4-player
+  host-room layout were not exercised. Two PCs, Linux, hand-play and the pre-existing `check.py` lockstep mismatch
+  remain open.
+
+### 2026-12-20: customization follow-ups, protocol 24, readable presets and forced friendly-fire test
+
+- Protocol version 24: `SESSION_SHIP` is 9 bytes from a client (player, scheme 0 to 8, accent 0 to 9, primary RGB 3
+  bytes, accent RGB 3 bytes) and 32 bytes from the host (four schemes, four accents, then per slot primary RGB and
+  accent RGB). `CoopShipColor_SetCustom/SetAccentCustom`, palette codes
+  `STARSHIP-COLOR-1|primary|accent|RRGGBB|RRGGBB`, and Custom picker/RGB slider controls were added; the view trace
+  records `looks=` for drawn primary RGB and `accents=`.
+- Profiles and remembered colors: `gCoopShip1/2` save both seats' scheme, accent and custom RGB at once;
+  `gCoopProfile1..4` hold `name|playerName|playerName2|picture|picture2|seat0color|seat1color|preferredPick|preferredPick2`.
+  Settings has profile slot/load/save/delete/name controls and Preferred wingman (None, Falco, Slippy, Peppy);
+  `Menu_TryPreferredPicks` asks for a free wingman on join.
+- Readable presets and lives: config rows and codes are now
+  `[STARSHIP-ROOM-1|]name|balance|shared|friendly|max|late|ready|mode|level|lives`; the Share panel has rename, copy,
+  delete, code copy and code import. Old 9-field rows load with lives 0. `gCoopLastRoom` restores the last room at
+  startup. `rules.c/.h` adds `gCoopLives` (0 default, 1 to 9) and friendly-fire strength 0 off, 1 half rounded up,
+  2 full. Level-start values: 171 mode, 172 balance, 173 shared, 174 lives, 175 friendly fire, 176 checkpoint flag,
+  177 to 186 checkpoint, 187 total; PROTOCOL.md line 324 was off by one and is corrected.
+- Team preview, clash and Unused color: `team-preview-0..3`, `color-clash` warning, `auto-color`/`auto-color2` preset
+  pick during a clash.
+- Friendly-fire real-game test: `view_trace.c` adds the `friendly` poke
+  (`SF64_COOP_VIEW_POKE=0:0:friendly:1@0`) and `ffhit=`; it waits for unpaused flight, measures target world motion
+  from the previous post-update position (rails move `trueZpos`), and spawns a real host `PLAYERSHOT_SINGLE_LASER`
+  with the target's motion as shot velocity. `menu_test.py` adds `game_friendly_fire`; it waits for the host's
+  `player2` ready text before clicking Start. The driver now checks the control clip rect/viewport, waits for two
+  stable frames in `Verify`, re-centers, and uses longer scroll/verify timeouts; scrolled Settings controls were
+  previously missed or clicked at stale positions.
+- Final build checks: `game_friendly_fire` PASS (28.4 s): Original balance, rules `1,0/1/1/1/2`, player 2 shields
+  drop 0/10/20 with 1774/1770/1770 equal frames. Rerun on the final build: `game_custom_ship_color` PASS (8.8 s),
+  `game_profiles_presets` PASS (10.3 s), `game_customization` PASS (11.4 s); `coop_menu_test sim` PASS 53 scenarios;
+  `session_test.py --no-build --only sim` PASS; `coop_lobby_rml_test` PASS.
+- Package rebuilt: `starship-coop-b807e085b7fe-dirty-windows-x64` (112 files, 17.9 MB), scan OK on the folder and
+  extracted zip. `Starship.exe` 16,285,184 bytes, SHA-256
+  `aa36c52bc196e87dbcf236c05178d12e5bb4763101ef7f52eb1e2ea693a7a8d1`; zip 5,993,573 bytes, SHA-256
+  `ace00c6734a56328a14ff28891e700d8502f4ae78a02e14e87b7cdee603504ca`, fixed dates and modes.
+- Not checked: visuals were not viewed on screen (team preview, clash warning, picker, Share panel, team health scale
+  pixels and long-name fit); the RGB picker wheel/sliders were not dragged by hand; the forced friendly-fire hit
+  covers the host's single-laser on-rails path with Original balance, not bomb blasts, on-foot/all-range shots,
+  3-4 player hits or a hand-flown shot; text fields were set by the driver; four-player host room layout, two PCs,
+  Linux, hand-play and the pre-existing `check.py` lockstep mismatch remain open.
+
+### 2026-12-20: forced friendly-fire checks for all-range lasers and bomb blasts
+
+- `view_trace.c/.h`: unified the `friendly` laser spawn with a new `friendlybomb` poke
+  (`SF64_COOP_VIEW_POKE=0:0:friendlybomb:1@0`). The bomb poke spawns a real `PLAYERSHOT_BOMB` at the target's
+  next-frame position with `timer=1`, `unk_48=30.0f`, `unk_60=0`, `unk_5C=0`, `scale=1.0f`, and starts the bomb
+  sound; `CoopViewTrace_UpdateFriendlyBomb` stops the explosion after its first detonation frame (`unk_5C==1` sets
+  `timer=0; unk_58=0`) so exactly one blast hits. Both pokes skip a frame where the target jumps more than 400 in a
+  coordinate; without this the first all-range arena placement (about 7960) became the laser's velocity and missed.
+- `tools/coop/menu_test.py`: refactored the friendly-fire scenario into `friendly_fire_scenario` and added
+  `game_friendly_fire_all_range` (Endless survival, mode 1, Training level 10, checks trace `mode=1`, `level=10`,
+  `rules=1,<level>`) and `game_friendly_fire_bomb` (Corneria rails, checks `rules=1,0`). Every case waits for at
+  least 1200 equal in-level hash frames before `check_same_level`.
+- `menu_driver.cpp`: `Item_In_View` now requires a 6 px margin inside the clip rect and main viewport so a control
+  cut by the clip edge is scrolled into view; the Start button after choosing the Mode combo was partly clipped and
+  the click missed. `game_endless` and `game_start_level` still fail as before this change (driver could not scroll
+  to mode-1; client never clicked ready); they were not fixed.
+- Final Release build checks: `game_friendly_fire` PASS (28.5 s; shields drop 0/10/20 with 1769/1764/1767 equal
+  frames), `game_friendly_fire_all_range` PASS (22.8 s; 0/10/20 with 1304/1304/1306 equal frames),
+  `game_friendly_fire_bomb` PASS (28.4 s; 0/40/80 with 1768/1765/1764 equal frames).
+- Package rebuilt: `starship-coop-b807e085b7fe-dirty-windows-x64` (112 files, 17.9 MB); `package.py --scan` passes on
+  the folder and extracted zip. `Starship.exe` 16,285,696 bytes, SHA-256
+  `691ec484284dc175578a2b9fbe6ce2b240c61708eba18fa34c010e4dd7e866af`; zip 5,993,688 bytes, SHA-256
+  `b1b36efd6e5396307d6d29746186f72a6d3e11d32ec91f2d99b8cea08ba62efe`, fixed dates and modes.
+- Not checked: on-foot friendly hits, 3-4 player friendly hits, Landmaster/on-foot bomb base damage (60/180),
+  hand-flown shots, visuals on screen, two PCs, Linux and hand-play.
+
+### 2026-12-20: Endless/Start level menu test fixes
+
+- `menu_driver.cpp`: combo popups in multi-viewport mode open near or below the bottom of the main viewport and cannot
+  scroll; `CoopMenuDriver_Item` now scrolls the popup's parent window (`SetScrollY` with its current scroll plus the
+  delta) so the popup clip fits inside the main viewport with a 6 px margin. `Item_In_View` requires a popup's whole
+  clip rect inside the viewport with that margin as well as the existing item center and 6 px clip margin;
+  multi-viewport moves a popup that reaches past the main viewport to its own platform window, where the test mouse
+  click closed it without choosing (`game_ship_color_bluemarine` start-level-5: popup clip bottom 874, viewport
+  bottom 868, item center 822.5). The two-frame `Step::Verify` and detailed "could not scroll" error are kept.
+- `tools/coop/menu_test.py`: the ready check defaults on (`CVarGetInteger(kReadyCheckCvar, 1)`), so every client
+  scenario clicks `ready` after joining and waits for the ready text; old player-line regexes accept the ready suffix,
+  including the `game_names` line after hosting again.
+- `src/port/coop/ui/menu.c`: no-session `Menu_Names` sends the menu's own names for local seats 0 and 1 to
+  `CoopNames_Set` (matching the no-session avatars), `CoopMenu_Tick` syncs them every tick, and `CoopMenu_SetSeatName`
+  applies a changed name to an open session. Fixes `game_radio_box_campaign` (`radio=0:0:0:CAPTAIN`).
+- `src/port/coop/ui/lobby.c`: pad left/right and confirm on the Ship color row cycle the eight preset colors
+  (`COOP_SHIP_SCHEME_PRESETS`), so stick left from Standard gives Rose again; Custom stays selectable in Settings.
+- Final Release checks: `menu_test_test.py` ok (101 checks); full `menu_test.py --game` passed 42/42 scenarios (sim 53
+  scenarios, udp, relay, game 20.0 s, game_level 11.7 s, game_start_level 8.8 s, game_endless 8.3 s,
+  game_radio_box_campaign 7.4 s, game_ship_color_bluemarine 2.3 s, game_names 3.0 s, game_lobby 17.5 s, game_relay
+  4.9 s).
+- Package rebuilt: `starship-coop-b807e085b7fe-dirty-windows-x64` (112 files, 17.9 MB); `package.py --scan` passes on
+  the folder and extracted zip. `Starship.exe` 16,286,720 bytes, SHA-256
+  `86a31a51a8cb4fbd31b2fe4da3bb1917e99e40813f483b25f050f392f8d9d8a4`; zip 5,994,453 bytes, SHA-256
+  `44e3ba539f0bc44e9c5da29ef8437422d6493f482a47e711cdda4ba02959ca21`, fixed dates and modes. Not checked: visuals on
+  screen, two PCs, Linux and hand-play; the pre-existing `check.py` lockstep mismatch remains.
+### 2026-12-24: Lockstep fixes after the 6b170d60 gate
+
+- `app_folder.cpp`: `SHIP_HOME` first in `CoopAppFolder_Path`; the log header's scrubbed path needs an absolute folder.
+- Windows stop: `CoopStopSignal_Requested` checks `SF64_COOP_TEST_STOP_FILE`; `lockstep_test.py` `Client.stop` makes it and waits before `terminate()`; the exit handler `CoopLogGame_AtExit` writes `log closed`.
+- `join_driver.c`: names listener on `PlayUpdateEvent` (HIGH): `Menu_Names` at `GamePreUpdateEvent` (HIGH) writes empty names every frame for a join-driver game, and the view trace writes tags at `GamePostUpdateEvent`; the list of priorities has LOW first, HIGH last, so a later listener cannot use HIGH at pre-update.
+- `SURVIVE_CHECKPOINT_FLAG` 171 -> 176 (`CHECKPOINT_FLAG`, `level_start.c`).
+- Open: `ma_turret_four`, `macbeth_bombs_four`: walls at world x = +-700 bump a tank held against them; structures bump a tank at x 220..650 for path 33700..39600 and x 500..650 for path 52400..55400; a tank's bump offset (336 per bump, never reset) fails the mabomb probe's `front` (target world z = -197 + bump must stay below 100). Soft pushes move stick-0 tanks at world x 16..53 to 228..462 around path 26000..33000. A new steering script is needed; the current ones still fail.

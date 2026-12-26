@@ -10,6 +10,8 @@
 #include "port/hooks/Events.h"
 #include "port/coop/game/aim.h" // COOP: the Bacoon aims at the nearest human (#220)
 #include "port/coop/game/fixes.h" // COOP: the Garoa's remembered beam slots, a line cleared when taken (#262)
+#include "port/coop/game/ship_color.h" // COOP: display-only ship color schemes
+#include "port/coop/game/ship_paint.h" // COOP: display-only Blue Marine texture recolor
 // #include "prevent_bss_reordering2.h"
 
 const char D_i3_801C1A30[] = "プレイヤーのすべてをクリア \n"; // Clear of all players
@@ -1459,6 +1461,17 @@ void Aquas_Effect366_Update(Effect366* this) {
 }
 
 void Aquas_BlueMarine_Draw(Player* player) {
+    bool coopPainted = false; // COOP: display-only ship color scheme of this player
+
+    if (gGameState == GSTATE_PLAY) { // COOP: recolor this player's Blue Marine, also for a host alone
+        uint8_t scheme = CoopShipColor_Get(player->num);
+        uint8_t accent = CoopShipColor_GetAccent(player->num);
+
+        coopPainted = CoopShipPaint_Begin(&gMasterDisp, player->num, scheme, accent, COOP_SHIP_PAINT_BLUE_MARINE);
+        if (coopPainted) {
+            CoopShipColor_MarkDrawnTwo(player->num, scheme, accent); // COOP: test trace
+        }
+    }
     Matrix_Translate(gGfxMatrix, 0.0f, 0.0f, -40.0f, MTXF_APPLY);
     Matrix_RotateY(gGfxMatrix, M_PI, MTXF_APPLY);
     Matrix_SetGfxMtx(&gMasterDisp);
@@ -1487,6 +1500,9 @@ void Aquas_BlueMarine_Draw(Player* player) {
     Matrix_SetGfxMtx(&gMasterDisp);
     gSPDisplayList(gMasterDisp++, D_blue_marine_3006AF0);
     Matrix_Pop(&gGfxMatrix);
+    if (coopPainted) { // COOP: put the vehicle's own textures back for everything drawn after it
+        CoopShipPaint_End(&gMasterDisp, COOP_SHIP_PAINT_BLUE_MARINE);
+    }
 }
 
 void Aquas_BlueMarineBoost(Player* player) {

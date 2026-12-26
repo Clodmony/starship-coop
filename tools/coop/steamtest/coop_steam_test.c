@@ -3,8 +3,35 @@
 //   coop_steam_test sim --scenario NAME [--seeds N] [link options]
 //       The transport over the fake Steam of fake_steam.c: no SDK, no sockets, no real time. Prints a line starting
 //       with "sim: PASS" or "sim: FAIL"; exchanges also print "stats: {json}". Exits 0 on PASS.
-//   coop_steam_test open --library FILE
-//       Loads a Steam library and starts it, then stops. Prints "open: OK <id>" or "open: ERROR <reason>".
+//   coop_steam_test open --library FILE [--app-id N]
+//       Loads a Steam library and starts it, then stops. Prints "open: OK <id>" or "open: ERROR <CLASS>: <reason>".
+//       --app-id N starts Steam as app N (480, Spacewar, unless given); 0 means Steam's own app ID: nothing is written
+//       to steam_appid.txt.
+//   coop_steam_test overlap --library FILE [--app-id N]
+//       Opens two backends at once (a Steam rejoin opens the new transport before the old session closes), destroys the
+//       first, then checks the second still lives. Prints "overlap: OK <id>" or "overlap: ERROR <reason>".
+//   coop_steam_test lobby --library FILE [--app-id N]
+//       Creates a public Steam lobby (as Host on Steam does, with its host name data) and opens Steam's invite window
+//       for it. Prints "lobby: OK" and "invite: OK", or "lobby: ERROR <reason>" / "invite: ERROR <reason>".
+//   coop_steam_test lobby-join --library FILE [--app-id N]
+//       Creates a public lobby, joins it by its ID from a second backend (as +connect_lobby does on another PC) and
+//       checks the owner is this account. Prints "lobby: OK <id>", "join: OK owner <id>", or an ERROR line.
+//   coop_steam_test find --library FILE [--name NAME] [--app-id N]
+//       Creates a public lobby, then finds it from a second backend by the host's Steam name (--name; this account's
+//       name unless given) and joins it as the Co-op window's Steam name join does. Checks the owner is this account.
+//       Prints "lobby: OK <id>", "find: OK owner <id> name <name> lobby <id>", or an ERROR line.
+//   coop_steam_test list --library FILE [--app-id N]
+//       Creates a public lobby with a host name, player count and version, then lists the public games from a second
+//       backend as the Steam tab's Public games list does: the lobby is in the list with those values and this
+//       account as owner. Changes the player count and version on the host lobby and polls the watch
+//       (CoopSteamFlat_ListWatch) until the changed list arrives, then marks the lobby as an Open Net public room
+//       (starship=opennet with its server, port and room) and lists it again, then sets the room full (4/4) and checks
+//       the watch leaves it out. Last, creates a friends-only lobby (LobbyCreate friendsOnly) and checks that public
+//       lists do not show it. Prints "list: OK ..." lines, or an ERROR line.
+//   coop_steam_test presence --library FILE [--app-id N]
+//       Reads this account's Steam name, sets the rich presence status, creates a lobby and sets its data (players,
+//       version), then clears the rich presence: the exports a Steam friends list needs. Prints "name: OK <name>",
+//       "presence: OK", "lobby: OK <id>", "lobbydata: OK", "clear: OK", or an ERROR line.
 //   coop_steam_test live host --library FILE [--id-file F] [--peers N] [options]
 //   coop_steam_test live client --library FILE --connect STEAMID [options]
 //       Real processes on a Steam library, real or mock. Each side sends a known pattern, checks what arrives, and
@@ -1825,6 +1852,7 @@ typedef struct {
     const char* library;
     const char* idFile;
     const char* out;
+    const char* name;
     uint32_t peers;
     uint32_t reliable;
     uint32_t unreliable;
@@ -1832,6 +1860,7 @@ typedef struct {
     uint32_t timeoutMs;
     uint32_t maxSeconds;
     uint32_t closeAfterMs;
+    uint32_t appId;
     bool hold;
 } LiveOptions;
 
@@ -1884,7 +1913,7 @@ static void Live_WriteResult(const LiveOptions* o, const char* role, CoopSteamId
 static int Live_Main(const LiveOptions* o) {
     char error[1024] = { 0 };
     CoopNetConfig config = { 0 };
-    CoopSteamBackend* backend = CoopSteamFlat_Open(o->library, error, sizeof(error));
+    CoopSteamBackend* backend = CoopSteamFlat_Open(o->library, o->appId, error, sizeof(error), NULL);
     CoopTransport* t;
     Flow flows[COOP_NET_MAX_PEERS];
     CoopNetStats stats[COOP_NET_MAX_PEERS];
@@ -1995,16 +2024,660 @@ static int Live_Main(const LiveOptions* o) {
     return 0;
 }
 
-static int Open_Main(const char* library) {
+static const char* OpenResult_Name(CoopSteamOpenResult result) {
+    switch (result) {
+        case COOP_STEAM_OPEN_OK:
+            return "OK";
+        case COOP_STEAM_OPEN_NO_LIBRARY:
+            return "NO_LIBRARY";
+        case COOP_STEAM_OPEN_NOT_RUNNING:
+            return "NOT_RUNNING";
+        default:
+            return "FAILED";
+    }
+}
+
+static int Open_Main(const char* library, uint32_t appId) {
     char error[1024] = { 0 };
-    CoopSteamBackend* backend = CoopSteamFlat_Open(library, error, sizeof(error));
+    CoopSteamOpenResult result = COOP_STEAM_OPEN_FAILED;
+    CoopSteamBackend* backend = CoopSteamFlat_Open(library, appId, error, sizeof(error), &result);
 
     if (backend == NULL) {
-        printf("open: ERROR %s\n", error);
+        printf("open: ERROR %s: %s\n", OpenResult_Name(result), error);
         return 1;
     }
     printf("open: OK %" PRIu64 "\n", backend->ops->self(backend));
     backend->ops->destroy(backend);
+    return 0;
+}
+
+// Two backends open at once, as in a Steam rejoin: the first closes, then the second must still work.
+static int Overlap_Main(const char* library, uint32_t appId) {
+    char error[1024] = { 0 };
+    CoopSteamOpenResult result = COOP_STEAM_OPEN_FAILED;
+    CoopSteamBackend* first = CoopSteamFlat_Open(library, appId, error, sizeof(error), &result);
+    CoopSteamBackend* second;
+    CoopSteamId id;
+    CoopSteamId again;
+    uint32_t before;
+    uint32_t after;
+
+    if (first == NULL) {
+        printf("overlap: ERROR %s: %s\n", OpenResult_Name(result), error);
+        return 1;
+    }
+    id = first->ops->self(first);
+    memset(error, 0, sizeof(error));
+    result = COOP_STEAM_OPEN_FAILED;
+    second = CoopSteamFlat_Open(library, appId, error, sizeof(error), &result);
+    if (second == NULL) {
+        printf("overlap: ERROR the second open failed: %s: %s\n", OpenResult_Name(result), error);
+        first->ops->destroy(first);
+        return 1;
+    }
+    again = second->ops->self(second);
+    if ((id == 0) || (again != id)) {
+        printf("overlap: ERROR the two backends give different Steam IDs (%" PRIu64 ", %" PRIu64 ")\n", id, again);
+        second->ops->destroy(second);
+        first->ops->destroy(first);
+        return 1;
+    }
+    // The first closes (the old transport on a rejoin), then the second must still read its user and clock.
+    first->ops->destroy(first);
+    again = second->ops->self(second);
+    before = second->ops->nowMs(second);
+    SDL_Delay(30);
+    after = second->ops->nowMs(second);
+    if ((again != id) || (after < before)) {
+        printf("overlap: ERROR the second backend stopped working when the first closed\n");
+        second->ops->destroy(second);
+        return 1;
+    }
+    second->ops->destroy(second);
+    printf("overlap: OK %" PRIu64 "\n", id);
+    return 0;
+}
+
+// Waits up to 10 s for the host's lobby to be ready (pumping Steam callbacks); error says why on failure.
+static bool Lobby_Wait(CoopSteamBackend* backend, char* error, size_t errorSize) {
+    uint32_t start = SDL_GetTicks();
+
+    while (!CoopSteamFlat_LobbyReady(backend, error, errorSize)) {
+        if (SDL_GetTicks() - start > 10000) {
+            return false;
+        }
+        SDL_Delay(16);
+    }
+    return true;
+}
+
+// Creates a public lobby on the real library and opens Steam's invite window for it.
+static int Lobby_Main(const LiveOptions* o) {
+    char error[1024] = { 0 };
+    CoopSteamOpenResult result = COOP_STEAM_OPEN_FAILED;
+    CoopSteamBackend* backend = CoopSteamFlat_Open(o->library, o->appId, error, sizeof(error), &result);
+
+    if (backend == NULL) {
+        printf("lobby: ERROR %s: %s\n", OpenResult_Name(result), error);
+        return 1;
+    }
+    if (!CoopSteamFlat_LobbyCreate(backend, false, error, sizeof(error))) {
+        printf("lobby: ERROR %s\n", error);
+        backend->ops->destroy(backend);
+        return 1;
+    }
+    if (!Lobby_Wait(backend, error, sizeof(error))) {
+        printf("lobby: ERROR %s\n", error);
+        backend->ops->destroy(backend);
+        return 1;
+    }
+    printf("lobby: OK\n");
+    if (!CoopSteamFlat_LobbyInvite(backend, error, sizeof(error))) {
+        printf("invite: ERROR %s\n", error);
+        backend->ops->destroy(backend);
+        return 1;
+    }
+    printf("invite: OK\n");
+    backend->ops->destroy(backend);
+    return 0;
+}
+
+// Creates a public lobby, joins it by its ID from a second backend (as +connect_lobby does on another PC) and checks
+// the owner is this account.
+static int LobbyJoin_Main(const LiveOptions* o) {
+    char error[1024] = { 0 };
+    CoopSteamOpenResult result = COOP_STEAM_OPEN_FAILED;
+    CoopSteamBackend* host = CoopSteamFlat_Open(o->library, o->appId, error, sizeof(error), &result);
+    CoopSteamBackend* guest;
+    CoopSteamId self;
+    CoopSteamId lobby;
+    CoopSteamId owner = 0;
+    CoopSteamLobbyEvent ev = COOP_STEAM_LOBBY_NONE;
+    uint32_t start;
+
+    if (host == NULL) {
+        printf("lobby-join: ERROR %s: %s\n", OpenResult_Name(result), error);
+        return 1;
+    }
+    self = host->ops->self(host);
+    if (!CoopSteamFlat_LobbyCreate(host, false, error, sizeof(error))) {
+        printf("lobby-join: ERROR %s\n", error);
+        host->ops->destroy(host);
+        return 1;
+    }
+    if (!Lobby_Wait(host, error, sizeof(error))) {
+        printf("lobby-join: ERROR %s\n", error);
+        host->ops->destroy(host);
+        return 1;
+    }
+    lobby = CoopSteamFlat_LobbyId(host);
+    if (lobby == 0) {
+        printf("lobby-join: ERROR no lobby ID\n");
+        host->ops->destroy(host);
+        return 1;
+    }
+    printf("lobby: OK %" PRIu64 "\n", lobby);
+    memset(error, 0, sizeof(error));
+    result = COOP_STEAM_OPEN_FAILED;
+    guest = CoopSteamFlat_Open(o->library, o->appId, error, sizeof(error), &result);
+    if (guest == NULL) {
+        printf("lobby-join: ERROR the second open failed: %s: %s\n", OpenResult_Name(result), error);
+        host->ops->destroy(host);
+        return 1;
+    }
+    if (!CoopSteamFlat_LobbyJoin(guest, lobby, error, sizeof(error))) {
+        printf("lobby-join: ERROR %s\n", error);
+        guest->ops->destroy(guest);
+        host->ops->destroy(host);
+        return 1;
+    }
+    start = SDL_GetTicks();
+    while (ev == COOP_STEAM_LOBBY_NONE) {
+        ev = CoopSteamFlat_LobbyPump(guest, &owner, error, sizeof(error));
+        if (ev == COOP_STEAM_LOBBY_NONE) {
+            if (SDL_GetTicks() - start > 10000) {
+                printf("lobby-join: ERROR Steam did not answer about the lobby join\n");
+                guest->ops->destroy(guest);
+                host->ops->destroy(host);
+                return 1;
+            }
+            SDL_Delay(16);
+        }
+    }
+    guest->ops->destroy(guest);
+    host->ops->destroy(host);
+    if (ev != COOP_STEAM_LOBBY_JOIN) {
+        printf("lobby-join: ERROR %s\n", error);
+        return 1;
+    }
+    if (owner != self) {
+        printf("lobby-join: ERROR the lobby owner is %" PRIu64 ", not this account %" PRIu64 "\n", owner, self);
+        return 1;
+    }
+    printf("join: OK owner %" PRIu64 "\n", owner);
+    return 0;
+}
+
+// The Steam name, the rich presence and the lobby data on a real Steam library: what Steam friends see in their
+// friends list and what the game's lobby says about itself.
+static int Presence_Main(const LiveOptions* o) {
+    char error[1024] = { 0 };
+    char name[128] = { 0 };
+    CoopSteamOpenResult result = COOP_STEAM_OPEN_FAILED;
+    CoopSteamBackend* b = CoopSteamFlat_Open(o->library, o->appId, error, sizeof(error), &result);
+
+    if (b == NULL) {
+        printf("presence: ERROR %s: %s\n", OpenResult_Name(result), error);
+        return 1;
+    }
+    if (CoopSteamFlat_Name(b, 0, name, sizeof(name))) {
+        printf("name: ERROR a zero Steam ID got a name\n");
+        b->ops->destroy(b);
+        return 1;
+    }
+    if (!CoopSteamFlat_Name(b, b->ops->self(b), name, sizeof(name))) {
+        printf("name: ERROR Steam gave no name for this account\n");
+        b->ops->destroy(b);
+        return 1;
+    }
+    printf("name: OK %s\n", name);
+    if (!CoopSteamFlat_SetPresence(b, "status", "Hosting on Steam, 1 of 4 players - presence test")) {
+        printf("presence: ERROR Steam refused the rich presence\n");
+        b->ops->destroy(b);
+        return 1;
+    }
+    printf("presence: OK\n");
+    memset(error, 0, sizeof(error));
+    if (!CoopSteamFlat_LobbyCreate(b, false, error, sizeof(error))) {
+        printf("presence: ERROR %s\n", error);
+        b->ops->destroy(b);
+        return 1;
+    }
+    if (!Lobby_Wait(b, error, sizeof(error))) {
+        printf("presence: ERROR %s\n", error);
+        b->ops->destroy(b);
+        return 1;
+    }
+    printf("lobby: OK %" PRIu64 "\n", CoopSteamFlat_LobbyId(b));
+    if (!CoopSteamFlat_LobbySetData(b, "players", "1/4") ||
+        !CoopSteamFlat_LobbySetData(b, "version", "presence-test")) {
+        printf("presence: ERROR Steam refused the lobby data\n");
+        b->ops->destroy(b);
+        return 1;
+    }
+    printf("lobbydata: OK\n");
+    CoopSteamFlat_ClearPresence(b);
+    printf("clear: OK\n");
+    b->ops->destroy(b);
+    return 0;
+}
+
+// Creates a public lobby as Host on Steam does, then finds it from a second backend by the host's Steam name (--name,
+// this account's name unless given) and joins it as the Co-op window's Steam name join does: the owner is this
+// account.
+static int Find_Main(const LiveOptions* o) {
+    char error[1024] = { 0 };
+    char want[128] = "";
+    char matched[128] = "";
+    CoopSteamOpenResult result = COOP_STEAM_OPEN_FAILED;
+    CoopSteamBackend* host = CoopSteamFlat_Open(o->library, o->appId, error, sizeof(error), &result);
+    CoopSteamBackend* guest;
+    CoopSteamId lobby;
+    CoopSteamId owner = 0;
+    CoopSteamId self;
+    uint32_t start;
+    int found = 0;
+
+    if (host == NULL) {
+        printf("find: ERROR %s: %s\n", OpenResult_Name(result), error);
+        return 1;
+    }
+    self = host->ops->self(host);
+    if (!CoopSteamFlat_LobbyCreate(host, false, error, sizeof(error))) {
+        printf("find: ERROR %s\n", error);
+        host->ops->destroy(host);
+        return 1;
+    }
+    if (!Lobby_Wait(host, error, sizeof(error))) {
+        printf("find: ERROR %s\n", error);
+        host->ops->destroy(host);
+        return 1;
+    }
+    lobby = CoopSteamFlat_LobbyId(host);
+    printf("lobby: OK %" PRIu64 "\n", lobby);
+    memset(error, 0, sizeof(error));
+    result = COOP_STEAM_OPEN_FAILED;
+    guest = CoopSteamFlat_Open(o->library, o->appId, error, sizeof(error), &result);
+    if (guest == NULL) {
+        printf("find: ERROR the second open failed: %s: %s\n", OpenResult_Name(result), error);
+        host->ops->destroy(host);
+        return 1;
+    }
+    if ((o->name != NULL) && (o->name[0] != 0)) {
+        snprintf(want, sizeof(want), "%s", o->name);
+    } else if (!CoopSteamFlat_Name(guest, self, want, sizeof(want))) {
+        printf("find: ERROR Steam gave no name for this account\n");
+        guest->ops->destroy(guest);
+        host->ops->destroy(host);
+        return 1;
+    }
+    // A wrong name starts a search; the right name, given a moment later, starts it again with that name.
+    found = CoopSteamFlat_FindByName(guest, "NobodyHere", &owner, matched, sizeof(matched), error, sizeof(error));
+    if (found != 0) {
+        printf("find: ERROR a wrong name did not start a search (code %d)\n", found);
+        guest->ops->destroy(guest);
+        host->ops->destroy(host);
+        return 1;
+    }
+    SDL_Delay(600);
+    printf("find: looking for %s\n", want);
+    start = SDL_GetTicks();
+    while (SDL_GetTicks() - start <= 10000) {
+        found = CoopSteamFlat_FindByName(guest, want, &owner, matched, sizeof(matched), error, sizeof(error));
+        if (found != 0) {
+            break;
+        }
+        SDL_Delay(16);
+    }
+    guest->ops->destroy(guest);
+    host->ops->destroy(host);
+    if (found == 0) {
+        printf("find: ERROR Steam did not answer in 10 s\n");
+        return 1;
+    }
+    if (found != 1) {
+        printf("find: ERROR %s\n", error);
+        return 1;
+    }
+    if (owner != self) {
+        printf("find: ERROR the lobby owner is %" PRIu64 ", not this account %" PRIu64 "\n", owner, self);
+        return 1;
+    }
+    if (matched[0] == 0) {
+        printf("find: ERROR the matched lobby has no host name\n");
+        return 1;
+    }
+    printf("find: OK owner %" PRIu64 " name %s lobby %" PRIu64 "\n", owner, matched, lobby);
+    return 0;
+}
+
+// Creates a public lobby as Host on Steam does (with its host name, player count and version), then lists the public
+// games from a second backend as the Steam tab's Public games list does: the lobby is in the list with those values and
+// this account as owner. Then the lobby is marked as an Open Net public room (starship=opennet with its server, port
+// and room) and listed again, then set full (4/4) and the list leaves it out. Steam can list a just-made lobby, and
+// its data a moment later: each phase asks again for a while until the lobby is in the list with every value it checks.
+// Returns 1 when it is (found holds the entry), 0 when it is not by maxWaitMs (found holds the last entry seen, if any),
+// 2 when Steam failed (error says why).
+static int List_Find(CoopSteamBackend* guest, CoopSteamId lobby, bool wantOpenNet, int maxWaitMs,
+                     CoopSteamLobbyInfo* found, int* outCount, char* error, size_t errorSize) {
+    CoopSteamLobbyInfo list[16];
+    uint32_t start = SDL_GetTicks();
+
+    for (;;) {
+        int count = 0;
+        int r = CoopSteamFlat_ListLobbies(guest, list, 16, &count, error, errorSize);
+
+        if (r == 2) {
+            return 2;
+        }
+        if (r == 1) {
+            int i;
+
+            *outCount = count;
+            for (i = 0; i < count; i++) {
+                if (list[i].lobbyId == lobby) {
+                    *found = list[i];
+                    if ((list[i].openNet == wantOpenNet) && (list[i].hostName[0] != '\0') &&
+                        (list[i].players == 2) && (list[i].maxPlayers == 4) &&
+                        (strcmp(list[i].version, "list-test") == 0) &&
+                        (!wantOpenNet || ((strcmp(list[i].openNetServer, "open.example.com") == 0) &&
+                                          (list[i].openNetPort == 36100) &&
+                                          (strcmp(list[i].openNetRoom, "123456789") == 0)))) {
+                        return 1;
+                    }
+                    break;
+                }
+            }
+            if ((int32_t) (SDL_GetTicks() - start) > maxWaitMs) {
+                return 0; // the lobby is not in the list with these values yet
+            }
+            SDL_Delay(500);
+        } else {
+            if ((int32_t) (SDL_GetTicks() - start) > maxWaitMs) {
+                snprintf(error, errorSize, "Steam did not answer the lobby list in %d ms", maxWaitMs);
+                return 2;
+            }
+            SDL_Delay(16);
+        }
+    }
+}
+
+static int List_Main(const LiveOptions* o) {
+    char error[1024] = { 0 };
+    char ownName[65] = "";
+    CoopSteamOpenResult result = COOP_STEAM_OPEN_FAILED;
+    CoopSteamBackend* host = CoopSteamFlat_Open(o->library, o->appId, error, sizeof(error), &result);
+    CoopSteamBackend* guest;
+    CoopSteamLobbyInfo info;
+    CoopSteamId lobby;
+    CoopSteamId self;
+    int count = 0;
+    int r;
+
+    memset(&info, 0, sizeof(info));
+    if (host == NULL) {
+        printf("list: ERROR %s: %s\n", OpenResult_Name(result), error);
+        return 1;
+    }
+    self = host->ops->self(host);
+    if (!CoopSteamFlat_Name(host, self, ownName, sizeof(ownName))) {
+        printf("list: ERROR Steam gave no name for this account\n");
+        host->ops->destroy(host);
+        return 1;
+    }
+    if (!CoopSteamFlat_LobbyCreate(host, false, error, sizeof(error)) || !Lobby_Wait(host, error, sizeof(error))) {
+        printf("list: ERROR %s\n", error);
+        host->ops->destroy(host);
+        return 1;
+    }
+    lobby = CoopSteamFlat_LobbyId(host);
+    printf("lobby: OK %" PRIu64 "\n", lobby);
+    if (!CoopSteamFlat_LobbySetData(host, "players", "2/4") ||
+        !CoopSteamFlat_LobbySetData(host, "version", "list-test")) {
+        printf("list: ERROR Steam refused the lobby data\n");
+        host->ops->destroy(host);
+        return 1;
+    }
+    memset(error, 0, sizeof(error));
+    result = COOP_STEAM_OPEN_FAILED;
+    guest = CoopSteamFlat_Open(o->library, o->appId, error, sizeof(error), &result);
+    if (guest == NULL) {
+        printf("list: ERROR the second open failed: %s: %s\n", OpenResult_Name(result), error);
+        host->ops->destroy(host);
+        return 1;
+    }
+    // The Steam Co-op lobby: host name, players and version as set, and this account as its owner.
+    r = List_Find(guest, lobby, false, 10000, &info, &count, error, sizeof(error));
+    if (r == 2) {
+        printf("list: ERROR %s\n", error);
+        guest->ops->destroy(guest);
+        host->ops->destroy(host);
+        return 1;
+    }
+    if ((r == 0) || (info.owner != self) || (strcmp(info.hostName, ownName) != 0) || (info.players != 2) ||
+        (info.maxPlayers != 4) || (strcmp(info.version, "list-test") != 0)) {
+        printf("list: ERROR the Steam Co-op lobby is not in the list as expected (found %d, owner %" PRIu64
+               ", name %s, players %u/%u, version %s)\n",
+               count, info.owner, info.hostName, (unsigned) info.players, (unsigned) info.maxPlayers, info.version);
+        guest->ops->destroy(guest);
+        host->ops->destroy(host);
+        return 1;
+    }
+    printf("list: OK coop lobby %" PRIu64 " host %s players 2/4 version list-test\n", lobby, info.hostName);
+    // Live update: the list the guest was handed is watched. The host changes the player count and version; a
+    // ListWatch poll returns the changed list.
+    if (!CoopSteamFlat_LobbySetData(host, "players", "3/4") ||
+        !CoopSteamFlat_LobbySetData(host, "version", "list-test-2")) {
+        printf("list: ERROR Steam refused the live update lobby data\n");
+        guest->ops->destroy(guest);
+        host->ops->destroy(host);
+        return 1;
+    }
+    {
+        uint32_t start = SDL_GetTicks();
+        bool seen = false;
+
+        while (!seen) {
+            CoopSteamLobbyInfo list[16];
+            int n = 0;
+            int i;
+
+            r = CoopSteamFlat_ListWatch(guest, list, 16, &n, error, sizeof(error));
+            if (r == 2) {
+                printf("list: ERROR %s\n", error);
+                guest->ops->destroy(guest);
+                host->ops->destroy(host);
+                return 1;
+            }
+            if (r == 1) {
+                for (i = 0; i < n; i++) {
+                    if ((list[i].lobbyId == lobby) && (list[i].players == 3) && (list[i].maxPlayers == 4) &&
+                        (strcmp(list[i].version, "list-test-2") == 0)) {
+                        seen = true;
+                        break;
+                    }
+                }
+            }
+            if (seen) {
+                break;
+            }
+            if ((int32_t) (SDL_GetTicks() - start) > 15000) {
+                printf("list: ERROR the watch did not show the lobby change to players 3/4 version list-test-2\n");
+                guest->ops->destroy(guest);
+                host->ops->destroy(host);
+                return 1;
+            }
+            SDL_Delay(16);
+        }
+    }
+    printf("list: OK live update players 3/4 version list-test-2\n");
+    // Back to the values the next phases check.
+    if (!CoopSteamFlat_LobbySetData(host, "players", "2/4") ||
+        !CoopSteamFlat_LobbySetData(host, "version", "list-test")) {
+        printf("list: ERROR Steam refused the lobby data\n");
+        guest->ops->destroy(guest);
+        host->ops->destroy(host);
+        return 1;
+    }
+    // The same lobby marked as an Open Net public room (what CoopMenuSteam_OpenNetPresence does).
+    if (!CoopSteamFlat_LobbySetData(host, "starship", "opennet") ||
+        !CoopSteamFlat_LobbySetData(host, "opennet_server", "open.example.com") ||
+        !CoopSteamFlat_LobbySetData(host, "opennet_port", "36100") ||
+        !CoopSteamFlat_LobbySetData(host, "opennet_room", "123456789")) {
+        printf("list: ERROR Steam refused the Open Net lobby data\n");
+        guest->ops->destroy(guest);
+        host->ops->destroy(host);
+        return 1;
+    }
+    r = List_Find(guest, lobby, true, 10000, &info, &count, error, sizeof(error));
+    if (r == 2) {
+        printf("list: ERROR %s\n", error);
+        guest->ops->destroy(guest);
+        host->ops->destroy(host);
+        return 1;
+    }
+    if ((r == 0) || (info.owner != self) || (strcmp(info.openNetServer, "open.example.com") != 0) ||
+        (info.openNetPort != 36100) || (strcmp(info.openNetRoom, "123456789") != 0) ||
+        (strcmp(info.hostName, ownName) != 0) || (strcmp(info.version, "list-test") != 0)) {
+        printf("list: ERROR the Open Net room is not in the list as expected (found %d, server %s port %u room %s)\n",
+               count, info.openNetServer, (unsigned) info.openNetPort, info.openNetRoom);
+        guest->ops->destroy(guest);
+        host->ops->destroy(host);
+        return 1;
+    }
+    printf("list: OK opennet lobby %" PRIu64 " room %s on %s:%u host %s\n", lobby, info.openNetRoom,
+           info.openNetServer, (unsigned) info.openNetPort, info.hostName);
+    // Full (4/4): the watched list leaves it out, so every game it shows can be joined.
+    if (!CoopSteamFlat_LobbySetData(host, "players", "4/4")) {
+        printf("list: ERROR Steam refused the players lobby data\n");
+        guest->ops->destroy(guest);
+        host->ops->destroy(host);
+        return 1;
+    }
+    {
+        uint32_t start = SDL_GetTicks();
+        bool gone = false;
+
+        while (!gone) {
+            CoopSteamLobbyInfo list[16];
+            int n = 0;
+            int i;
+
+            r = CoopSteamFlat_ListWatch(guest, list, 16, &n, error, sizeof(error));
+            if (r == 2) {
+                printf("list: ERROR %s\n", error);
+                guest->ops->destroy(guest);
+                host->ops->destroy(host);
+                return 1;
+            }
+            if (r == 1) {
+                gone = true;
+                for (i = 0; i < n; i++) {
+                    if (list[i].lobbyId == lobby) {
+                        gone = false;
+                        break;
+                    }
+                }
+            }
+            if (!gone) {
+                if ((int32_t) (SDL_GetTicks() - start) > 15000) {
+                    printf("list: ERROR the watch did not drop the full lobby\n");
+                    guest->ops->destroy(guest);
+                    host->ops->destroy(host);
+                    return 1;
+                }
+                SDL_Delay(16);
+            }
+        }
+    }
+    printf("list: OK full lobby left out by watch\n");
+    // A friends-only lobby (LobbyCreate friendsOnly): not in any lobby list, so the public searches (starship=coop,
+    // then starship=opennet) do not show it; Steam friends join it from their friends list or an invite. The account
+    // is in the new lobby now (the public one is left).
+    {
+        CoopSteamBackend* friend = NULL;
+        CoopSteamId friendLobby;
+        int tries;
+
+        memset(error, 0, sizeof(error));
+        result = COOP_STEAM_OPEN_FAILED;
+        friend = CoopSteamFlat_Open(o->library, o->appId, error, sizeof(error), &result);
+        if (friend == NULL) {
+            printf("list: ERROR the third open failed: %s: %s\n", OpenResult_Name(result), error);
+            guest->ops->destroy(guest);
+            host->ops->destroy(host);
+            return 1;
+        }
+        if (!CoopSteamFlat_LobbyCreate(friend, true, error, sizeof(error)) ||
+            !Lobby_Wait(friend, error, sizeof(error))) {
+            printf("list: ERROR friends-only lobby: %s\n", error);
+            friend->ops->destroy(friend);
+            guest->ops->destroy(guest);
+            host->ops->destroy(host);
+            return 1;
+        }
+        friendLobby = CoopSteamFlat_LobbyId(friend);
+        printf("list: OK friends-only lobby %" PRIu64 "\n", friendLobby);
+        for (tries = 0; tries < 3; tries++) {
+            uint32_t start = SDL_GetTicks();
+            bool listed = false;
+
+            for (;;) {
+                CoopSteamLobbyInfo list[16];
+                int n = 0;
+                int j;
+
+                r = CoopSteamFlat_ListLobbies(guest, list, 16, &n, error, sizeof(error));
+                if (r == 2) {
+                    printf("list: ERROR %s\n", error);
+                    friend->ops->destroy(friend);
+                    guest->ops->destroy(guest);
+                    host->ops->destroy(host);
+                    return 1;
+                }
+                if (r == 1) {
+                    for (j = 0; j < n; j++) {
+                        if (list[j].lobbyId == friendLobby) {
+                            listed = true;
+                        }
+                    }
+                    break;
+                }
+                if ((int32_t) (SDL_GetTicks() - start) > 10000) {
+                    printf("list: ERROR Steam did not answer the lobby list in 10000 ms\n");
+                    friend->ops->destroy(friend);
+                    guest->ops->destroy(guest);
+                    host->ops->destroy(host);
+                    return 1;
+                }
+                SDL_Delay(16);
+            }
+            if (listed) {
+                printf("list: ERROR the friends-only lobby is in the public list\n");
+                friend->ops->destroy(friend);
+                guest->ops->destroy(guest);
+                host->ops->destroy(host);
+                return 1;
+            }
+            if (tries < 2) {
+                SDL_Delay(1000);
+            }
+        }
+        printf("list: OK friends-only lobby left out\n");
+        friend->ops->destroy(friend);
+    }
+    guest->ops->destroy(guest);
+    host->ops->destroy(host);
     return 0;
 }
 
@@ -2023,6 +2696,7 @@ int main(int argc, char** argv) {
     live.reliable = 600;
     live.unreliable = 600;
     live.maxSeconds = 120;
+    live.appId = 480;
     setvbuf(stdout, NULL, _IONBF, 0);
 
     if (argc < 2) {
@@ -2064,12 +2738,16 @@ int main(int argc, char** argv) {
             o.link.duplicate = atof(v);
         } else if (strcmp(a, "--library") == 0) {
             live.library = v;
+        } else if (strcmp(a, "--app-id") == 0) {
+            live.appId = (uint32_t) strtoul(v, NULL, 10);
         } else if (strcmp(a, "--connect") == 0) {
             live.connect = v;
         } else if (strcmp(a, "--id-file") == 0) {
             live.idFile = v;
         } else if (strcmp(a, "--out") == 0) {
             live.out = v;
+        } else if (strcmp(a, "--name") == 0) {
+            live.name = v;
         } else if (strcmp(a, "--peers") == 0) {
             live.peers = (uint32_t) atoi(v);
         } else if (strcmp(a, "--reliable") == 0) {
@@ -2094,7 +2772,25 @@ int main(int argc, char** argv) {
         return scenario != NULL ? Sim_Main(scenario, &o) : 2;
     }
     if (strcmp(argv[1], "open") == 0) {
-        return Open_Main(live.library);
+        return Open_Main(live.library, live.appId);
+    }
+    if (strcmp(argv[1], "overlap") == 0) {
+        return Overlap_Main(live.library, live.appId);
+    }
+    if (strcmp(argv[1], "lobby") == 0) {
+        return Lobby_Main(&live);
+    }
+    if (strcmp(argv[1], "lobby-join") == 0) {
+        return LobbyJoin_Main(&live);
+    }
+    if (strcmp(argv[1], "presence") == 0) {
+        return Presence_Main(&live);
+    }
+    if (strcmp(argv[1], "find") == 0) {
+        return Find_Main(&live);
+    }
+    if (strcmp(argv[1], "list") == 0) {
+        return List_Main(&live);
     }
     if (strcmp(argv[1], "live") == 0) {
         return Live_Main(&live);

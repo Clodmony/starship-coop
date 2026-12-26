@@ -14,11 +14,14 @@ static bool LabelFits(const char* label, float* x) {
 void CoopUi_DrawVersionLabel(void) {
     char label[64];
     float x;
+    const char* buildId = CoopIdentity_BuildId();
+    const char* releaseTag = CoopIdentity_ReleaseTag();
 
-    // The full label, or for a dirty build the short one, so that "-dirty" shows in the default window of 640 too.
-    CoopUi_VersionLabelText(CoopIdentity_BuildId(), false, label, sizeof(label));
+    // The full label, or the short one when the bar is narrow: a dirty build keeps "-dirty", and a release build shows
+    // its compact version (v0.1.0-a1) instead of the commit.
+    CoopUi_VersionLabelText(buildId, releaseTag, false, label, sizeof(label));
     if (!LabelFits(label, &x) &&
-        !(CoopUi_VersionLabelText(CoopIdentity_BuildId(), true, label, sizeof(label)) && LabelFits(label, &x))) {
+        !(CoopUi_VersionLabelText(buildId, releaseTag, true, label, sizeof(label)) && LabelFits(label, &x))) {
         return;
     }
     ImGui::SetCursorPosX(x);

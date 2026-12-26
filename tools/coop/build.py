@@ -8,6 +8,7 @@ means the same steps as CI.
     python tools/coop/build.py --config Release --build-dir build-release   # beside Debug; a folder holds one config
     python tools/coop/build.py --quiet           # full output to <build dir>/coop-build.log, summary only
     python tools/coop/build.py --assets          # also build sf64.o2r (needs baserom.z64) and starship.o2r
+    python tools/coop/build.py --config Release --release-tag v0.1.0-coop-alpha1   # a release build (release.yml)
 
 Generators: Ninja on Linux and macOS (build dir build-cmake), Visual Studio 2022 on Windows (build dir build/x64),
 as in docs/BUILDING.md. Pass --ninja on Windows to use Ninja from a VS developer prompt instead.
@@ -24,6 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 IS_WINDOWS = platform.system() == "Windows"
+RELEASE_TAG = re.compile(r"^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}-coop(?:-(?:alpha|beta|rc)[0-9]{1,6})?$")
 
 
 def parse_args():
@@ -39,6 +41,8 @@ def parse_args():
     p.add_argument("--configure-only", action="store_true",
                    help="stop after the configure step: the build folder can then build single targets (#290)")
     p.add_argument("--quiet", action="store_true", help="write tool output to the log file, print a summary only")
+    p.add_argument("--release-tag", default="", metavar="TAG",
+                   help="release tag built into the game (vX.Y.Z-coop or vX.Y.Z-coop-<alpha|beta|rc><n>); empty for a test build")
     p.add_argument("-D", dest="defines", action="append", default=[], metavar="VAR=VALUE",
                    help="extra CMake cache entry, repeatable (for example -D CMAKE_C_COMPILER_LAUNCHER=ccache)")
     return p.parse_args()
@@ -86,6 +90,9 @@ def configured_as(build_dir):
 
 def main():
     args = parse_args()
+    if args.release_tag and not RELEASE_TAG.match(args.release_tag):
+        print(f"build: FAILED, invalid --release-tag {args.release_tag!r}: use vX.Y.Z-coop or vX.Y.Z-coop-<alpha|beta|rc><n>")
+        return 1
     if shutil.which("cmake") is None:
         print("build: FAILED, cmake not found on PATH (see docs/BUILDING.md)")
         return 1
@@ -126,6 +133,8 @@ def main():
     else:
         configure += ["-G", "Ninja", f"-DCMAKE_BUILD_TYPE={args.config}"]
     configure += [f"-D{d}" for d in args.defines]
+    # Always pass the tag so a reused build folder cannot keep an old release tag.
+    configure += [f"-DCOOP_RELEASE_TAG={args.release_tag}"]
     # Always configure: the source list is a GLOB_RECURSE, so new files only build after a configure.
     steps.append(("configure", configure))
 

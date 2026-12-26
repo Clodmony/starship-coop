@@ -3,6 +3,7 @@
 add_executable(coop_lockstep_test EXCLUDE_FROM_ALL
     coop_lockstep_test.c
     ${CMAKE_SOURCE_DIR}/src/port/coop/sync/lockstep.c
+    ${CMAKE_SOURCE_DIR}/src/port/coop/sync/session_record.c
 )
 target_include_directories(coop_lockstep_test PRIVATE
     ${CMAKE_SOURCE_DIR}/src

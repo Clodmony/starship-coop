@@ -9,6 +9,7 @@
 #include "fox_record.h"
 #include "port/coop/game/aim.h"   // COOP: the Shoguns go after the nearest human (#220)
 #include "port/coop/game/score.h" // COOP: a Shogun's bonus for any human's kill (#304)
+#include "port/coop/game/balance.h" // COOP: co-op balance enemy fire cadence (follow-up item 8)
 
 #define SHOGUN_SHIP (0)
 
@@ -1309,9 +1310,9 @@ void SectorY_8019BC14(SyShogun* this) {
     }
 
     if (this->index == 0) {
-        this->timer_052 = RAND_INT(20.0f) + 15;
+        this->timer_052 = CoopBalance_EnemyFireTimer(RAND_INT(20.0f) + 15);
     } else {
-        this->timer_052 = RAND_INT(20.0f) + 25;
+        this->timer_052 = CoopBalance_EnemyFireTimer(RAND_INT(20.0f) + 25);
     }
 }
 

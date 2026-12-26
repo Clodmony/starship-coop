@@ -1,9 +1,13 @@
 #include "players.h"
 
 #include "input.h"
+#include "split.h"
 #include "vehicles.h"
 #include "team.h"
 #include "aim.h"
+#include "modes.h"
+#include "rules.h"
+#include "score.h"
 
 #include "global.h"
 #include "public/bridge/consolevariablebridge.h"
@@ -44,7 +48,10 @@ static u8 sRoster[COOP_PLAYERS_MAX];
 static s32 sRosterCount = 0;
 
 // The player this client looks through, as asked for. Only counts in co-op, and only for a player in the level.
-static s32 sLocalIndex = 0;
+static s32 sLocalIndex = 0; // the primary local seat (sLocalSeats[0])
+// Follow-up item 8: the local split-screen pair's session seats, in local controller order (primary first).
+static u8 sLocalSeats[COOP_SPLIT_VIEWS] = { 0, 1 };
+static s32 sLocalSeatCount = 1;
 
 // SF64_COOP_TEST_FOX_REFILL_OFF (src/port/coop/test/switches.h): no level is open, so a test can still run "player 0
 // goes down in a level that is not open" on a level that is. It can only close; set alike on every client of a test.
@@ -134,16 +141,24 @@ int32_t CoopPlayers_SeatIndex(void) {
     return sLocalIndex;
 }
 
-int32_t CoopPlayers_LocalIndex(void) {
-    s32 seat = CoopPlayers_SeatIndex();
+int32_t CoopPlayers_LocalIndexAt(int32_t local) {
+    s32 seat;
     s32 i;
 
+    if ((local < 0) || (local >= sLocalSeatCount)) {
+        local = 0;
+    }
+    seat = (local == 0) ? CoopPlayers_SeatIndex() : sLocalSeats[local];
     for (i = 0; i < COOP_PLAYERS_MAX; i++) { // the identity unless the spike of #183 swapped the lead
         if (sSeatOfSlot[i] == seat) {
             return i;
         }
     }
     return seat;
+}
+
+int32_t CoopPlayers_LocalIndex(void) {
+    return CoopPlayers_LocalIndexAt(0);
 }
 
 int32_t CoopPlayers_SeatOfSlot(int32_t slot) {
@@ -159,10 +174,31 @@ int32_t CoopPlayers_LeadSwapCount(void) {
 }
 
 int32_t CoopPlayers_ViewIndex(void) {
+    s32 viewPlayer = CoopSplit_CurrentViewPlayer(); // the player of the view drawn now in local split screen
+
+    if (viewPlayer >= 0) {
+        return viewPlayer;
+    }
     return CoopPlayers_IsParked(CoopPlayers_LocalIndex()) ? 0 : CoopPlayers_LocalIndex();
 }
 
 int32_t CoopPlayers_IsViewed(int32_t index) {
+    int32_t k;
+
+    if (!CoopPlayers_IsCoop()) {
+        return 1;
+    }
+    if (CoopSplit_Active()) {
+        for (k = 0; k < sLocalSeatCount; k++) {
+            if (sLocalSeats[k] == index) {
+                return 1; // local split screen: both local players are heard
+            }
+        }
+    }
+    return index == CoopPlayers_ViewIndex();
+}
+
+int32_t CoopPlayers_IsCurrentView(int32_t index) {
     return !CoopPlayers_IsCoop() || (index == CoopPlayers_ViewIndex());
 }
 
@@ -171,7 +207,50 @@ int32_t CoopPlayers_HudIndex(void) {
 }
 
 void CoopPlayers_SetLocalIndex(int32_t index) {
-    sLocalIndex = ((index < 0) || (index >= COOP_PLAYERS_MAX)) ? 0 : index;
+    int32_t seat = ((index < 0) || (index >= COOP_PLAYERS_MAX)) ? 0 : index;
+
+    sLocalSeats[0] = (u8) seat;
+    sLocalSeats[1] = (u8) ((seat + 1) % COOP_PLAYERS_MAX);
+    sLocalSeatCount = 1;
+    sLocalIndex = seat;
+}
+
+void CoopPlayers_SetLocalSeats(const int32_t* localSeats, int32_t count) {
+    int32_t i;
+
+    if (localSeats == NULL) {
+        return;
+    }
+    if (count < 1) {
+        count = 1;
+    }
+    if (count > COOP_SPLIT_VIEWS) {
+        count = COOP_SPLIT_VIEWS;
+    }
+    for (i = 0; i < count; i++) {
+        int32_t seat = localSeats[i];
+
+        if ((seat < 0) || (seat >= COOP_PLAYERS_MAX)) {
+            seat = (i == 0) ? 0 : ((sLocalSeats[0] + 1) % COOP_PLAYERS_MAX);
+        }
+        sLocalSeats[i] = (u8) seat;
+    }
+    if ((count == 2) && (sLocalSeats[1] == sLocalSeats[0])) {
+        sLocalSeats[1] = (u8) ((sLocalSeats[0] + 1) % COOP_PLAYERS_MAX);
+    }
+    sLocalSeatCount = count;
+    sLocalIndex = sLocalSeats[0];
+}
+
+int32_t CoopPlayers_LocalCount(void) {
+    return sLocalSeatCount;
+}
+
+int32_t CoopPlayers_LocalSeat(int32_t local) {
+    if ((local < 0) || (local >= sLocalSeatCount)) {
+        return sLocalSeats[0];
+    }
+    return sLocalSeats[local];
 }
 
 int32_t CoopPlayers_DmgSource(int32_t sourceId) {
@@ -234,7 +313,9 @@ static void CoopPlayers_JoinFromPlayer0(s32 i) {
     COPY_FROM_0(D_ctx_801779A8);
     COPY_FROM_0(gMuzzleFlashScale);
     COPY_FROM_0(gShieldAlpha);
-    COPY_FROM_0(gLifeCount);
+    if (CoopRules_SharedLives()) {
+        gLifeCount[i] = gLifeCount[0];
+    }
 #undef COPY_FROM_0
 }
 
@@ -261,8 +342,9 @@ static void CoopPlayers_RejoinFromPlayer0(s32 i) {
 // crash (0007 rule 4).
 static void CoopPlayers_ReturnFromDown(s32 i) {
     Player* p = &gPlayer[i];
+    s32 lifeSlot = CoopScore_LifeSlot(i);
 
-    gLifeCount[0]--;
+    gLifeCount[lifeSlot]--;
     CoopPlayers_PlaceBesidePlayer0(i);
     p->shields = Play_GetMaxShields(); // 255, or 383 with the team's shield upgrade from three gold rings
     p->damage = p->heal = 0;
@@ -281,7 +363,9 @@ static void CoopPlayers_ReturnFromDown(s32 i) {
         D_ctx_80177990[i] = D_ctx_801779A8[i] = gMuzzleFlashScale[i] = gShieldAlpha[i] = 0.0f;
     gLaserStrength[i] = LASERS_SINGLE;
     gBombCount[i] = 3;
-    gLifeCount[i] = gLifeCount[0]; // decides nothing and is drawn nowhere: every HUD shows the pool (0007, #335)
+    if (CoopRules_SharedLives()) {
+        gLifeCount[i] = gLifeCount[0]; // decides nothing and is drawn nowhere: every HUD shows the pool (0007, #335)
+    }
 }
 
 // Decision 0007 rule 12: the levels where player 0 is refilled in place (rule 3) instead of going down. A level is
@@ -289,6 +373,9 @@ static void CoopPlayers_ReturnFromDown(s32 i) {
 // "Fox goes down"); a level that is not listed keeps the original restart for everyone. The table is code, not a
 // setting, so every client holds the same one.
 static s32 CoopPlayers_FoxRefillOpen(void) {
+    if (CoopModes_IsEndless() && (gCurrentLevel == LEVEL_TRAINING)) {
+        return 1; // COOP: Endless survival: the team's lives are the run's only limit
+    }
     switch (gCurrentLevel) {
         case LEVEL_CORNERIA:
         case LEVEL_METEO:
@@ -436,20 +523,24 @@ static s32 CoopPlayers_TrainEndRams(void) {
 // Decision 0007 rule 3. Reads simulated state only: the player count, the level, the pool, what Player_Update tested
 // before it called here, and Macbeth's train end.
 int32_t CoopPlayers_RefillFox(Player* player) {
-    if ((player->num != 0) || !CoopPlayers_IsCoop()) {
+    if ((player->num != 0) || (!CoopPlayers_IsCoop() && !CoopModes_IsEndless())) {
         return 0;
     }
-    if (sFoxRefillOff || !CoopPlayers_FoxRefillOpen() || (gLifeCount[0] <= 0) || CoopPlayers_TrainEndRams()) {
-        // Spike #183, test switch only: at pool 0 the lead passes to a survivor instead of the run ending.
-        s32 survivor = (sLeadSwapOn && (gLifeCount[0] <= 0)) ? CoopPlayers_LeadSurvivor() : 0;
+    {
+        s32 lifeSlot = CoopScore_LifeSlot(0);
 
-        if (survivor > 0) {
-            CoopPlayers_LeadSwap(survivor);
-            return 1;
+        if (sFoxRefillOff || !CoopPlayers_FoxRefillOpen() || (gLifeCount[lifeSlot] <= 0) || CoopPlayers_TrainEndRams()) {
+            // Spike #183, test switch only: at pool 0 the lead passes to a survivor instead of the run ending.
+            s32 survivor = (sLeadSwapOn && (gLifeCount[lifeSlot] <= 0)) ? CoopPlayers_LeadSurvivor() : 0;
+
+            if (survivor > 0) {
+                CoopPlayers_LeadSwap(survivor);
+                return 1;
+            }
+            return 0;
         }
-        return 0;
+        gLifeCount[lifeSlot]--;
     }
-    gLifeCount[0]--;
     // What a return gets (CoopPlayers_ReturnFromDown), without the placement: player 0 stays where it flies, with its
     // speed, its path and whatever manoeuvre it is in.
     player->shields = Play_GetMaxShields();
@@ -542,7 +633,7 @@ int32_t CoopPlayers_SkipUpdate(int32_t index) {
             // Player 0 updates first, so a return due on the frame it goes down is refused, and with one life left
             // and several waiting the lowest index takes it (0007, "Every client decides alike"). At pool 0 the player
             // stays out until a life comes in or the next Play_Init (rule 5).
-            if ((sReturnTimer[index] == 0) && (gLifeCount[0] > 0) && CoopPlayers_SectionSupported() &&
+            if ((sReturnTimer[index] == 0) && (gLifeCount[CoopScore_LifeSlot(index)] > 0) && CoopPlayers_SectionSupported() &&
                 (gPlayer[0].state == PLAYERSTATE_ACTIVE)) {
                 CoopPlayers_ReturnFromDown(index);
                 sSlot[index] = COOP_SLOT_JOINED;
@@ -591,7 +682,8 @@ int32_t CoopPlayers_FollowPath(Player* player) {
     if ((player->num <= 0) || !CoopPlayers_IsCoop()) {
         return 0;
     }
-    player->pos.z = owner->pos.z;
+    // #346: player 0's Macbeth bump offset is not shared; each tank keeps its own bumpZ on the shared base.
+    player->pos.z = owner->pos.z - gCoopTankState[0].bumpZ + gCoopTankState[player->num].bumpZ;
     player->vel.z = owner->vel.z;
     player->baseSpeed = owner->baseSpeed;
     player->zPath = owner->zPath;
@@ -619,13 +711,26 @@ int32_t CoopPlayers_FollowPath(Player* player) {
     return 1;
 }
 
+// Follow-up item 5: the rumble entry of the local controller port that drives player `index`. Both local seats of a
+// split pair have their own port (0 top, 1 bottom), whichever session seats they own.
+int32_t CoopPlayers_RumbleSlot(int32_t index) {
+    int32_t k;
+
+    for (k = 0; k < CoopPlayers_LocalCount(); k++) {
+        if (CoopPlayers_LocalIndexAt(k) == index) {
+            return k;
+        }
+    }
+    return CoopInput_RumbleSlot(index, CoopPlayers_LocalIndex());
+}
+
 void CoopPlayers_SelectInput(int32_t index) {
     if (!CoopPlayers_IsCoop()) {
         return;
     }
     gInputHold = &gControllerHold[index];
     gInputPress = &gControllerPress[index];
-    gControllerRumble = &gControllerRumbleFlags[CoopInput_RumbleSlot(index, CoopPlayers_LocalIndex())];
+    gControllerRumble = &gControllerRumbleFlags[CoopPlayers_RumbleSlot(index)];
 }
 
 int32_t CoopPlayers_PadOf(int32_t index) {
@@ -671,6 +776,9 @@ void CoopPlayers_NewStart(void) {
     for (i = 1; i < COOP_PLAYERS_MAX; i++) {
         gLaserStrength[i] = LASERS_SINGLE;
         gBombCount[i] = 3;
+        if (!CoopRules_SharedLives()) {
+            gLifeCount[i] = (CoopRules_Lives() > 0) ? CoopRules_Lives() : 2; // separate lives: configured or base 2
+        }
     }
 }
 

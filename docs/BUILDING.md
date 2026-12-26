@@ -77,8 +77,8 @@ work and older ones are not ruled out.
     2026-11-11, the campaign run's small boxes; a build on a system without GLEW was not tried). The co-op transport
     needs `libsdl2-net-dev` (Debian/Ubuntu) or `sdl2_net` (Arch); the macOS list below lacks SDL2_net, and
     `.github/macports.yml` adds it with a `COOP:` comment.
-12. **The Linux CI package needs Ubuntu 24.04's libraries** (`libzip.so.4`, `libtinyxml2.so.10`, `libspdlog.so.1.12`,
-    `libfmt.so.9`) and does not start on a newer distribution (NOTES.md, 2026-11-06, #26; issue #121). A package made
+12. **The Linux CI package needs Ubuntu 24.04's libraries** (`libzip.so.4`, `libcurl.so.4`, `libtinyxml2.so.10`,
+    `libspdlog.so.1.12`, `libfmt.so.9`) and does not start on a newer distribution (NOTES.md, 2026-11-06, #26; issue #121). A package made
     on your own PC has no such limit.
 13. **With a controller connected, the title screen comes after the attract sequence**, about 100 s after boot
     (`src/overlays/ovl_menu/fox_title.c:204-211`, issue #1 hand-off of the Linux build). A boot test should wait for it.

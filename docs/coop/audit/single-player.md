@@ -24,19 +24,19 @@ pattern without reading the code, so treat it as a guess.
 
 ## Summary
 
-1690 sites in 417 functions in 46 files.
+1691 sites in 417 functions in 46 files.
 A function whose sites have more than one verdict counts once per verdict in the functions column.
 
 | verdict | sites | functions | `gPlayer[0]` | `gPlayer->` | `gPlayer arg` | `gMainController` | `gCamCount` | `shooter` |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| sim | 700 | 161 | 696 | 1 | 1 | 0 | 0 | 2 |
-| view | 217 | 84 | 151 | 0 | 0 | 43 | 3 | 20 |
+| sim | 697 | 160 | 693 | 1 | 1 | 0 | 0 | 2 |
+| view | 218 | 85 | 152 | 0 | 0 | 43 | 3 | 20 |
 | input | 13 | 9 | 0 | 0 | 0 | 8 | 0 | 5 |
-| flow | 510 | 104 | 468 | 0 | 3 | 3 | 0 | 36 |
+| flow | 512 | 104 | 468 | 0 | 3 | 3 | 0 | 38 |
 | setup | 50 | 32 | 1 | 0 | 1 | 0 | 48 | 0 |
-| ok | 200 | 86 | 18 | 2 | 16 | 87 | 8 | 69 |
+| ok | 201 | 86 | 18 | 2 | 16 | 87 | 8 | 70 |
 
-Basis per site: read 405, site 849, name 436.
+Basis per site: read 405, site 852, name 434.
 
 ## Sites
 
@@ -68,52 +68,52 @@ Basis per site: read 405, site 849, name 436.
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `AllRange_PlayMessage` | 94:P0 | flow | site | radio only when player 0 not in standby |
-| `ActorAllRange_PlayMessage` | 484:P0 | flow | site | radio only when player 0 not in standby |
-| `ActorAllRange_UpdateStarWolfEvents` | 515:P0, 517:P0, 522:P0, 524:P0, 526:P0, 527:P0, 528:P0, 529:P0, 530:P0 | flow | read | Star Wolf intro cutscene puts player 0 in standby and moves its camera |
-| `ActorAllRange_UpdateStarWolfEvents` | 536:SH | flow | site | rescue: only player 0's hit on the chaser frees the wingman and earns the thanks; who may rescue is WP-17 (#15), NOTES #59 |
-| `ActorAllRange_UpdateEnemyEvents` | 630:SH | flow | site | the same rescue when player 0 shoots a chaser down; WP-17 (#15) |
-| `ActorAllRange_SpawnSupplies` | 671:MC | input | site | call for supplies with C-right on gMainController |
-| `ActorAllRange_SpawnSupplies` | 706:P0, 710:P0 | sim | site | supplies sent when player 0 shields are low |
-| `ActorAllRange_UpdateEvents` | 718:P0 | flow | site | events paused while player 0 is down |
-| `ActorAllRange_CheckObjectNearby` | 818:P0 | flow | site | checks player 0 intro state |
-| `ActorAllRange_ApplyDamage` | 904:SH, 924:SH, 930:SH, 933:SH, 997:SH, 1045:SH, 1046:SH, 1067:SH, 1079:SH, 1082:SH, 1150:SH, 1152:SH, 1177:SH | flow | site | the Sector Z missile's +11 hits count for any human since #210 (0008 4b); Katina ally kills (gKaAllyKillCount, gKaKilledAlly) count player 0 only, no rule yet; friendly-fire and kill lines WP-17 (#15); players 1 and up get no line |
-| `ActorAllRange_CheckPlayerNearby` | 1238:P0, 1239:P0, 1240:P0, 1241:P0 | sim | site | AI avoids player 0 only |
-| `ActorAllRange_Update` | 1412:P0, 1422:P0, 1432:P0, 1511:P0, 1584:P0, 1612:P0, 1936:P0 | sim | site | enemies that chase Fox chase their kept human (#213, aim.h); wingmen, their radio, the START_360 wait and the Bolse and Katina standby checks stay on player 0 |
+| `AllRange_PlayMessage` | 95:P0 | flow | site | radio only when player 0 not in standby |
+| `ActorAllRange_PlayMessage` | 485:P0 | flow | site | radio only when player 0 not in standby |
+| `ActorAllRange_UpdateStarWolfEvents` | 516:P0, 518:P0, 523:P0, 525:P0, 527:P0, 528:P0, 529:P0, 530:P0, 531:P0 | flow | read | Star Wolf intro cutscene puts player 0 in standby and moves its camera |
+| `ActorAllRange_UpdateStarWolfEvents` | 537:SH | flow | site | rescue: only player 0's hit on the chaser frees the wingman and earns the thanks; who may rescue is WP-17 (#15), NOTES #59 |
+| `ActorAllRange_UpdateEnemyEvents` | 631:SH | flow | site | the same rescue when player 0 shoots a chaser down; WP-17 (#15) |
+| `ActorAllRange_SpawnSupplies` | 672:MC | input | site | call for supplies with C-right on gMainController |
+| `ActorAllRange_SpawnSupplies` | 707:P0, 711:P0 | sim | site | supplies sent when player 0 shields are low |
+| `ActorAllRange_UpdateEvents` | 719:P0 | flow | site | events paused while player 0 is down |
+| `ActorAllRange_CheckObjectNearby` | 819:P0 | flow | site | checks player 0 intro state |
+| `ActorAllRange_ApplyDamage` | 905:SH, 925:SH, 931:SH, 934:SH, 998:SH, 1046:SH, 1047:SH, 1068:SH, 1080:SH, 1083:SH, 1151:SH, 1153:SH, 1178:SH | flow | site | the Sector Z missile's +11 hits count for any human since #210 (0008 4b); Katina ally kills (gKaAllyKillCount, gKaKilledAlly) count player 0 only, no rule yet; friendly-fire and kill lines WP-17 (#15); players 1 and up get no line |
+| `ActorAllRange_CheckPlayerNearby` | 1239:P0, 1240:P0, 1241:P0, 1242:P0 | sim | site | AI avoids player 0 only |
+| `ActorAllRange_Update` | 1413:P0, 1423:P0, 1433:P0, 1512:P0, 1585:P0, 1613:P0, 1937:P0 | sim | site | enemies that chase Fox chase their kept human (#213, aim.h); wingmen, their radio, the START_360 wait and the Bolse and Katina standby checks stay on player 0 |
 
 ### `src/engine/fox_beam.c`
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `PlayerShot_ExplodeBomb` | 63:SH, 95:SH | ok | site | per shooter: bomb sound slot; colour in versus only |
-| `PlayerShot_Impact` | 149:SH, 160:SH | ok | site | per shooter: lock-on timers; colour in versus only |
-| `PlayerShot_CheckObjectHitbox` | 267:SH, 268:SH | ok | site | sourceId < 4 and gLaserStrength[sourceId]: every player, own lasers |
-| `PlayerShot_CheckEventHitbox` | 381:SH, 382:SH | ok | site | sourceId < 4 and gLaserStrength[sourceId]: every player, own lasers |
-| `PlayerShot_CheckActorHitbox` | 442:SH, 451:SH | ok | site | sourceId < 4 and gLaserStrength[sourceId]: every player, own lasers |
-| `PlayerShot_CheckActorHitbox` | 443:P0, 444:P0 | sim | site | hit test uses player 0 camera position |
-| `PlayerShot_ApplyDamageToActor` | 673:SH, 674:SH, 682:SH, 683:SH, 684:SH, 696:SH, 699:SH | ok | read | damage by the shooter's own lasers; dmgSource through CoopPlayers_DmgSource since #86 |
-| `PlayerShot_CollisionCheck` | 779:SH, 787:SH, 810:SH, 811:SH, 842:SH, 843:SH, 858:SH, 890:SH, 918:SH, 1011:SH, 1026:SH, 1027:SH, 1038:SH | flow | site | open rules: Star Wolf dodges only player 0's shots outside Venom 2 and every human hurts the Saucerer since #210 (0008 1a), shots hit player 0 only in all-range (friendly fire, #7), Shogun bonus only for sourceId 0 (fox_sy.c:564, :602, WP-16 #14) |
-| `PlayerShot_CollisionCheck` | 840:CC, 889:CC | setup | site | loops players; gCamCount != 1 as versus flag |
-| `PlayerShot_CollisionCheck` | 883:P0 | sim | site | on-foot check uses player 0 form for every shot |
-| `PlayerShot_DrawLaser` | 1110:SH, 1144:SH, 1145:SH, 1146:SH, 1148:SH, 1153:SH, 1154:SH, 1157:SH, 1161:SH, 1208:SH, 1225:SH | view | site | colour by NPC id; player colours in the versus branch; twin or hyper look from the shooter's own gLaserStrength in co-op (#201) |
-| `PlayerShot_DrawLaser` | 1113:CC | setup | site | gCamCount < 4 as "not versus" for laser look |
-| `PlayerShot_DrawLaser` | 1116:P0, 1152:P0 | view | site | laser drawing keyed to player 0 intro state |
-| `PlayerShot_DrawShot` | 1307:SH, 1339:SH, 1370:SH, 1371:SH, 1373:SH, 1422:SH, 1423:SH, 1424:SH, 1469:SH | view | site | player colours in versus branches |
-| `PlayerShot_UpdateBeam` | 1660:CC | setup | site | gCamCount != 4 as "not versus"; also player 0 form (Landmaster) for every shot |
-| `PlayerShot_UpdateBeam` | 1662:SH, 1663:SH, 1705:SH | ok | read | ground hit uses the shooter's own lasers and form since #86; :1696 tests NPC ids |
-| `PlayerShot_FindLockTarget` | 1751:SH, 1754:SH, 1755:SH, 1761:SH, 1762:SH, 1769:SH, 1773:SH, 1774:SH, 1775:SH, 1776:SH, 1782:SH, 1783:SH | ok | site | per shooter: lock-on timers, sound, reticle; gVsLockOnTimers in versus only |
-| `PlayerShot_FindLockTarget` | 1767:CC | ok | read | versus branch, loops all players |
-| `PlayerShot_SearchLockOnTarget` | 1794:SH, 1799:SH | input | site | gControllerHold[sourceId] in versus only; the campaign reads gMainController for every shooter (WP-14) |
-| `PlayerShot_SetBombLight` | 1880:SH, 1881:SH, 1882:SH | ok | site | player colours in versus only |
-| `PlayerShot_ApplyExplosionDamage` | 1962:SH, 1969:SH, 1984:SH, 2033:SH, 2038:SH | ok | site | dmgSource through CoopPlayers_DmgSource since #86; the player loop is versus only |
-| `PlayerShot_ApplyExplosionDamage` | 2032:CC | setup | site | loops gCamCount players |
-| `PlayerShot_UpdateBomb` | 2072:SH, 2079:SH, 2085:SH | input | site | the campaign detonates on gMainController with the shooter's button map, so a bomb of player 1 and up follows player 0's press (WP-14) |
-| `PlayerShot_UpdateBomb` | 2106:P0, 2107:P0, 2108:P0, 2109:P0 | sim | site | bomb blast pushes player 0 only |
-| `PlayerShot_UpdateBomb` | 2115:MC | view | site | rumble strength from player 0's distance to the blast; detonation reads the owner's pad since WP-14 |
-| `PlayerShot_UpdateLockOnShot` | 2164:SH, 2166:SH, 2174:SH, 2176:SH, 2220:SH | ok | site | per shooter: lock-on timers; gVsLockOnTimers in versus only |
-| `PlayerShot_UpdateLockOnShot` | 2172:CC, 2172:P0 | setup | site | loops gCamCount players |
-| `PlayerShot_UpdateShot` | 2264:SH, 2286:SH, 2294:SH | ok | site | the shooter's own player; gPlayerScores in versus only; the lock-on bonus adds to gHitCount for any shooter (WP-16, #14) |
-| `PlayerShot_Update` | 2341:P0 | view | site | shots not drawn or updated while player 0 is in the intro |
+| `PlayerShot_ExplodeBomb` | 64:SH, 96:SH | ok | site | per shooter: bomb sound slot; colour in versus only |
+| `PlayerShot_Impact` | 150:SH, 161:SH | ok | site | per shooter: lock-on timers; colour in versus only |
+| `PlayerShot_CheckObjectHitbox` | 268:SH, 269:SH | ok | site | sourceId < 4 and gLaserStrength[sourceId]: every player, own lasers |
+| `PlayerShot_CheckEventHitbox` | 382:SH, 383:SH | ok | site | sourceId < 4 and gLaserStrength[sourceId]: every player, own lasers |
+| `PlayerShot_CheckActorHitbox` | 443:SH, 452:SH | ok | site | sourceId < 4 and gLaserStrength[sourceId]: every player, own lasers |
+| `PlayerShot_CheckActorHitbox` | 444:P0, 445:P0 | sim | site | hit test uses player 0 camera position |
+| `PlayerShot_ApplyDamageToActor` | 674:SH, 675:SH, 683:SH, 684:SH, 685:SH, 697:SH, 700:SH | ok | read | damage by the shooter's own lasers; dmgSource through CoopPlayers_DmgSource since #86 |
+| `PlayerShot_CollisionCheck` | 780:SH, 788:SH, 811:SH, 812:SH, 842:SH, 851:SH, 852:SH, 867:SH, 871:SH, 903:SH, 931:SH, 1024:SH, 1039:SH, 1040:SH, 1051:SH | flow | site | open rules: Star Wolf dodges only player 0's shots outside Venom 2 and every human hurts the Saucerer since #210 (0008 1a), friendly fire (CoopRules_FriendlyFire, #7) lets a human's shot hit the other humans and otherwise shots hit player 0 only in all-range, Shogun bonus only for sourceId 0 (fox_sy.c:564, :602, WP-16 #14) |
+| `PlayerShot_CollisionCheck` | 843:CC, 902:CC | setup | site | loops players; gCamCount != 1 as versus flag |
+| `PlayerShot_CollisionCheck` | 896:P0 | sim | site | on-foot check uses player 0 form for every shot |
+| `PlayerShot_DrawLaser` | 1123:SH, 1157:SH, 1158:SH, 1159:SH, 1161:SH, 1166:SH, 1167:SH, 1170:SH, 1174:SH, 1221:SH, 1238:SH | view | site | colour by NPC id; player colours in the versus branch; twin or hyper look from the shooter's own gLaserStrength in co-op (#201) |
+| `PlayerShot_DrawLaser` | 1126:CC | setup | site | gCamCount < 4 as "not versus" for laser look |
+| `PlayerShot_DrawLaser` | 1129:P0, 1165:P0 | view | site | laser drawing keyed to player 0 intro state |
+| `PlayerShot_DrawShot` | 1320:SH, 1352:SH, 1383:SH, 1384:SH, 1386:SH, 1435:SH, 1436:SH, 1437:SH, 1482:SH | view | site | player colours in versus branches |
+| `PlayerShot_UpdateBeam` | 1673:CC | setup | site | gCamCount != 4 as "not versus"; also player 0 form (Landmaster) for every shot |
+| `PlayerShot_UpdateBeam` | 1675:SH, 1676:SH, 1718:SH | ok | read | ground hit uses the shooter's own lasers and form since #86; :1696 tests NPC ids |
+| `PlayerShot_FindLockTarget` | 1764:SH, 1767:SH, 1768:SH, 1774:SH, 1775:SH, 1782:SH, 1786:SH, 1787:SH, 1788:SH, 1789:SH, 1795:SH, 1796:SH | ok | site | per shooter: lock-on timers, sound, reticle; gVsLockOnTimers in versus only |
+| `PlayerShot_FindLockTarget` | 1780:CC | ok | read | versus branch, loops all players |
+| `PlayerShot_SearchLockOnTarget` | 1807:SH, 1812:SH | input | site | gControllerHold[sourceId] in versus only; the campaign reads gMainController for every shooter (WP-14) |
+| `PlayerShot_SetBombLight` | 1893:SH, 1894:SH, 1895:SH | ok | site | player colours in versus only |
+| `PlayerShot_ApplyExplosionDamage` | 1975:SH, 1982:SH, 1997:SH, 2043:SH, 2048:SH, 2053:SH | ok | site | dmgSource through CoopPlayers_DmgSource since #86; the player loop is versus, or co-op friendly fire with a human's shot |
+| `PlayerShot_ApplyExplosionDamage` | 2044:CC | setup | site | loops gCamCount players |
+| `PlayerShot_UpdateBomb` | 2087:SH, 2094:SH, 2100:SH | input | site | the campaign detonates on gMainController with the shooter's button map, so a bomb of player 1 and up follows player 0's press (WP-14) |
+| `PlayerShot_UpdateBomb` | 2121:P0, 2122:P0, 2123:P0, 2124:P0 | sim | site | bomb blast pushes player 0 only |
+| `PlayerShot_UpdateBomb` | 2130:MC | view | site | rumble strength from player 0's distance to the blast; detonation reads the owner's pad since WP-14 |
+| `PlayerShot_UpdateLockOnShot` | 2179:SH, 2181:SH, 2189:SH, 2191:SH, 2235:SH | ok | site | per shooter: lock-on timers; gVsLockOnTimers in versus only |
+| `PlayerShot_UpdateLockOnShot` | 2187:CC, 2187:P0 | setup | site | loops gCamCount players |
+| `PlayerShot_UpdateShot` | 2279:SH, 2301:SH, 2309:SH | ok | site | the shooter's own player; gPlayerScores in versus only; the lock-on bonus adds to gHitCount for any shooter (WP-16, #14) |
+| `PlayerShot_Update` | 2356:P0 | view | site | shots not drawn or updated while player 0 is in the intro |
 
 ### `src/engine/fox_bg.c`
 
@@ -159,189 +159,189 @@ Basis per site: read 405, site 849, name 436.
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Display_DrawHelpAlert` | 52:P0 | flow | read | goes by player 0 state; the arrow follows the camera drawn (#30) |
-| `Display_ArwingWings` | 696:P0 | sim | site | draws wings with player 0 joint table for every Arwing drawn this way; wrong for player 2 |
-| `Display_Player_Update` | 1479:CC, 1532:CC | setup | site | loops gCamCount players |
-| `Display_Update` | 1852:P0, 1866:P0, 1966:P0, 1982:P0, 1994:P0, 1999:P0, 2017:P0, 2027:P0, 2030:P0, 2052:P0, 2058:P0, 2066:P0, 2071:P0, 2085:P0, 2098:P0 | view | site | water, turret, Aquas lighting, starfield roll and face drawing keyed to player 0 |
-| `Display_Update` | 2099:PA | ok | site | Turret_Draw(gPlayer) in LEVELMODE_TURRET, which nothing sets (include/sf64player.h: unused scrapped mode) |
-| `Display_Update` | 2104:CC | setup | site | gCamCount != 1 draws the versus HUD; the five player draw loops are on CoopPlayers_Count() since WP-10 |
-| `Display_Update` | 2141:P->, 2143:P-> | ok | read | debug numbers (csTimer, csState) |
+| `Display_DrawHelpAlert` | 56:P0 | flow | read | goes by player 0 state; the arrow follows the camera drawn (#30) |
+| `Display_ArwingWingsFor` | 766:P0 | view | site | wing joint table of the player given (sCoopArwing, #30); the canopy glass dim on Corneria's level intro goes by player 0's state |
+| `Display_Player_Update` | 1553:CC, 1606:CC | setup | site | loops gCamCount players |
+| `Display_Update` | 1963:P0, 1977:P0, 2077:P0, 2093:P0, 2105:P0, 2110:P0, 2128:P0, 2138:P0, 2141:P0, 2163:P0, 2169:P0, 2177:P0, 2182:P0, 2196:P0, 2209:P0 | view | site | water, turret, Aquas lighting, starfield roll and face drawing keyed to player 0 |
+| `Display_Update` | 2210:PA | ok | site | Turret_Draw(gPlayer) in LEVELMODE_TURRET, which nothing sets (include/sf64player.h: unused scrapped mode) |
+| `Display_Update` | 2215:CC | setup | site | gCamCount != 1 draws the versus HUD; the five player draw loops are on CoopPlayers_Count() since WP-10 |
+| `Display_Update` | 2252:P->, 2254:P-> | ok | read | debug numbers (csTimer, csState) |
 
 ### `src/engine/fox_edisplay.c`
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `ActorTeamArwing_Draw` | 569:P0, 570:P0, 573:P0, 575:P0, 577:P0, 579:P0, 580:P0, 606:P0 | view | site | team Arwing look copies player 0 wing state and state |
-| `Object_SetShadowDL` | 736:P0 | view | site | player 0 state |
-| `Object_SetMatrix` | 963:P0 | view | site | billboard to player 0 camera |
-| `Actor_DrawAllRange` | 1241:P0, 1252:P0, 1288:P0 | view | site | all-range markers by player 0 state |
-| `Item_Draw` | 1548:CC | setup | site | gCamCount == 1 as "not versus" for all-range item marker |
-| `Object_SetSfxSourceToPos` | 1656:CC, 1661:P0, 1662:P0 | view | site | object sounds placed relative to player 0 camera (gCamCount != 1 skips: versus has no positional sound) |
-| `Object_UpdateSfxSource` | 1679:CC | view | site | gCamCount != 1 skips positional sound |
-| `Object_SetSfxSourceToView` | 1691:CC | view | site | gCamCount != 1 skips positional sound |
-| `Display_SetSecondLight` | 1793:P0 | view | site | player 0 state |
-| `Object_DrawAll` | 1984:P0, 1985:P0 | view | site | player 0 state |
-| `Object_Draw` | 2104:P0 | view | site | water reflection by player 0 state |
-| `Effect_Draw` | 2121:P0 | view | site | water reflection by player 0 state |
+| `ActorTeamArwing_Draw` | 571:P0, 572:P0, 575:P0, 577:P0, 579:P0, 581:P0, 582:P0, 608:P0 | view | site | team Arwing look copies player 0 wing state and state |
+| `Object_SetShadowDL` | 738:P0 | view | site | player 0 state |
+| `Object_SetMatrix` | 965:P0 | view | site | billboard to player 0 camera |
+| `Actor_DrawAllRange` | 1288:P0, 1299:P0, 1335:P0 | view | site | all-range markers by player 0 state |
+| `Item_Draw` | 1600:CC | setup | site | gCamCount == 1 as "not versus" for all-range item marker |
+| `Object_SetSfxSourceToPos` | 1708:CC, 1713:P0, 1714:P0 | view | site | object sounds placed relative to player 0 camera (gCamCount != 1 skips: versus has no positional sound) |
+| `Object_UpdateSfxSource` | 1731:CC | view | site | gCamCount != 1 skips positional sound |
+| `Object_SetSfxSourceToView` | 1743:CC | view | site | gCamCount != 1 skips positional sound |
+| `Display_SetSecondLight` | 1845:P0 | view | site | player 0 state |
+| `Object_DrawAll` | 2036:P0, 2037:P0 | view | site | player 0 state |
+| `Object_Draw` | 2156:P0 | view | site | water reflection by player 0 state |
+| `Effect_Draw` | 2173:P0 | view | site | water reflection by player 0 state |
 
 ### `src/engine/fox_effect.c`
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `BonusText_Update` | 69:P0, 70:P0, 71:P0 | view | site | bonus text follows player 0 |
-| `Effect_Effect384_Draw` | 250:P0 | view | site | player 0 state |
-| `Effect_Effect393_Update` | 568:P0, 569:P0, 570:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
-| `Effect_Effect357_Setup` | 628:P0, 629:P0, 630:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
-| `Effect_Effect357_Update` | 724:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
-| `Effect_Effect357_Draw` | 751:P0 | view | site | player 0 state |
-| `Effect_Effect372_Setup1` | 1131:P0, 1132:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
-| `Effect_Effect347_Update` | 1402:PA | ok | read | func_effect_8007A774 tests the other co-op players too (#100); the argument only names player 0 |
-| `Effect_Effect362_Setup` | 1503:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
-| `Effect_Effect362_Update` | 1520:P0, 1521:P0, 1522:P0, 1524:P0 | view | site | faces player 0 camera |
-| `Effect_Effect360_Update` | 1556:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
-| `Effect_Effect343_Setup` | 1757:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
-| `Effect_Effect387_Update` | 1795:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
-| `Effect_Effect339_Update` | 2032:P0, 2045:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
-| `Effect_Effect374_Update` | 2278:P0, 2279:P0, 2280:P0, 2281:P0 | sim | site | tests player 0, CoopEffects_ColumnHit does the others (#100) |
-| `Effect_Effect374_Update` | 2282:PA | ok | read | Player_ApplyDamage for player 0; CoopEffects_ColumnHit right after it does the others (#100) |
-| `Effect_Effect345_Update` | 2355:CC | setup | site | gCamCount != 1 as versus flag |
-| `func_effect_8007FD84` | 2921:SH | ok | site | enemy effect hitting an actor writes CS_SHOT_ID |
-| `Effect_Effect353_354_Update` | 2945:P0, 2949:P0, 2950:P0, 2951:P0, 2952:P0, 2964:P0, 2968:P0, 2970:P0, 2972:P0, 2975:P0, 2977:P0 | sim | read | enemy projectile hits, deflects and knocks back player 0; CoopEffects_ShotHit does the others (#100); wingman and roll reach still read player 0 |
-| `Effect_Effect353_354_Update` | 2969:PA | ok | read | Player_ApplyDamage for player 0; CoopEffects_ShotHit right after it does the others (#100) |
-| `Effect_Effect376_Update` | 3048:PA | ok | read | func_effect_8007A774 tests the other co-op players too (#100); the argument only names player 0 |
-| `Effect_Effect398_Update` | 3091:P0, 3095:P0, 3096:P0, 3097:P0, 3098:P0, 3110:P0, 3114:P0, 3116:P0, 3118:P0, 3120:P0, 3122:P0 | sim | read | aimed at the nearest human (#193); hits and knocks back player 0, CoopEffects_ShotHit does the others (#100) |
-| `Effect_Effect398_Update` | 3115:PA, 3153:PA | ok | read | Player_ApplyDamage for player 0, CoopEffects_ShotHit after it does the others; func_effect_8007A774 tests them too (#100) |
-| `Effect_Effect395_Update` | 3680:P0, 3922:P0, 3927:P0, 3928:P0, 3929:P0 | sim | site | tests player 0, CoopEffects_BeamHit does the others (#100); the Gorgon beam turns to the Gorgon's kept target (#213) |
-| `Effect_Effect395_Update` | 3930:PA, 3957:PA | ok | site | beam: Player_ApplyDamage for player 0, CoopEffects_BeamHit just before it does the others; func_effect_8007A774 tests them too (#100) |
-| `Effect_Effect391_Update` | 4168:P0 | view | site | faces player 0 camera |
-| `func_effect_80083D2C` | 4230:P0, 4231:P0, 4232:P0 | sim | site | aims at player 0 |
-| `Effect_Effect399_Update` | 4269:P0, 4270:P0 | view | site | faces player 0 camera |
-| `Effect_Effect399_Update` | 4299:PA | ok | read | func_effect_8007A774 tests the other co-op players too (#100); the argument only names player 0 |
+| `BonusText_Update` | 70:P0, 71:P0, 72:P0 | view | site | bonus text follows player 0 |
+| `Effect_Effect384_Draw` | 251:P0 | view | site | player 0 state |
+| `Effect_Effect393_Update` | 569:P0, 570:P0, 571:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
+| `Effect_Effect357_Setup` | 629:P0, 630:P0, 631:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
+| `Effect_Effect357_Update` | 725:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
+| `Effect_Effect357_Draw` | 752:P0 | view | site | player 0 state |
+| `Effect_Effect372_Setup1` | 1132:P0, 1133:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
+| `Effect_Effect347_Update` | 1403:PA | ok | read | func_effect_8007A774 tests the other co-op players too (#100); the argument only names player 0 |
+| `Effect_Effect362_Setup` | 1504:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
+| `Effect_Effect362_Update` | 1521:P0, 1522:P0, 1523:P0, 1525:P0 | view | site | faces player 0 camera |
+| `Effect_Effect360_Update` | 1557:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
+| `Effect_Effect343_Setup` | 1758:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
+| `Effect_Effect387_Update` | 1796:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
+| `Effect_Effect339_Update` | 2033:P0, 2046:P0 | view | name | effect moves with or faces player 0 (velocity, camera), or keys on player 0 state |
+| `Effect_Effect374_Update` | 2279:P0, 2280:P0, 2281:P0, 2282:P0 | sim | site | tests player 0, CoopEffects_ColumnHit does the others (#100) |
+| `Effect_Effect374_Update` | 2283:PA | ok | read | Player_ApplyDamage for player 0; CoopEffects_ColumnHit right after it does the others (#100) |
+| `Effect_Effect345_Update` | 2356:CC | setup | site | gCamCount != 1 as versus flag |
+| `func_effect_8007FD84` | 2991:SH | ok | site | enemy effect hitting an actor writes CS_SHOT_ID |
+| `Effect_Effect353_354_Update` | 3015:P0, 3019:P0, 3020:P0, 3021:P0, 3022:P0, 3034:P0, 3038:P0, 3040:P0, 3042:P0, 3045:P0, 3047:P0 | sim | read | enemy projectile hits, deflects and knocks back player 0; CoopEffects_ShotHit does the others (#100); wingman and roll reach still read player 0 |
+| `Effect_Effect353_354_Update` | 3039:PA | ok | read | Player_ApplyDamage for player 0; CoopEffects_ShotHit right after it does the others (#100) |
+| `Effect_Effect376_Update` | 3118:PA | ok | read | func_effect_8007A774 tests the other co-op players too (#100); the argument only names player 0 |
+| `Effect_Effect398_Update` | 3161:P0, 3165:P0, 3166:P0, 3167:P0, 3168:P0, 3180:P0, 3184:P0, 3186:P0, 3188:P0, 3190:P0, 3192:P0 | sim | read | aimed at the nearest human (#193); hits and knocks back player 0, CoopEffects_ShotHit does the others (#100) |
+| `Effect_Effect398_Update` | 3185:PA, 3223:PA | ok | read | Player_ApplyDamage for player 0, CoopEffects_ShotHit after it does the others; func_effect_8007A774 tests them too (#100) |
+| `Effect_Effect395_Update` | 3750:P0, 3992:P0, 3997:P0, 3998:P0, 3999:P0 | sim | site | tests player 0, CoopEffects_BeamHit does the others (#100); the Gorgon beam turns to the Gorgon's kept target (#213) |
+| `Effect_Effect395_Update` | 4000:PA, 4027:PA | ok | site | beam: Player_ApplyDamage for player 0, CoopEffects_BeamHit just before it does the others; func_effect_8007A774 tests them too (#100) |
+| `Effect_Effect391_Update` | 4238:P0 | view | site | faces player 0 camera |
+| `func_effect_80083D2C` | 4300:P0, 4301:P0, 4302:P0 | sim | site | aims at player 0 |
+| `Effect_Effect399_Update` | 4339:P0, 4340:P0 | view | site | faces player 0 camera |
+| `Effect_Effect399_Update` | 4369:PA | ok | read | func_effect_8007A774 tests the other co-op players too (#100); the argument only names player 0 |
 
 ### `src/engine/fox_enmy.c`
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `func_enmy_80060FE4` | 110:P0 | flow | site | player 0 intro state |
-| `func_enmy_80061148` | 138:P0 | flow | site | player 0 level complete |
-| `func_enmy_80061A4C` | 327:P0, 328:P0 | sim | site | target point around player 0 |
-| `func_enmy_80061B68` | 348:P0, 351:P0 | sim | site | target point around player 0 |
-| `Object_Load` | 447:P0, 448:P0 | sim | site | level objects spawn relative to player 0 path position |
-| `Object_LoadLevelObjects` | 600:P0, 603:P0, 640:P0, 641:P0 | sim | site | spawning on path splits follows player 0 path change |
-| `Object_Init` | 1232:P0 | sim | site | init depends on player 0 z |
-| `ActorMissileSeek_Update` | 1655:SH | ok | site | enemy missile on a wingman writes DMG_SRC_2, which since #86 only enemies do in co-op |
-| `ActorMissileSeek_Update` | 1696:P0, 1720:P0 | sim | site | seeks the nearest human (CoopAim_Nearest, #193); player 0's camera and level end remove it |
-| `Actor_Despawn` | 1767:SH, 1768:SH, 1772:SH, 1774:SH | flow | read | a kill by any human (CoopScore_HumanKill) adds to gHitCount, the hit-count drop and Star Wolf hits, DMG_SRC_2 and computer wingmen do not (decision 0008 4b, #210); the score branch is versus only |
-| `SceneryRotateTowardsCamera` | 2028:P0 | view | site | billboard to player 0 camera |
-| `Item_CheckBounds` | 2039:P0, 2045:P0, 2048:P0, 2049:P0, 2051:P0, 2052:P0 | sim | site | items kept inside player 0 path bounds; the team shares the path, by design (decision 0008 2a, #210) |
-| `ItemLasers_Update` | 2314:P0, 2315:P0 | sim | site | laser item checks player 0 wings |
-| `ItemSupplyRing_Update` | 2381:P0 | view | site | player 0 alternate (cockpit) view (#30); the gold ring count is the team's by design, the sixth ring's life goes to the pool since #210 |
-| `ItemMeteoWarp_Update` | 2458:P0, 2461:P0, 2466:P0, 2467:P0 | flow | site | warp ring sends player 0 into the warp zone: any human earns it, player 0 alone changes state, the others are parked (decision 0008, #210) |
-| `ItemCheckpoint_Update` | 2490:P0 | view | site | player 0 alternate (cockpit) view (#30); the checkpoint is level flow on the team's path (decision 0008, #210) |
-| `ItemPathChange_Update` | 2537:P0, 2540:P0, 2541:P0, 2544:P0, 2545:P0, 2548:P0, 2555:P0, 2558:P0, 2561:P0, 2569:P0, 2570:P0, 2574:P0, 2575:P0, 2576:P0, 2578:P0, 2579:P0, 2584:P0, 2585:P0, 2589:P0, 2590:P0, 2594:P0, 2595:P0, 2596:P0, 2598:P0, 2599:P0, 2604:P0, 2605:P0, 2609:P0, 2610:P0 | flow | read | path split and level end gate: changes player 0 path, state and flags |
-| `Sprite_UpdateDoodad` | 2619:P0 | view | site | billboard to player 0 camera |
-| `Actor_Move` | 2709:P0, 2713:P0, 2714:P0, 2715:P0, 2716:P0 | sim | read | actors are killed (Object_Kill) when outside player 0 camera and path bounds |
-| `Boss_Move` | 2753:P0, 2754:P0 | sim | site | bosses culled by player 0 camera |
-| `Scenery_Move` | 2760:P0, 2766:P0, 2773:P0, 2776:P0 | sim | site | scenery culled by player 0 camera |
-| `Sprite_Move` | 2793:P0, 2803:P0 | sim | site | sprites culled by player 0 camera |
-| `Effect_Move` | 2817:P0, 2819:P0, 2820:P0 | sim | read | effects killed (Object_Kill) outside player 0 camera range |
-| `Item_Move` | 2828:P0 | sim | site | items culled by player 0 camera |
-| `Actor_Update` | 2859:CC | ok | read | versus branch, loops all players |
-| `Actor_Update` | 2870:MC, 2871:MC | ok | read | campaign lock-on release with co-op off; in co-op CoopPlayers_ReleaseLockOns runs each player's down on its own A (WP-14) |
-| `TexturedLine_Update` | 3108:P0, 3125:P0, 3127:P0 | sim | read | tests player 0, CoopHits_TexturedLine does the others (#136) |
-| `Object_Update` | 3169:P0, 3170:P0, 3171:P0, 3175:P0 | flow | site | objects update and load only in certain player 0 states |
+| `func_enmy_80060FE4` | 111:P0 | flow | site | player 0 intro state |
+| `func_enmy_80061148` | 139:P0 | flow | site | player 0 level complete |
+| `func_enmy_80061A4C` | 328:P0, 329:P0 | sim | site | target point around player 0 |
+| `func_enmy_80061B68` | 349:P0, 352:P0 | sim | site | target point around player 0 |
+| `Object_Load` | 448:P0, 449:P0 | sim | site | level objects spawn relative to player 0 path position |
+| `Object_LoadLevelObjects` | 601:P0, 604:P0, 641:P0, 642:P0 | sim | site | spawning on path splits follows player 0 path change |
+| `Object_Init` | 1261:P0 | sim | site | init depends on player 0 z |
+| `ActorMissileSeek_Update` | 1706:SH | ok | site | enemy missile on a wingman writes DMG_SRC_2, which since #86 only enemies do in co-op |
+| `ActorMissileSeek_Update` | 1747:P0, 1771:P0 | sim | site | seeks the nearest human (CoopAim_Nearest, #193); player 0's camera and level end remove it |
+| `Actor_Despawn` | 1818:SH, 1819:SH, 1823:SH, 1825:SH | flow | read | a kill by any human (CoopScore_HumanKill) adds to gHitCount, the hit-count drop and Star Wolf hits, DMG_SRC_2 and computer wingmen do not (decision 0008 4b, #210); the score branch is versus only |
+| `SceneryRotateTowardsCamera` | 2079:P0 | view | site | billboard to player 0 camera |
+| `Item_CheckBounds` | 2090:P0, 2096:P0, 2099:P0, 2100:P0, 2102:P0, 2103:P0 | sim | site | items kept inside player 0 path bounds; the team shares the path, by design (decision 0008 2a, #210) |
+| `ItemLasers_Update` | 2365:P0, 2366:P0 | sim | site | laser item checks player 0 wings |
+| `ItemSupplyRing_Update` | 2432:P0 | view | site | player 0 alternate (cockpit) view (#30); the gold ring count is the team's by design, the sixth ring's life goes to the pool since #210 |
+| `ItemMeteoWarp_Update` | 2509:P0, 2512:P0, 2517:P0, 2518:P0 | flow | site | warp ring sends player 0 into the warp zone: any human earns it, player 0 alone changes state, the others are parked (decision 0008, #210) |
+| `ItemCheckpoint_Update` | 2541:P0 | view | site | player 0 alternate (cockpit) view (#30); the checkpoint is level flow on the team's path (decision 0008, #210) |
+| `ItemPathChange_Update` | 2588:P0, 2591:P0, 2592:P0, 2595:P0, 2596:P0, 2599:P0, 2606:P0, 2609:P0, 2612:P0, 2620:P0, 2621:P0, 2625:P0, 2626:P0, 2627:P0, 2629:P0, 2630:P0, 2635:P0, 2636:P0, 2640:P0, 2641:P0, 2645:P0, 2646:P0, 2647:P0, 2649:P0, 2650:P0, 2655:P0, 2656:P0, 2660:P0, 2661:P0 | flow | read | path split and level end gate: changes player 0 path, state and flags |
+| `Sprite_UpdateDoodad` | 2670:P0 | view | site | billboard to player 0 camera |
+| `Actor_Move` | 2760:P0, 2764:P0, 2765:P0, 2766:P0, 2767:P0 | sim | read | actors are killed (Object_Kill) when outside player 0 camera and path bounds |
+| `Boss_Move` | 2804:P0, 2805:P0 | sim | site | bosses culled by player 0 camera |
+| `Scenery_Move` | 2811:P0, 2817:P0, 2824:P0, 2827:P0 | sim | site | scenery culled by player 0 camera |
+| `Sprite_Move` | 2844:P0, 2854:P0 | sim | site | sprites culled by player 0 camera |
+| `Effect_Move` | 2868:P0, 2870:P0, 2871:P0 | sim | read | effects killed (Object_Kill) outside player 0 camera range |
+| `Item_Move` | 2879:P0 | sim | site | items culled by player 0 camera |
+| `Actor_Update` | 2910:CC | ok | read | versus branch, loops all players |
+| `Actor_Update` | 2921:MC, 2922:MC | ok | read | campaign lock-on release with co-op off; in co-op CoopPlayers_ReleaseLockOns runs each player's down on its own A (WP-14) |
+| `TexturedLine_Update` | 3159:P0, 3176:P0, 3178:P0 | sim | read | tests player 0, CoopHits_TexturedLine does the others (#136) |
+| `Object_Update` | 3220:P0, 3221:P0, 3222:P0, 3226:P0 | flow | site | objects update and load only in certain player 0 states |
 
 ### `src/engine/fox_enmy2.c`
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `MeteoBall_IsCloseToPlayer` | 132:P0 | sim | site | distance to player 0 |
-| `MeteoBall_Update` | 147:P0, 149:P0, 150:P0 | view | site | faces player 0 camera |
-| `CoMoleMissile_Update` | 442:P0 | sim | site | distance to player 0 |
-| `ActorDebris_Update` | 562:P0, 563:P0 | sim | site | debris placed relative to player 0 |
-| `func_enmy2_8006D0F4` | 894:P0 | sim | site | scenery search ahead of player 0 |
-| `ActorEvent_ProcessScript` | 1202:P0, 1262:P0, 1352:P0, 1361:P0 | sim | site | event scripts check player 0 state and position; radio only when player 0 active |
-| `ActorEvent_ProcessScript` | 1409:SH | ok | site | script damage writes DMG_SRC_100 |
-| `<file scope>` | 1740:SH, 1752:SH | ok | site | NPC shot setup: writes NPC ids |
-| `ActorEvent_ProcessActions` | 1866:P0, 1880:P0, 1931:P0, 1939:P0, 1946:P0, 1947:P0, 1948:P0, 1949:P0, 1952:P0, 1953:P0, 2012:P0 | sim | read | event actors aim at player 0 (temporarily jitters player 0 position to aim off) |
-| `ActorEvent_800701E0` | 2289:SH | flow | site | on-rails wingman line only for player 0's hit; WP-17 (#15) |
-| `ActorEvent_ProcessTriggers` | 2399:P0, 2459:P0, 2465:P0, 2471:P0, 2477:P0, 2483:P0, 2489:P0, 2495:P0, 2501:P0, 2507:P0, 2513:P0, 2519:P0, 2525:P0, 2531:P0, 2537:P0, 2543:P0, 2549:P0, 2555:P0, 2561:P0, 2567:P0, 2573:P0, 2579:P0, 2585:P0, 2591:P0, 2597:P0, 2603:P0, 2609:P0 | sim | read | event conditions read player 0 position, shields and speed; the laser levels read every active player since #201, the broken wing since #210 |
-| `ActorEvent_ProcessTriggers` | 2727:MC | input | site | C-right condition read from gMainController |
-| `ActorEvent_800720E8` | 2953:SH, 2954:SH | ok | site | tests NPC ids only (Bill) |
-| `ActorEvent_80072474` | 3045:P0 | sim | site | angle to player 0 |
-| `ActorEvent_Update` | 3077:P0, 3098:P0, 3161:P0, 3162:P0, 3163:P0, 3165:P0, 3166:P0, 3167:P0, 3225:P0, 3226:P0, 3227:P0, 3229:P0, 3230:P0, 3231:P0, 3494:P0 | sim | site | event actors aim at player 0 and set player 0 damage type; killed on player 0 level complete |
+| `MeteoBall_IsCloseToPlayer` | 133:P0 | sim | site | distance to player 0 |
+| `MeteoBall_Update` | 148:P0, 150:P0, 151:P0 | view | site | faces player 0 camera |
+| `CoMoleMissile_Update` | 443:P0 | sim | site | distance to player 0 |
+| `ActorDebris_Update` | 563:P0, 564:P0 | sim | site | debris placed relative to player 0 |
+| `func_enmy2_8006D0F4` | 895:P0 | sim | site | scenery search ahead of player 0 |
+| `ActorEvent_ProcessScript` | 1203:P0, 1263:P0, 1353:P0, 1362:P0 | sim | site | event scripts check player 0 state and position; radio only when player 0 active |
+| `ActorEvent_ProcessScript` | 1410:SH | ok | site | script damage writes DMG_SRC_100 |
+| `<file scope>` | 1741:SH, 1753:SH | ok | site | NPC shot setup: writes NPC ids |
+| `ActorEvent_ProcessActions` | 1867:P0, 1881:P0, 1932:P0, 1940:P0, 1947:P0, 1948:P0, 1949:P0, 1950:P0, 1953:P0, 1954:P0, 2013:P0 | sim | read | event actors aim at player 0 (temporarily jitters player 0 position to aim off) |
+| `ActorEvent_800701E0` | 2290:SH | flow | site | on-rails wingman line only for player 0's hit; WP-17 (#15) |
+| `ActorEvent_ProcessTriggers` | 2400:P0, 2460:P0, 2466:P0, 2472:P0, 2478:P0, 2484:P0, 2490:P0, 2496:P0, 2502:P0, 2508:P0, 2514:P0, 2520:P0, 2526:P0, 2532:P0, 2538:P0, 2544:P0, 2550:P0, 2556:P0, 2562:P0, 2568:P0, 2574:P0, 2580:P0, 2586:P0, 2592:P0, 2598:P0, 2604:P0, 2610:P0 | sim | read | event conditions read player 0 position, shields and speed; the laser levels read every active player since #201, the broken wing since #210 |
+| `ActorEvent_ProcessTriggers` | 2728:MC | input | site | C-right condition read from gMainController |
+| `ActorEvent_800720E8` | 2954:SH, 2955:SH | ok | site | tests NPC ids only (Bill) |
+| `ActorEvent_80072474` | 3046:P0 | sim | site | angle to player 0 |
+| `ActorEvent_Update` | 3078:P0, 3099:P0, 3162:P0, 3163:P0, 3164:P0, 3166:P0, 3167:P0, 3168:P0, 3226:P0, 3227:P0, 3228:P0, 3230:P0, 3231:P0, 3232:P0, 3495:P0 | sim | site | event actors aim at player 0 and set player 0 damage type; killed on player 0 level complete |
 
 ### `src/engine/fox_game.c`
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Game_Update` | 370:CC, 426:CC, 527:CC, 528:CC, 533:CC, 534:CC, 536:CC, 538:CC, 569:CC, 589:CC | setup | site | viewports from gCamCount (1, 2, 4); GSTATE_INIT resets to 1; player loop for draw |
+| `Game_Update` | 422:CC, 478:CC, 648:CC, 649:CC, 654:CC, 655:CC, 657:CC, 659:CC, 690:CC, 712:CC | setup | site | viewports from gCamCount (1, 2, 4); GSTATE_INIT resets to 1; player loop for draw |
 
 ### `src/engine/fox_hud.c`
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `HUD_TeamDownWrench_Draw` | 200:P0 | view | site | player 0 state |
-| `HUD_TeamShields_Draw` | 520:P0 | view | site | player 0 state |
-| `HUD_PauseScreen_Update` | 1491:P0, 1501:P0, 1613:P0, 1615:P0 | flow | site | pause menu retry and quit set player 0 state only |
-| `HUD_RadarMark_Arwing_Draw` | 1803:CC | setup | site | gCamCount != 1 as versus flag |
-| `HUD_RadarMark_Draw` | 1890:CC | setup | site | gCamCount != 1 as versus flag |
-| `HUD_RadarWindow_Draw` | 1970:CC | setup | site | gCamCount != 1 as versus flag |
-| `HUD_RadarMarks_Setup` | 1997:CC | setup | site | loops players for radar marks |
-| `HUD_PlayerShieldGauge_Update` | 2457:P0 | sim | site | gold ring heal goes to player 0; the gauge shows the local player (#30) |
-| `HUD_RadioDamage_Type` | 2589:P0 | view | site | player 0 radio damage |
-| `HUD_Draw` | 3825:CC | setup | site | gCamCount != 1 draws the versus HUD |
-| `FoBase_ExplodeCs` | 3897:P0 | flow | site | Fortuna base explosion cutscene on player 0 |
-| `ActorTeamBoss_SlippyEscapeFromTiBoss` | 4101:P0, 4103:P0, 4104:P0, 4105:P0, 4113:P0, 4115:P0 | sim | site | wingman AI flies relative to player 0 |
-| `ActorTeamBoss_FlyAlongPlayer` | 4250:P0, 4252:P0, 4253:P0, 4254:P0, 4257:P0 | sim | site | wingmen fly alongside player 0 |
-| `ActorTeamBoss_SetAction` | 4334:P0 | flow | site | player 0 level complete |
-| `ActorTeamBoss_HandleDamage` | 4563:SH, 4577:SH, 4591:SH | flow | read | friendly lines only for player 0's hit, WP-17 (#15); the enemy line is enemies only since #86, so players 1 and up get no line |
-| `ActorTeamBoss_DmgEffect` | 4621:P0 | flow | site | player 0 level complete |
-| `ActorTeamBoss_UTurn` | 4805:P0 | sim | site | player 0 path height |
-| `ActorTeamBoss_Update` | 4918:P0, 4925:P0 | flow | site | player 0 level complete |
-| `Aquas_CsIntroActors_Update` | 4960:P0 | flow | site | Aquas intro on player 0 |
-| `Aquas_Effect363_Update` | 5503:P0 | view | site | bubbles around player 0 |
-| `Aquas_Effect363_Draw` | 5560:P0 | view | site | player 0 intro state |
-| `Venom1_LevelStart2` | 6178:P0 | flow | site | level start sets player 0 speed |
+| `HUD_TeamDownWrench_Draw` | 219:P0 | view | site | player 0 state |
+| `HUD_TeamShields_DrawTint` | 548:P0 | view | site | the OK/DOWN tag goes by player 0's state; the gauge value and tint come from the caller |
+| `HUD_PauseScreen_Update` | 1613:P0, 1623:P0, 1735:P0, 1737:P0 | flow | site | pause menu retry and quit set player 0 state only |
+| `HUD_RadarMark_Arwing_Draw` | 1925:CC | setup | site | gCamCount != 1 as versus flag |
+| `HUD_RadarMark_Draw` | 2012:CC | setup | site | gCamCount != 1 as versus flag |
+| `HUD_RadarWindow_Draw` | 2092:CC | setup | site | gCamCount != 1 as versus flag |
+| `HUD_RadarMarks_Setup` | 2119:CC | setup | site | loops players for radar marks |
+| `HUD_PlayerShieldGauge_Update` | 2610:P0 | sim | site | gold ring heal goes to player 0; the gauge shows the local player (#30) |
+| `HUD_RadioDamage_Type` | 2742:P0 | view | site | player 0 radio damage |
+| `HUD_Draw` | 4018:CC | setup | site | gCamCount != 1 draws the versus HUD |
+| `FoBase_ExplodeCs` | 4090:P0 | flow | site | Fortuna base explosion cutscene on player 0 |
+| `ActorTeamBoss_SlippyEscapeFromTiBoss` | 4294:P0, 4296:P0, 4297:P0, 4298:P0, 4306:P0, 4308:P0 | sim | site | wingman AI flies relative to player 0 |
+| `ActorTeamBoss_FlyAlongPlayer` | 4443:P0, 4445:P0, 4446:P0, 4447:P0, 4450:P0 | sim | site | wingmen fly alongside player 0 |
+| `ActorTeamBoss_SetAction` | 4527:P0 | flow | site | player 0 level complete |
+| `ActorTeamBoss_HandleDamage` | 4756:SH, 4770:SH, 4784:SH | flow | read | friendly lines only for player 0's hit, WP-17 (#15); the enemy line is enemies only since #86, so players 1 and up get no line |
+| `ActorTeamBoss_DmgEffect` | 4814:P0 | flow | site | player 0 level complete |
+| `ActorTeamBoss_UTurn` | 4998:P0 | sim | site | player 0 path height |
+| `ActorTeamBoss_Update` | 5111:P0, 5118:P0 | flow | site | player 0 level complete |
+| `Aquas_CsIntroActors_Update` | 5153:P0 | flow | site | Aquas intro on player 0 |
+| `Aquas_Effect363_Update` | 5696:P0 | view | site | bubbles around player 0 |
+| `Aquas_Effect363_Draw` | 5753:P0 | view | site | player 0 intro state |
+| `Venom1_LevelStart2` | 6371:P0 | flow | site | level start sets player 0 speed |
 
 ### `src/engine/fox_play.c`
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Play_InitEnvironment` | 586:P0 | view | site | kills a sound on player 0 source |
-| `Player_CollisionCheck` | 1841:CC, 2266:CC | setup | site | gCamCount != 1 and == 4 mean versus (mercy rules, player-vs-player hits); a co-op gCamCount of 2 would turn half of this on |
-| `Player_CollisionCheck` | 2180:P0 | view | site | warp ring sound played on player 0 source |
-| `Player_CollisionCheck` | 2194:SH | ok | site | dmgSource through CoopPlayers_DmgSource since #86 |
-| `Player_FloorCheck` | 2401:CC, 2416:CC | setup | site | gCamCount == 1 / != 1 as versus flag |
-| `Play_Init` | 2932:CC, 2935:CC | setup | read | sets gCamCount 1 (4 in versus), then CoopPlayers_LevelInit; since WP-10 CoopPlayers_Count() sizes the player allocation, the clear (Player_InitializeAll) and the init loop |
-| `Play_Init` | 2954:PA | setup | read | MEM_ARRAY_ALLOCATE(gPlayer, CoopPlayers_Count()): allocates every player, nothing to do |
-| `Player_SetupArwingShot` | 3095:SH | ok | site | writes player->num |
-| `Player_SetupTankShot` | 3145:SH | ok | site | writes player->num |
-| `Player_SetupOnFootShot` | 3295:SH | ok | site | writes player->num |
-| `Player_CanLockOn` | 3323:CC | setup | site | loops gCamCount players |
-| `Player_UpdateLockOn` | 3436:CC | setup | site | loops gCamCount players |
-| `Player_CheckBounds360` | 3702:CC | setup | read | gCamCount != 1 as versus flag: wraps the arena at 12000 |
-| `Player_Setup` | 4944:CC | setup | site | gCamCount == gPlayerNum + 1: HUD and hit counters reset only when the last player is set up |
-| `Player_UpdateTankJets` | 5485:CC, 5489:CC | setup | site | gCamCount == 1 as "not versus" for jet effects |
-| `Player_UpdateEffects` | 5531:CC | setup | site | loops gCamCount players |
-| `Player_Update` | 5912:MC, 5913:MC, 5914:MC | ok | read | with co-op off; in co-op CoopPlayers_SelectInput points at the player's own slot right after (WP-14) |
-| `Player_Update` | 6150:CC | setup | site | gCamCount == 4: down in versus goes to VS_STANDBY, else fade out and restart level |
-| `Player_Update` | 6160:P0, 6230:P0 | flow | site | death restart resets gPlayer[0].zPath and path progress; boost check reads player 0 state for every player |
-| `Camera_SetStarfieldPos` | 6659:P0, 6671:P0 | view | site | starfield from player 0 camera |
-| `Camera_SetupLights` | 6754:P0 | view | site | lights depend on player 0 state |
-| `Play_UpdateLevel` | 6884:P0, 6885:P0, 6886:P0, 6887:P0, 6888:P0, 6901:P0, 6902:P0, 6917:P0, 6926:P0, 6927:P0, 6952:P0, 6957:P0, 6960:P0, 6963:P0, 6966:P0, 6969:P0, 6972:P0, 6982:P0, 6984:P0, 6986:P0, 6987:P0, 6989:P0, 6990:P0, 6992:P0, 6999:P0, 7003:P0, 7005:P0, 7011:P0, 7021:P0, 7027:P0, 7028:P0 | flow | site | per-level triggers on player 0: level complete, warp zone, Solar heat damage to player 0 only, Venom 2 / Aquas checks |
-| `Play_UpdateLevel` | 6889:PA | flow | site | Camera_Update360 for player 0 as Venom 2 ends: level complete is one player's (WP-16) |
-| `Play_Main` | 7182:P0, 7183:P0, 7185:P0, 7186:P0, 7187:P0, 7223:P0, 7256:P0, 7257:P0 | flow | site | all-range z setup for player 0 only |
-| `Play_Main` | 7235:CC | setup | site | intro skip resets gCamCount to 1; its sound cleanup loop is on CoopPlayers_Count() since WP-10 |
-| `Play_Main` | 7256:MC | input | site | R while paused (toggles gShowReticles[0], no radio here) is read from gMainController only; Start (intro skip, pause, unpause) goes through CoopPlayers_PausePressed, any player in co-op (#20, #191); versus reads R per controller |
+| `Play_InitEnvironment` | 592:P0 | view | site | kills a sound on player 0 source |
+| `Player_CollisionCheck` | 1848:CC, 2273:CC | setup | site | gCamCount != 1 and == 4 mean versus (mercy rules, player-vs-player hits); a co-op gCamCount of 2 would turn half of this on |
+| `Player_CollisionCheck` | 2187:P0 | view | site | warp ring sound played on player 0 source |
+| `Player_CollisionCheck` | 2201:SH | ok | site | dmgSource through CoopPlayers_DmgSource since #86 |
+| `Player_FloorCheck` | 2408:CC, 2423:CC | setup | site | gCamCount == 1 / != 1 as versus flag |
+| `Play_Init` | 2939:CC, 2942:CC | setup | read | sets gCamCount 1 (4 in versus), then CoopPlayers_LevelInit; since WP-10 CoopPlayers_Count() sizes the player allocation, the clear (Player_InitializeAll) and the init loop |
+| `Play_Init` | 2961:PA | setup | read | MEM_ARRAY_ALLOCATE(gPlayer, CoopPlayers_Count()): allocates every player, nothing to do |
+| `Player_SetupArwingShot` | 3103:SH | ok | site | writes player->num |
+| `Player_SetupTankShot` | 3153:SH | ok | site | writes player->num |
+| `Player_SetupOnFootShot` | 3303:SH | ok | site | writes player->num |
+| `Player_CanLockOn` | 3331:CC | setup | site | loops gCamCount players |
+| `Player_UpdateLockOn` | 3444:CC | setup | site | loops gCamCount players |
+| `Player_CheckBounds360` | 3712:CC | setup | read | gCamCount != 1 as versus flag: wraps the arena at 12000 |
+| `Player_Setup` | 4954:CC | setup | site | gCamCount == gPlayerNum + 1: HUD and hit counters reset only when the last player is set up |
+| `Player_UpdateTankJets` | 5495:CC, 5499:CC | setup | site | gCamCount == 1 as "not versus" for jet effects |
+| `Player_UpdateEffects` | 5541:CC | setup | site | loops gCamCount players |
+| `Player_Update` | 5922:MC, 5923:MC, 5924:MC | ok | read | with co-op off; in co-op CoopPlayers_SelectInput points at the player's own slot right after (WP-14) |
+| `Player_Update` | 6160:CC | setup | site | gCamCount == 4: down in versus goes to VS_STANDBY, else fade out and restart level |
+| `Player_Update` | 6170:P0, 6244:P0 | flow | site | death restart resets gPlayer[0].zPath and path progress; boost check reads player 0 state for every player |
+| `Camera_SetStarfieldPos` | 6673:P0, 6685:P0 | view | site | starfield from player 0 camera |
+| `Camera_SetupLights` | 6768:P0 | view | site | lights depend on player 0 state |
+| `Play_UpdateLevel` | 6898:P0, 6899:P0, 6900:P0, 6901:P0, 6902:P0, 6915:P0, 6916:P0, 6931:P0, 6940:P0, 6941:P0, 6966:P0, 6971:P0, 6974:P0, 6977:P0, 6980:P0, 6983:P0, 6986:P0, 6996:P0, 6998:P0, 7000:P0, 7001:P0, 7003:P0, 7004:P0, 7006:P0, 7013:P0, 7017:P0, 7019:P0, 7025:P0, 7035:P0, 7041:P0, 7042:P0 | flow | site | per-level triggers on player 0: level complete, warp zone, Solar heat damage to player 0 only, Venom 2 / Aquas checks |
+| `Play_UpdateLevel` | 6903:PA | flow | site | Camera_Update360 for player 0 as Venom 2 ends: level complete is one player's (WP-16) |
+| `Play_Main` | 7196:P0, 7197:P0, 7199:P0, 7200:P0, 7201:P0, 7237:P0, 7270:P0, 7271:P0 | flow | site | all-range z setup for player 0 only |
+| `Play_Main` | 7249:CC | setup | site | intro skip resets gCamCount to 1; its sound cleanup loop is on CoopPlayers_Count() since WP-10 |
+| `Play_Main` | 7270:MC | input | site | R while paused (toggles gShowReticles[0], no radio here) is read from gMainController only; Start (intro skip, pause, unpause) goes through CoopPlayers_PausePressed, any player in co-op (#20, #191); versus reads R per controller |
 
 ### `src/engine/fox_radio.c`
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Radio_Draw` | 562:CC | setup | site | no radio when gCamCount != 1 |
-| `Radio_Draw` | 801:P0 | view | site | radio shown only while player 0 is active |
-| `func_radio_800BC040` | 849:CC | setup | site | no radio when gCamCount != 1 |
+| `Radio_Draw` | 669:CC | setup | site | no radio when gCamCount != 1 |
+| `Radio_Draw` | 909:P0 | view | site | radio shown only while player 0 is active |
+| `func_radio_800BC040` | 967:CC | setup | site | no radio when gCamCount != 1 |
 
 ### `src/engine/fox_tank.c`
 
@@ -349,8 +349,8 @@ Basis per site: read 405, site 849, name 436.
 |---|---|---|---|---|
 | `func_tank_800438E0` | 132:P0, 133:P0 | view | site | tank dust effect velocity from player 0 |
 | `func_tank_80045678` | 689:CC, 695:CC | setup | site | gCamCount == 1 as "not versus" for tank effects |
-| `func_tank_80047FBC` | 1320:P0 | flow | site | skips while player 0 is in level complete |
-| `func_tank_800481F4` | 1426:SH | ok | site | dmgSource through CoopPlayers_DmgSource since #86 |
+| `func_tank_80047FBC` | 1322:P0 | flow | site | skips while player 0 is in level complete |
+| `func_tank_800481F4` | 1428:SH | ok | site | dmgSource through CoopPlayers_DmgSource since #86 |
 
 ### `src/engine/fox_versus.c`
 
@@ -363,27 +363,27 @@ Basis per site: read 405, site 849, name 436.
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Ending_801926D4` | 1125:P0 | ok | site | ending copies player 0 Arwing look |
+| `Ending_801926D4` | 1127:P0 | ok | site | ending copies player 0 Arwing look |
 
 ### `src/overlays/ovl_i1/fox_co.c`
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Corneria_Granga_Init` | 109:P0, 110:P0, 111:P0 | sim | site | boss; sets player 0 to START_360 (switch to all-range) |
-| `Corneria_CoGranga_HandleDamage` | 194:P0, 195:P0, 196:P0, 197:P0, 199:P0, 200:P0, 202:P0, 203:P0, 205:P0 | sim | site | boss; on death sets player 0 state for the level end |
-| `Corneria_CoGranga_Attack` | 458:P0, 459:P0, 460:P0, 462:P0, 463:P0, 464:P0, 465:P0, 471:P0, 472:P0, 473:P0 | sim | read | the plasma spread is around the human Effect_EnemyLaser aims at, the nearest, by moving player 0 and the other humans to the spread point (CoopAim_PointShot, #281); upstream's own lines again but for the pick |
-| `Corneria_CoGranga_1UpCheck` | 558:P0, 564:P0, 565:P0, 566:P0, 593:P0, 607:P0, 608:P0, 609:P0 | flow | read | the 1-up for a loop under the Granga: player 0's hit timer, place and loop, the item in front of player 0; a trigger, left on player 0 (#220) |
-| `Corneria_CoGranga_Update` | 641:P0, 689:P0, 691:P0 | flow | read | walks at, turns its guns to and stops on a somersault of its kept target (#220, aim.h); left: the fight waits for player 0's cut to all-range, the HUD arrow flags on player 0 |
-| `Corneria_CoGarudaDestroy_Update` | 1558:P0, 1559:P0, 1560:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Corneria_CoCarrier_Init` | 1689:P0, 1691:P0, 1698:P0 | flow | read | starts 2000 ahead of player 0 on the path (#220) |
-| `Corneria_CoCarrier_Update` | 1815:P0, 1863:P0, 1935:P0, 1954:P0, 2086:P0, 2115:P0, 2218:P0 | flow | read | its z keeps to the path (player 0's camera on rails), its beams and missiles aim at the nearest human (#193); left: the beam's start by z, player 0's shadow, level complete (#220) |
-| `Corneria_CoCarrier_Update` | 2219:PA | flow | site | Boss_CompleteLevel for player 0: level complete is one player's (WP-16) |
-| `Corneria_SpawnTerrainBumps` | 2806:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Corneria_SetupClouds` | 2826:P0, 2827:P0 | view | name | clouds around player 0 camera |
-| `Corneria_SpawnClouds` | 2845:P0 | view | name | clouds around player 0 camera |
-| `Corneria_CsTeamSetup` | 2865:P0, 2866:P0, 2867:P0, 2869:P0, 2870:P0, 2871:P0 | flow | name | team cutscene around player 0 |
-| `Corneria_LevelStart` | 2976:P0, 3009:P0 | flow | site | intro on player 0 |
-| `Corneria_CsLevelComplete1_TeamSetup` | 3421:P0 | flow | name | level complete cutscene |
+| `Corneria_Granga_Init` | 110:P0, 111:P0, 112:P0 | sim | site | boss; sets player 0 to START_360 (switch to all-range) |
+| `Corneria_CoGranga_HandleDamage` | 195:P0, 196:P0, 197:P0, 198:P0, 200:P0, 201:P0, 203:P0, 204:P0, 206:P0 | sim | site | boss; on death sets player 0 state for the level end |
+| `Corneria_CoGranga_Attack` | 459:P0, 460:P0, 461:P0, 463:P0, 464:P0, 465:P0, 466:P0, 472:P0, 473:P0, 474:P0 | sim | read | the plasma spread is around the human Effect_EnemyLaser aims at, the nearest, by moving player 0 and the other humans to the spread point (CoopAim_PointShot, #281); upstream's own lines again but for the pick |
+| `Corneria_CoGranga_1UpCheck` | 559:P0, 565:P0, 566:P0, 567:P0, 594:P0, 608:P0, 609:P0, 610:P0 | flow | read | the 1-up for a loop under the Granga: player 0's hit timer, place and loop, the item in front of player 0; a trigger, left on player 0 (#220) |
+| `Corneria_CoGranga_Update` | 642:P0, 690:P0, 692:P0 | flow | read | walks at, turns its guns to and stops on a somersault of its kept target (#220, aim.h); left: the fight waits for player 0's cut to all-range, the HUD arrow flags on player 0 |
+| `Corneria_CoGarudaDestroy_Update` | 1559:P0, 1560:P0, 1561:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Corneria_CoCarrier_Init` | 1690:P0, 1692:P0, 1699:P0 | flow | read | starts 2000 ahead of player 0 on the path (#220) |
+| `Corneria_CoCarrier_Update` | 1816:P0, 1864:P0, 1936:P0, 1955:P0, 2087:P0, 2116:P0, 2219:P0 | flow | read | its z keeps to the path (player 0's camera on rails), its beams and missiles aim at the nearest human (#193); left: the beam's start by z, player 0's shadow, level complete (#220) |
+| `Corneria_CoCarrier_Update` | 2220:PA | flow | site | Boss_CompleteLevel for player 0: level complete is one player's (WP-16) |
+| `Corneria_SpawnTerrainBumps` | 2807:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Corneria_SetupClouds` | 2827:P0, 2828:P0 | view | name | clouds around player 0 camera |
+| `Corneria_SpawnClouds` | 2846:P0 | view | name | clouds around player 0 camera |
+| `Corneria_CsTeamSetup` | 2866:P0, 2867:P0, 2868:P0, 2870:P0, 2871:P0, 2872:P0 | flow | name | team cutscene around player 0 |
+| `Corneria_LevelStart` | 2977:P0, 3010:P0 | flow | site | intro on player 0 |
+| `Corneria_CsLevelComplete1_TeamSetup` | 3422:P0 | flow | name | level complete cutscene |
 
 ### `src/overlays/ovl_i1/fox_tr.c`
 
@@ -395,8 +395,8 @@ Basis per site: read 405, site 849, name 436.
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Training_SpawnEnemies` | 198:P0 | sim | site | spawns while player 0 active |
-| `Training_SpawnEnemies` | 257:MC | input | site | C-right call read from gMainController |
+| `Training_SpawnEnemies` | 200:P0 | sim | site | spawns while player 0 active |
+| `Training_SpawnEnemies` | 260:MC | input | site | C-right call read from gMainController |
 
 ### `src/overlays/ovl_i1/fox_ve1.c`
 
@@ -412,15 +412,15 @@ Basis per site: read 405, site 849, name 436.
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Meteo_MeLaserCannon2_Update` | 258:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Meteo_Effect369_Update` | 728:PA | ok | read | func_effect_8007A774 tests the other co-op players too (#100); the argument only names player 0 |
-| `Meteo_Effect370_Update` | 792:PA | ok | read | func_effect_8007A774 tests the other co-op players too (#100); the argument only names player 0 |
-| `Meteo_Effect371_Update` | 800:P0 | flow | read | the Crusher's rings home in on the nearest human, as #193's missiles (#220); left: they go at player 0's level complete |
-| `Meteo_Effect371_Update` | 838:PA | ok | read | func_effect_8007A774 tests the other co-op players too (#100); the argument only names player 0 |
-| `Meteo_MeCrusher_Update` | 1053:P0, 1054:P0, 1055:P0, 1382:P0 | flow | read | its moves follow the path and random draws, its missiles seek the nearest human (#193), its rings too (#220); left: level complete and the wait for PLAYERSTATE_NEXT on player 0 |
-| `Meteo_LevelStart_SetupTeam` | 1912:P0, 1913:P0, 1914:P0 | flow | name | intro team around player 0 |
-| `Meteo_LevelComplete_SetupTeam` | 2395:P0, 2396:P0, 2397:P0 | flow | name | level complete team around player 0 |
-| `Meteo_8018ED9C` | 2697:P0, 2698:P0, 2699:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Meteo_MeLaserCannon2_Update` | 259:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Meteo_Effect369_Update` | 729:PA | ok | read | func_effect_8007A774 tests the other co-op players too (#100); the argument only names player 0 |
+| `Meteo_Effect370_Update` | 793:PA | ok | read | func_effect_8007A774 tests the other co-op players too (#100); the argument only names player 0 |
+| `Meteo_Effect371_Update` | 801:P0 | flow | read | the Crusher's rings home in on the nearest human, as #193's missiles (#220); left: they go at player 0's level complete |
+| `Meteo_Effect371_Update` | 839:PA | ok | read | func_effect_8007A774 tests the other co-op players too (#100); the argument only names player 0 |
+| `Meteo_MeCrusher_Update` | 1054:P0, 1055:P0, 1056:P0, 1383:P0 | flow | read | its moves follow the path and random draws, its missiles seek the nearest human (#193), its rings too (#220); left: level complete and the wait for PLAYERSTATE_NEXT on player 0 |
+| `Meteo_LevelStart_SetupTeam` | 1913:P0, 1914:P0, 1915:P0 | flow | name | intro team around player 0 |
+| `Meteo_LevelComplete_SetupTeam` | 2396:P0, 2397:P0, 2398:P0 | flow | name | level complete team around player 0 |
+| `Meteo_8018ED9C` | 2698:P0, 2699:P0, 2700:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
 
 ### `src/overlays/ovl_i2/fox_sx.c`
 
@@ -448,27 +448,27 @@ Basis per site: read 405, site 849, name 436.
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Aquas_801A95C8` | 404:P0, 405:P0, 406:P0, 408:P0, 409:P0, 410:P0 | flow | site | cutscene moves player 0 camera |
-| `Aquas_801A96DC` | 414:P0, 415:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Aquas_801AA20C` | 658:P0, 673:P0, 686:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Aquas_801ABA40` | 1104:P0, 1105:P0, 1106:P0, 1143:SH, 1144:SH | sim | site | Blue Marine torpedoes culled by player 0 camera; aimed by the firing marine since #16 |
-| `Aquas_Effect366_Setup` | 1393:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Aquas_Effect366_Update` | 1429:P0, 1430:P0, 1455:P0, 1456:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Aquas_Actor255_Update` | 1681:P0, 1723:P0, 1724:P0, 1725:P0, 1726:P0, 1762:P0, 1763:P0, 1764:P0, 1766:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Aquas_Actor255_Update` | 1809:SH | ok | site | DMG_SRC_2 before Actor_Despawn: no player gets the kill |
-| `Aquas_Actor255_Draw` | 1895:P0, 1896:P0, 1897:P0, 1898:P0, 1899:P0, 1900:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Aquas_AqPearl_Update` | 2528:SH | ok | site | DMG_SRC_2 before Actor_Despawn: no player gets the kill |
-| `Aquas_AqBacoon_Update` | 2698:P0, 3018:P0, 3020:P0, 3023:P0, 3024:P0, 3025:P0, 3026:P0, 3140:P0, 3141:P0, 3142:P0, 3143:P0 | flow | read | its head and eyes turn to its kept human, picked again at a new state (#220, aim.h); left: the start by z, player 0's boost lock and camera pull in its roar, level complete |
-| `Aquas_AqSculpin_Update` | 3927:P0, 3928:P0, 3948:P0, 3949:P0, 3966:P0, 3968:P0, 3975:P0, 3976:P0, 3977:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Aquas_AqAnglerFish_Update` | 4311:P0, 4369:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Aquas_AqSpindlyFish_Update` | 4445:P0, 4446:P0, 4447:P0, 4457:P0, 4458:P0, 4459:P0, 4466:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Aquas_AqGaroa_Update` | 4721:P0, 4723:P0, 4743:P0, 4834:P0, 4835:P0, 4836:P0, 4870:P0, 4871:P0, 4872:P0, 4909:P0, 4910:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Aquas_AqSquid_Update` | 5209:P0, 5210:P0, 5211:P0, 5212:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Aquas_AqSeaweed_Update` | 5410:P0, 5411:P0, 5412:P0, 5424:P0, 5425:P0, 5426:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Aquas_AqCoral_Update` | 5587:P0, 5588:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Aquas_AqFishGroup_Update` | 6471:P0, 6486:P0, 6487:P0, 6488:P0, 6494:P0, 6495:P0, 6496:P0, 6512:P0, 6513:P0, 6514:P0, 6545:P0, 6546:P0, 6547:P0, 6553:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Aquas_CsAqFishGroup_Update` | 6651:P0 | flow | name | cutscene fish |
-| `Aquas_AqOyster_Update` | 6717:P0, 6738:P0, 6740:P0, 6741:P0, 6742:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Aquas_801A95C8` | 406:P0, 407:P0, 408:P0, 410:P0, 411:P0, 412:P0 | flow | site | cutscene moves player 0 camera |
+| `Aquas_801A96DC` | 416:P0, 417:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Aquas_801AA20C` | 660:P0, 675:P0, 688:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Aquas_801ABA40` | 1106:P0, 1107:P0, 1108:P0, 1145:SH, 1146:SH | sim | site | Blue Marine torpedoes culled by player 0 camera; aimed by the firing marine since #16 |
+| `Aquas_Effect366_Setup` | 1395:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Aquas_Effect366_Update` | 1431:P0, 1432:P0, 1457:P0, 1458:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Aquas_Actor255_Update` | 1697:P0, 1739:P0, 1740:P0, 1741:P0, 1742:P0, 1778:P0, 1779:P0, 1780:P0, 1782:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Aquas_Actor255_Update` | 1825:SH | ok | site | DMG_SRC_2 before Actor_Despawn: no player gets the kill |
+| `Aquas_Actor255_Draw` | 1911:P0, 1912:P0, 1913:P0, 1914:P0, 1915:P0, 1916:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Aquas_AqPearl_Update` | 2544:SH | ok | site | DMG_SRC_2 before Actor_Despawn: no player gets the kill |
+| `Aquas_AqBacoon_Update` | 2714:P0, 3034:P0, 3036:P0, 3039:P0, 3040:P0, 3041:P0, 3042:P0, 3156:P0, 3157:P0, 3158:P0, 3159:P0 | flow | read | its head and eyes turn to its kept human, picked again at a new state (#220, aim.h); left: the start by z, player 0's boost lock and camera pull in its roar, level complete |
+| `Aquas_AqSculpin_Update` | 3943:P0, 3944:P0, 3964:P0, 3965:P0, 3982:P0, 3984:P0, 3991:P0, 3992:P0, 3993:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Aquas_AqAnglerFish_Update` | 4327:P0, 4385:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Aquas_AqSpindlyFish_Update` | 4461:P0, 4462:P0, 4463:P0, 4473:P0, 4474:P0, 4475:P0, 4482:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Aquas_AqGaroa_Update` | 4737:P0, 4739:P0, 4759:P0, 4850:P0, 4851:P0, 4852:P0, 4886:P0, 4887:P0, 4888:P0, 4925:P0, 4926:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Aquas_AqSquid_Update` | 5225:P0, 5226:P0, 5227:P0, 5228:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Aquas_AqSeaweed_Update` | 5426:P0, 5427:P0, 5428:P0, 5440:P0, 5441:P0, 5442:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Aquas_AqCoral_Update` | 5603:P0, 5604:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Aquas_AqFishGroup_Update` | 6487:P0, 6502:P0, 6503:P0, 6504:P0, 6510:P0, 6511:P0, 6512:P0, 6528:P0, 6529:P0, 6530:P0, 6561:P0, 6562:P0, 6563:P0, 6569:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Aquas_CsAqFishGroup_Update` | 6667:P0 | flow | name | cutscene fish |
+| `Aquas_AqOyster_Update` | 6733:P0, 6754:P0, 6756:P0, 6757:P0, 6758:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
 
 ### `src/overlays/ovl_i3/fox_so.c`
 
@@ -519,16 +519,16 @@ Basis per site: read 405, site 849, name 436.
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Bolse_UpdateEventHandler` | 209:P0, 272:P0, 273:P0, 274:P0, 275:P0, 276:P0, 296:P0, 299:P0, 300:P0, 301:P0, 302:P0, 303:P0, 304:P0, 379:P0 | flow | read | Bolse events: level complete and standby cutscene on player 0 |
-| `Bolse_8018CCE8` | 489:P0, 490:P0, 508:P0, 509:P0, 523:P0, 524:P0, 525:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Bolse_BoLaserCannon_Update` | 652:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Bolse_8018E05C` | 866:P0, 867:P0, 868:P0, 873:P0, 877:P0, 879:P0, 883:P0, 884:P0, 885:P0, 886:P0, 887:P0, 890:P0, 891:P0 | sim | read | base's beam: tests player 0, CoopHits_BolseBeam does the others (#136) |
-| `Bolse_8018E05C` | 874:PA | ok | read | Player_ApplyDamage for player 0; CoopHits_BolseBeam after it does the others (#136) |
-| `Bolse_8018EAEC` | 1048:P0, 1049:P0, 1050:P0, 1053:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Bolse_8018F83C` | 1370:P0, 1371:P0, 1372:P0, 1375:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Bolse_LevelComplete` | 1474:P0, 1475:P0, 1476:P0, 1494:P0, 1495:P0, 1496:P0, 1586:P0, 1593:P0, 1611:P0, 1612:P0, 1613:P0, 1614:P0, 1615:P0, 1616:P0, 1642:P0, 1643:P0, 1644:P0 | flow | name | level complete on player 0 |
-| `Bolse_Effect397_Update` | 1833:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Bolse_Effect397_Update` | 1834:PA | ok | read | func_effect_8007A774 tests the others; each player's own roll counts, and player 0's roll no longer covers them (#100) |
+| `Bolse_UpdateEventHandler` | 212:P0, 275:P0, 276:P0, 277:P0, 278:P0, 279:P0, 299:P0, 302:P0, 303:P0, 304:P0, 305:P0, 306:P0, 307:P0, 382:P0 | flow | read | Bolse events: level complete and standby cutscene on player 0 |
+| `Bolse_8018CCE8` | 493:P0, 494:P0, 524:P0, 525:P0, 526:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Bolse_BoLaserCannon_Update` | 657:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Bolse_8018E05C` | 871:P0, 872:P0, 873:P0, 878:P0, 882:P0, 884:P0, 888:P0, 889:P0, 890:P0, 891:P0, 892:P0, 895:P0, 896:P0 | sim | read | base's beam: tests player 0, CoopHits_BolseBeam does the others (#136) |
+| `Bolse_8018E05C` | 879:PA | ok | read | Player_ApplyDamage for player 0; CoopHits_BolseBeam after it does the others (#136) |
+| `Bolse_8018EAEC` | 1053:P0, 1054:P0, 1055:P0, 1058:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Bolse_8018F83C` | 1375:P0, 1376:P0, 1377:P0, 1380:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Bolse_LevelComplete` | 1479:P0, 1480:P0, 1481:P0, 1499:P0, 1500:P0, 1501:P0, 1591:P0, 1598:P0, 1616:P0, 1617:P0, 1618:P0, 1619:P0, 1620:P0, 1621:P0, 1647:P0, 1648:P0, 1649:P0 | flow | name | level complete on player 0 |
+| `Bolse_Effect397_Update` | 1838:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Bolse_Effect397_Update` | 1839:PA | ok | read | func_effect_8007A774 tests the others; each player's own roll counts, and player 0's roll no longer covers them (#100) |
 
 ### `src/overlays/ovl_i4/fox_fo.c`
 
@@ -617,23 +617,23 @@ Basis per site: read 405, site 849, name 436.
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Titania_801891F4` | 148:P0, 149:P0, 161:P0, 162:P0, 163:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Titania_80189380` | 182:P0, 183:P0, 184:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Titania_TiDesertRover_Update` | 241:P0, 250:P0, 259:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Titania_TiFekuda_Update` | 377:P0, 378:P0, 379:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Titania_TiLandmine_Update` | 647:P0, 648:P0, 649:P0, 650:P0, 651:P0, 652:P0, 653:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Titania_TiRasco_Update` | 796:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Titania_TiBomb_Update` | 955:P0, 956:P0, 957:P0, 985:P0, 986:P0, 987:P0, 988:P0, 989:P0, 991:P0, 992:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Titania_TiBomb_Update` | 983:PA | sim | read | right for now: an actor on Titania, rails in a Landmaster, where co-op players stay parked (CoopPlayers_SectionSupported); WP-18 |
-| `Titania_TiDesertCrawler_Update` | 1294:P0, 1298:P0, 1358:P->, 1366:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Titania_TiDelphorHead_Update` | 1811:P0, 1812:P0, 1813:P0, 1892:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Titania_Cactus_Update` | 2051:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Titania_TiPillar_Update` | 2136:P0, 2138:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Titania_80190A08` | 2859:P0, 2860:P0, 2861:P0, 2868:P0, 2869:P0, 2870:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Titania_80192118` | 3246:P0, 3247:P0, 3248:P0, 3304:P0, 3313:P0, 3386:P0, 3387:P0, 3388:P0, 3530:P0 | sim | site | enemy follows player 0 and changes player 0 state fields |
-| `Titania_80193DF0` | 4385:P0, 4386:P0, 4422:P0, 4428:P0, 4429:P0, 4456:P0, 4998:P0 | sim | site | Goras follows its kept human across the path and turns its attack to it, picked again at a new state (#220, aim.h); left: its z on the path, its entrance on player 0, player 0's camera and stop fields |
-| `Titania_TiGoras_Update` | 5021:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `Titania_TiGoras_Dying` | 5563:P0, 5587:P0, 5589:P0, 5621:P0, 5623:P0, 5653:P0, 5655:P0, 5664:P0, 5666:P0, 5667:P0 | flow | name | boss death cutscene |
+| `Titania_801891F4` | 149:P0, 150:P0, 162:P0, 163:P0, 164:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Titania_80189380` | 183:P0, 184:P0, 185:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Titania_TiDesertRover_Update` | 242:P0, 251:P0, 260:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Titania_TiFekuda_Update` | 378:P0, 379:P0, 380:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Titania_TiLandmine_Update` | 648:P0, 649:P0, 650:P0, 651:P0, 652:P0, 653:P0, 654:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Titania_TiRasco_Update` | 797:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Titania_TiBomb_Update` | 956:P0, 957:P0, 958:P0, 986:P0, 987:P0, 988:P0, 989:P0, 990:P0, 992:P0, 993:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Titania_TiBomb_Update` | 984:PA | sim | read | right for now: an actor on Titania, rails in a Landmaster, where co-op players stay parked (CoopPlayers_SectionSupported); WP-18 |
+| `Titania_TiDesertCrawler_Update` | 1295:P0, 1299:P0, 1359:P->, 1367:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Titania_TiDelphorHead_Update` | 1812:P0, 1813:P0, 1814:P0, 1893:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Titania_Cactus_Update` | 2052:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Titania_TiPillar_Update` | 2137:P0, 2139:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Titania_80190A08` | 2860:P0, 2861:P0, 2862:P0, 2869:P0, 2870:P0, 2871:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Titania_80192118` | 3247:P0, 3248:P0, 3249:P0, 3305:P0, 3314:P0, 3387:P0, 3388:P0, 3389:P0, 3531:P0 | sim | site | enemy follows player 0 and changes player 0 state fields |
+| `Titania_80193DF0` | 4386:P0, 4387:P0, 4423:P0, 4429:P0, 4430:P0, 4457:P0, 4999:P0 | sim | site | Goras follows its kept human across the path and turns its attack to it, picked again at a new state (#220, aim.h); left: its z on the path, its entrance on player 0, player 0's camera and stop fields |
+| `Titania_TiGoras_Update` | 5022:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `Titania_TiGoras_Dying` | 5564:P0, 5588:P0, 5590:P0, 5622:P0, 5624:P0, 5654:P0, 5656:P0, 5665:P0, 5667:P0, 5668:P0 | flow | name | boss death cutscene |
 
 ### `src/overlays/ovl_i5/fox_ti_cs.c`
 
@@ -671,22 +671,22 @@ Basis per site: read 405, site 849, name 436.
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `SectorY_80197B30` | 42:P0, 43:P0, 44:P0, 46:P0, 48:P0, 49:P0, 50:P0, 52:P0, 53:P0, 54:P0 | flow | site | actor copies player 0 position, speed and rotation (cutscene double) |
-| `SectorY_SyShogun_Init` | 89:P0, 120:P0, 121:P0, 122:P0 | sim | site | boss; sets player 0 to START_360 |
-| `SectorY_80198F5C` | 450:P0, 452:P0, 453:P0, 454:P0, 455:P0, 456:P0, 457:P0, 459:P0, 460:P0, 462:P0, 488:P0, 490:P0, 492:P0, 493:P0 | sim | site | boss; sets player 0 state and camera |
-| `SectorY_80199438` | 577:MC, 578:MC | view | site | rumble on gMainController (controller index used as player index) |
-| `SectorY_80199438` | 595:P0, 596:P0, 597:P0, 598:P0, 599:P0, 600:P0, 646:P0, 647:P0, 648:P0 | sim | site | boss cutscene; moves player 0 camera |
-| `SectorY_8019AEEC` | 1030:P0, 1031:P0, 1032:P0, 1033:P0, 1034:P0, 1035:P0, 1036:P0, 1051:P0, 1053:P0, 1065:P0, 1067:P0, 1068:P0, 1113:P0, 1114:P0, 1115:P0 | flow | site | cutscene moves player 0 camera |
-| `SectorY_8019BC14` | 1286:P0, 1287:P0, 1288:P0, 1290:P0, 1291:P0, 1292:P0, 1299:P0, 1300:P0, 1301:P0 | ok | read | shoots at its target's lead by moving player 0 there for Effect_EnemyLaser, the other humans with it (CoopAim_PointShot, #220) |
-| `SectorY_SyShogun_Update` | 1435:P0, 1752:P0, 1754:P0 | flow | read | a new move picks the nearest human again; its target, dash and dodges follow its kept human (#220, aim.h); left: the fight waits for player 0's cut to all-range, the HUD arrow flags on player 0 |
-| `SectorY_SyShogun_Draw` | 1982:P0, 1983:P0, 1984:P0 | view | name | drawing by player 0 |
-| `SectorY_8019EB80` | 2122:P0, 2123:P0, 2124:P0, 2128:P0, 2129:P0, 2130:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `SectorY_LevelComplete` | 2180:P0 | flow | name | level complete |
-| `SectorY_8019FF00` | 2535:P0, 2536:P0, 2538:P0, 2559:P0, 2560:P0, 2575:P0, 2576:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `SectorY_801A06A4` | 2672:P0, 2673:P0, 2674:P0, 2676:P0, 2677:P0, 2678:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
-| `SectorY_801A0AC0` | 2995:MC, 3395:MC, 3396:MC | view | site | rumble on gMainController (controller index used as player index) |
-| `SectorY_801A0AC0` | 3262:P0, 3266:P0, 3271:P0, 3418:P0 | flow | site | cutscene moves player 0 to the centre |
-| `SectorY_SyRobot_Update` | 3702:P0, 3704:P0, 3705:P0, 3707:P0, 3708:P0, 3709:P0, 3710:P0, 3714:P0, 3715:P0, 3716:P0 | sim | read | spreads its shot around the human Effect_EnemyLaser aims at, the nearest, by moving player 0 and the other humans to the spread point (CoopAim_PointShot, #273); it turns its head and gun to that human (#281) |
+| `SectorY_80197B30` | 43:P0, 44:P0, 45:P0, 47:P0, 49:P0, 50:P0, 51:P0, 53:P0, 54:P0, 55:P0 | flow | site | actor copies player 0 position, speed and rotation (cutscene double) |
+| `SectorY_SyShogun_Init` | 90:P0, 121:P0, 122:P0, 123:P0 | sim | site | boss; sets player 0 to START_360 |
+| `SectorY_80198F5C` | 451:P0, 453:P0, 454:P0, 455:P0, 456:P0, 457:P0, 458:P0, 460:P0, 461:P0, 463:P0, 489:P0, 491:P0, 493:P0, 494:P0 | sim | site | boss; sets player 0 state and camera |
+| `SectorY_80199438` | 578:MC, 579:MC | view | site | rumble on gMainController (controller index used as player index) |
+| `SectorY_80199438` | 596:P0, 597:P0, 598:P0, 599:P0, 600:P0, 601:P0, 647:P0, 648:P0, 649:P0 | sim | site | boss cutscene; moves player 0 camera |
+| `SectorY_8019AEEC` | 1031:P0, 1032:P0, 1033:P0, 1034:P0, 1035:P0, 1036:P0, 1037:P0, 1052:P0, 1054:P0, 1066:P0, 1068:P0, 1069:P0, 1114:P0, 1115:P0, 1116:P0 | flow | site | cutscene moves player 0 camera |
+| `SectorY_8019BC14` | 1287:P0, 1288:P0, 1289:P0, 1291:P0, 1292:P0, 1293:P0, 1300:P0, 1301:P0, 1302:P0 | ok | read | shoots at its target's lead by moving player 0 there for Effect_EnemyLaser, the other humans with it (CoopAim_PointShot, #220) |
+| `SectorY_SyShogun_Update` | 1436:P0, 1753:P0, 1755:P0 | flow | read | a new move picks the nearest human again; its target, dash and dodges follow its kept human (#220, aim.h); left: the fight waits for player 0's cut to all-range, the HUD arrow flags on player 0 |
+| `SectorY_SyShogun_Draw` | 1983:P0, 1984:P0, 1985:P0 | view | name | drawing by player 0 |
+| `SectorY_8019EB80` | 2123:P0, 2124:P0, 2125:P0, 2129:P0, 2130:P0, 2131:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `SectorY_LevelComplete` | 2181:P0 | flow | name | level complete |
+| `SectorY_8019FF00` | 2536:P0, 2537:P0, 2539:P0, 2560:P0, 2561:P0, 2576:P0, 2577:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `SectorY_801A06A4` | 2673:P0, 2674:P0, 2675:P0, 2677:P0, 2678:P0, 2679:P0 | sim | name | level enemies, bosses and hazards move to, aim at, hit or check distance to player 0 |
+| `SectorY_801A0AC0` | 2996:MC, 3396:MC, 3397:MC | view | site | rumble on gMainController (controller index used as player index) |
+| `SectorY_801A0AC0` | 3263:P0, 3267:P0, 3272:P0, 3419:P0 | flow | site | cutscene moves player 0 to the centre |
+| `SectorY_SyRobot_Update` | 3703:P0, 3705:P0, 3706:P0, 3708:P0, 3709:P0, 3710:P0, 3711:P0, 3715:P0, 3716:P0, 3717:P0 | sim | read | spreads its shot around the human Effect_EnemyLaser aims at, the nearest, by moving player 0 and the other humans to the spread point (CoopAim_PointShot, #273); it turns its head and gun to that human (#281) |
 
 ### `src/overlays/ovl_i6/fox_turret.c`
 
@@ -704,35 +704,35 @@ Basis per site: read 405, site 849, name 436.
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Map_Prologue_Update` | 2157:MC | ok | site | menu input from gMainController |
-| `Map_LylatCard_Update` | 2377:MC | ok | site | menu input from gMainController |
-| `Map_ZoomPlanet_Update` | 2542:MC, 2546:MC, 2550:MC | ok | site | menu input from gMainController |
-| `Map_GameOver_Update` | 3156:MC | ok | site | menu input from gMainController |
-| `Map_PathChange_Input` | 3597:MC, 3601:MC | ok | site | menu input from gMainController |
-| `Map_Input_CursorY` | 3780:MC, 3786:MC, 3788:MC | ok | site | menu input from gMainController |
-| `Map_LevelStart_Update` | 3962:MC, 3970:MC, 3975:MC | ok | site | menu input from gMainController |
-| `Map_Idle_Update` | 6758:MC, 6779:MC, 6795:MC, 6796:MC, 6838:MC, 6845:MC, 6852:MC, 6859:MC, 6866:MC, 6873:MC | ok | site | menu input from gMainController |
+| `Map_Prologue_Update` | 2171:MC | ok | site | menu input from gMainController |
+| `Map_LylatCard_Update` | 2391:MC | ok | site | menu input from gMainController |
+| `Map_ZoomPlanet_Update` | 2556:MC, 2560:MC, 2564:MC | ok | site | menu input from gMainController |
+| `Map_GameOver_Update` | 3170:MC | ok | site | menu input from gMainController |
+| `Map_PathChange_Input` | 3611:MC, 3615:MC | ok | site | menu input from gMainController |
+| `Map_Input_CursorY` | 3794:MC, 3800:MC, 3802:MC | ok | site | menu input from gMainController |
+| `Map_LevelStart_Update` | 3976:MC, 3984:MC, 3989:MC | ok | site | menu input from gMainController |
+| `Map_Idle_Update` | 6772:MC, 6793:MC, 6809:MC, 6810:MC, 6852:MC, 6859:MC, 6866:MC, 6873:MC, 6880:MC, 6887:MC | ok | site | menu input from gMainController |
 
 ### `src/overlays/ovl_menu/fox_option.c`
 
 | function | sites (line: pattern) | verdict | basis | note |
 |---|---|---|---|---|
-| `Option_MainMenu_Update` | 932:MC, 938:MC, 957:MC, 974:MC, 985:MC | ok | site | menu input from gMainController |
-| `Option_Versus_Update` | 1202:MC, 1207:MC, 1214:MC | ok | site | menu input from gMainController |
-| `Option_Sound_Update` | 1378:MC, 1390:MC, 1395:MC, 1400:MC | ok | site | menu input from gMainController |
-| `Option_Sound_SetSoundMode` | 1418:MC | ok | site | menu input from gMainController |
-| `Option_ExpertSound_Update` | 1666:MC, 1680:MC, 1685:MC, 1702:MC | ok | site | menu input from gMainController |
-| `Option_Data_Update` | 1869:MC, 1870:MC, 1874:MC, 1875:MC, 1877:MC, 1878:MC, 1879:MC | ok | site | menu input from gMainController |
-| `Option_Data_Select` | 1931:MC, 1950:MC | ok | site | menu input from gMainController |
-| `Option_Ranking_Update` | 2073:MC | ok | site | menu input from gMainController |
-| `Option_Ranking_Select` | 2089:MC | ok | site | menu input from gMainController |
-| `Option_Ranking_Cursor` | 2103:MC | ok | site | menu input from gMainController |
-| `Option_Ranking2_Cursor` | 2120:MC | ok | site | menu input from gMainController |
-| `Option_Input_DataSelect_X` | 3816:MC, 3817:MC | ok | site | menu input from gMainController |
-| `Option_Input_Sound_X` | 3869:MC, 3870:MC, 3873:MC, 3922:MC, 3924:MC, 3929:MC, 3931:MC, 3944:MC, 3953:MC | ok | site | menu input from gMainController |
-| `Option_NameEntry_Select` | 4132:MC, 4140:MC, 4160:MC | ok | site | menu input from gMainController |
-| `Option_Score_Update2` | 4501:MC | ok | site | menu input from gMainController |
-| `Option_Invoice_Update` | 4558:MC | ok | site | menu input from gMainController |
+| `Option_MainMenu_Update` | 941:MC, 947:MC, 966:MC, 983:MC, 994:MC | ok | site | menu input from gMainController |
+| `Option_Versus_Update` | 1211:MC, 1216:MC, 1223:MC | ok | site | menu input from gMainController |
+| `Option_Sound_Update` | 1387:MC, 1399:MC, 1404:MC, 1409:MC | ok | site | menu input from gMainController |
+| `Option_Sound_SetSoundMode` | 1427:MC | ok | site | menu input from gMainController |
+| `Option_ExpertSound_Update` | 1675:MC, 1689:MC, 1694:MC, 1711:MC | ok | site | menu input from gMainController |
+| `Option_Data_Update` | 1878:MC, 1879:MC, 1883:MC, 1884:MC, 1886:MC, 1887:MC, 1888:MC | ok | site | menu input from gMainController |
+| `Option_Data_Select` | 1940:MC, 1959:MC | ok | site | menu input from gMainController |
+| `Option_Ranking_Update` | 2082:MC | ok | site | menu input from gMainController |
+| `Option_Ranking_Select` | 2098:MC | ok | site | menu input from gMainController |
+| `Option_Ranking_Cursor` | 2112:MC | ok | site | menu input from gMainController |
+| `Option_Ranking2_Cursor` | 2129:MC | ok | site | menu input from gMainController |
+| `Option_Input_DataSelect_X` | 3825:MC, 3826:MC | ok | site | menu input from gMainController |
+| `Option_Input_Sound_X` | 3878:MC, 3879:MC, 3882:MC, 3931:MC, 3933:MC, 3938:MC, 3940:MC, 3953:MC, 3962:MC | ok | site | menu input from gMainController |
+| `Option_NameEntry_Select` | 4141:MC, 4149:MC, 4169:MC | ok | site | menu input from gMainController |
+| `Option_Score_Update2` | 4510:MC | ok | site | menu input from gMainController |
+| `Option_Invoice_Update` | 4567:MC | ok | site | menu input from gMainController |
 
 ### `src/overlays/ovl_menu/fox_title.c`
 

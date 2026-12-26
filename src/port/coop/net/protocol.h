@@ -3,7 +3,7 @@
 // Message ids and the protocol version. The registry and the wire layout are in docs/coop/PROTOCOL.md.
 
 // Bump whenever a message layout changes (PROTOCOL.md rule 2).
-#define COOP_PROTOCOL_VERSION 12
+#define COOP_PROTOCOL_VERSION 26
 
 typedef enum {
     // Transport. These never reach the layers above it.
@@ -16,7 +16,8 @@ typedef enum {
     COOP_MSG_PONG = 0x0006,
     COOP_MSG_TRANSPORT_END = 0x0010,
 
-    // Session handshake (WP-21). Nothing else reaches a peer before SESSION_WELCOME.
+    // Session handshake (WP-21, follow-up item 5). HELLO is one flags byte, then the 8-byte private room join code
+    // (zero-padded, empty for an open room), then the identity. Nothing else reaches a peer before SESSION_WELCOME.
     COOP_MSG_SESSION_HELLO = 0x0010,
     COOP_MSG_SESSION_WELCOME = 0x0011,
     COOP_MSG_SESSION_REFUSE = 0x0012,
@@ -37,6 +38,22 @@ typedef enum {
     // and level start. 0x0018 is the name at join (names and letters).
     COOP_MSG_SESSION_REJOIN = 0x0019,
     COOP_MSG_SESSION_RECOVER = 0x001A,
+    // Players' pictures: a client's own after its welcome, the host's list of all of them, in chunks of 48x48 RGB.
+    // Display only (avatar.h, session.h). 0x0018 is the name at join (names and letters).
+    COOP_MSG_SESSION_AVATAR = 0x001B,
+    // Players' ship colors and ship models: a client's own after its welcome, the host's list of all of them. Display
+    // only. Protocol 26 adds the ship model id to both layouts (10 bytes for a client, 36 for the host's list).
+    COOP_MSG_SESSION_SHIP = 0x001C,
+    // Host room controls (follow-up item 4): the host removed this player. One byte, 0 = removed by the host.
+    COOP_MSG_SESSION_REMOVE = 0x001D,
+    // Room flow (follow-up item 9): a client's ready state (COOP_SESSION_PLAYERS bytes, its own seats set) to the host,
+    // and the host's room state to clients (COOP_SESSION_PLAYERS ready bytes, then COOP_SESSION_PLAYERS partner bytes,
+    // 0xFF for no split-screen partner, then one flags byte: bit 0 is the ready check setting).
+    COOP_MSG_SESSION_READY = 0x001E,
+    // Host room info (protocol 25): what the host chose for the room and the next level, so the in-game lobby shows the
+    // same rules, mode, start level and start countdown on every PC. Display only: the rules that start a level still
+    // travel in the level start values. Fixed size, see CoopRoomInfo in session.h.
+    COOP_MSG_SESSION_ROOM = 0x001F,
     COOP_MSG_SESSION_END = 0x0040,
 
     // Lockstep (WP-22): frame-stamped inputs between all clients.
@@ -62,6 +79,18 @@ typedef enum {
     // The handover (#189): before a session closes, every game hands its desync report and the rest of its co-op log
     // to every player still connected. A kind byte first, see src/port/coop/sync/handover.h.
     COOP_MSG_HANDOVER = 0x0080,
+    // Proximity voice chat: 20 ms of 16 kHz mono IMA ADPCM from the sender's player slot, relayed by the host to the
+    // other clients. See src/port/coop/voice/voice_protocol.h; unreliable lane, display only.
+    COOP_MSG_VOICE = 0x0081,
+    // Text chat: a message typed in the co-op window, relayed by the host to the other clients. Reliable lane,
+    // display only. See src/port/coop/chat/chat.h.
+    COOP_MSG_CHAT = 0x0082,
+    // Shared target callout: the actor a player has locked on, relayed by the host to the other clients. Reliable
+    // lane, display only. See src/port/coop/chat/chat.h.
+    COOP_MSG_CALLOUT = 0x0083,
+    // Private radio voice: 20 ms of 16 kHz mono IMA ADPCM from one player to one target player, relayed by the host
+    // to that target's client only. Unreliable lane, display only. See src/port/coop/voice/voice_protocol.h.
+    COOP_MSG_VOICE_PRIVATE = 0x0084,
 
     // Debug and test harness.
     COOP_MSG_TEST_RELIABLE = 0x00C0,

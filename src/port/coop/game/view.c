@@ -5,11 +5,20 @@
 
 #include "global.h"
 #include "gfx.h"
+#include "avatar.h"
 #include "names.h"
 #include "players.h"
+#include "radio_box.h"
+#include "ship_color.h"
+#include "ship_model.h"
+#include "team.h"
 #include "sfx.h"
 #include "port/Engine.h"
+#include "public/bridge/consolevariablebridge.h"
 #include "port/interpolation/FrameInterpolation.h"
+#ifdef USE_NETWORKING
+#include "port/coop/voice/voice.h"
+#endif
 
 static f32 sCamYaw[COOP_PLAYERS_MAX];
 static f32 sCamPitch[COOP_PLAYERS_MAX];
@@ -60,6 +69,18 @@ static f32 sBarValue[COOP_PLAYERS_MAX];
 #define NAME_TEXEL 8.0f
 #define NAME_ABOVE 226.0f // the bottom of the name: a little above the top of the bar (170 + 26)
 #define NAME_SMALL_H 8
+// A player's own picture above its name: 20 font texels tall, the size a name has far away. The name stays below it
+// (view.c, CoopView_DrawTag), so the ship shows the custom name with the picture on top.
+#define TAG_PICTURE_SIZE (NAME_TEXEL * 20.0f)
+#define TAG_PICTURE_GAP NAME_TEXEL
+#define TAG_PICTURE_BOTTOM (NAME_SMALL_H * NAME_TEXEL + TAG_PICTURE_GAP)
+#define TAG_PICTURE_TOP (TAG_PICTURE_BOTTOM + TAG_PICTURE_SIZE)
+// The speaking mark (voice.h): a speaker and two sound waves in font texels, to the right of the name. Its shadow
+// extends one texel further right and down, as the name's does.
+#define SPEAKER_WIDTH 11.0f
+#define SPEAKER_GAP NAME_TEXEL
+#define SPEAKER_LEFT (NAME_TEXEL + SPEAKER_GAP)
+#define SPEAKER_RIGHT (SPEAKER_LEFT + (SPEAKER_WIDTH + 1.0f) * NAME_TEXEL)
 
 // The small font of src/engine/fox_std_lib.c, as Graphics_DisplaySmallText reads it.
 extern char sSmallChars[];
@@ -78,8 +99,46 @@ static Vtx sDigitGlyphVtx[] = {
     VTX(16, 0, 0, 16 << 5, NAME_SMALL_H << 5, 255, 255, 255, 255),
     VTX(16, NAME_SMALL_H, 0, 16 << 5, 0, 255, 255, 255, 255),
 };
+static Vtx sAvatarVtx[] = {
+    // the player's picture, COOP_AVATAR_SIZE x COOP_AVATAR_SIZE RGBA16 texels
+    VTX(0, 0, 0, 0, COOP_AVATAR_SIZE << 5, 255, 255, 255, 255),
+    VTX(0, COOP_AVATAR_SIZE, 0, 0, 0, 255, 255, 255, 255),
+    VTX(COOP_AVATAR_SIZE, 0, 0, COOP_AVATAR_SIZE << 5, COOP_AVATAR_SIZE << 5, 255, 255, 255, 255),
+    VTX(COOP_AVATAR_SIZE, COOP_AVATAR_SIZE, 0, COOP_AVATAR_SIZE << 5, 0, 255, 255, 255, 255),
+};
+static Vtx sSpeakerVtx[] = {
+    // body: a rectangle 3 x 4 texels; horn: a cone to its right; two waves to the right of that
+    VTX(0, 6, 0, 0, 0, 255, 255, 255, 255),
+    VTX(0, 2, 0, 0, 0, 255, 255, 255, 255),
+    VTX(3, 6, 0, 0, 0, 255, 255, 255, 255),
+    VTX(3, 2, 0, 0, 0, 255, 255, 255, 255),
+    VTX(3, 6, 0, 0, 0, 255, 255, 255, 255),
+    VTX(3, 2, 0, 0, 0, 255, 255, 255, 255),
+    VTX(7, 8, 0, 0, 0, 255, 255, 255, 255),
+    VTX(7, 0, 0, 0, 0, 255, 255, 255, 255),
+    VTX(8, 7, 0, 0, 0, 255, 255, 255, 255),
+    VTX(8, 1, 0, 0, 0, 255, 255, 255, 255),
+    VTX(9, 7, 0, 0, 0, 255, 255, 255, 255),
+    VTX(9, 1, 0, 0, 0, 255, 255, 255, 255),
+    VTX(10, 8, 0, 0, 0, 255, 255, 255, 255),
+    VTX(10, 0, 0, 0, 0, 255, 255, 255, 255),
+    VTX(11, 8, 0, 0, 0, 255, 255, 255, 255),
+    VTX(11, 0, 0, 0, 0, 255, 255, 255, 255),
+};
+static Gfx sSpeakerDL[] = {
+    gsSPVertex(sSpeakerVtx, ARRAY_COUNT(sSpeakerVtx), 0),
+    gsSP2Triangles(0, 1, 2, 0, 1, 2, 3, 0),
+    gsSP2Triangles(4, 5, 6, 0, 5, 6, 7, 0),
+    gsSP2Triangles(8, 9, 10, 0, 9, 10, 11, 0),
+    gsSP2Triangles(12, 13, 14, 0, 13, 14, 15, 0),
+    gsSPEndDisplayList(),
+};
 
 static bool sTagShown[COOP_PLAYERS_MAX];
+static bool sTagPicShown[COOP_PLAYERS_MAX]; // the tag also drew the player's own picture above the name (test only)
+static bool sTagSpeakerShown[COOP_PLAYERS_MAX]; // the tag also drew the speaking mark beside the name (test only)
+static uint32_t sSpeakingMask; // the player slots heard on team voice now (voice.h)
+static uint32_t sPrivateSpeakingMask; // the player slots heard on private radio now (voice.h)
 // Where each name was drawn this frame on a 320x240 screen, shadow included: left, top, right, bottom (#332, test
 // only).
 static f32 sTagBox[COOP_PLAYERS_MAX][4];
@@ -138,12 +197,58 @@ static void CoopView_SetReference(s32 index, const Player* player, const Vec3f* 
     Matrix_LookAt(&sReference[index], eye->x, eye->y, eye->z, at->x, at->y, at->z, up.x, up.y, up.z, MTXF_NEW);
 }
 
+// No co-op: nothing of the last co-op frame stays for the view trace (a single-player level after split screen must
+// not report the bars and names drawn in the split level, src/port/coop/test/view_trace.h).
+static void CoopView_ResetMarks(void) {
+    s32 i;
+
+    for (i = 0; i < COOP_PLAYERS_MAX; i++) {
+        sBarOn[i] = false;
+        sBarShown[i] = false;
+        sTagShown[i] = false;
+        sTagPicShown[i] = false;
+        sTagSpeakerShown[i] = false;
+    }
+    sSpeakingMask = 0;
+}
+
 void CoopView_BeginDraw(void) {
     Vec3f eye;
     Vec3f at;
     s32 i;
+    uint32_t voiceMask = 0;
+    int32_t radioPlayer = -1;
 
-    if (!CoopPlayers_IsCoop() || (gDrawMode != DRAW_PLAY)) {
+    CoopShipColor_BeginFrame();
+    CoopShipModel_BeginFrame();
+    CoopRadio_BeginFrame();
+    CoopTeamHealth_BeginFrame();
+    // COOP: talking pictures (avatar.h, picture_talk.h): a player's picture flips with a squashed, moved copy while a
+    // radio line of that player is on screen or voice chat hears that player. Display only.
+#ifdef USE_NETWORKING
+    voiceMask = CoopVoice_SpeakingMask() | CoopVoice_PrivateSpeakingMask();
+#endif
+    if ((gPlayState != PLAY_PAUSE) && !gHideRadio) {
+        // Radio_Draw states with a line on screen and the speaker's own portrait (src/engine/fox_radio.c): 3 the box
+        // opens, 4 the text and the voice, 31 and 32 between the pages of a long line. States 6 and 7 close the box
+        // with the static portrait.
+        switch (gRadioState) {
+            case 3:
+            case 4:
+            case 31:
+            case 32:
+                radioPlayer = CoopTeam_RadioPlayer((int32_t) gRadioMsgRadioId);
+                break;
+            default:
+                break;
+        }
+    }
+    CoopAvatar_UpdateTalk((uint32_t) gGameFrameCount, voiceMask, radioPlayer);
+    if (!CoopPlayers_IsCoop()) {
+        CoopView_ResetMarks();
+        return;
+    }
+    if (gDrawMode != DRAW_PLAY) {
         return;
     }
 
@@ -259,6 +364,32 @@ int32_t CoopView_TakeLockMark(int32_t index, Vec3f* viewPos, float* scale, float
     return drawn;
 }
 
+static struct {
+    s32 drawn;
+    Vec3f pos;
+} sCalloutMarks[4];
+
+void CoopView_NoteCalloutMark(int32_t sender, const Vec3f* viewPos) {
+    if ((sender >= 0) && (sender < 4) && (viewPos != NULL)) {
+        sCalloutMarks[sender].drawn = true;
+        sCalloutMarks[sender].pos = *viewPos;
+    }
+}
+
+int32_t CoopView_TakeCalloutMark(int32_t sender, Vec3f* viewPos) {
+    s32 drawn;
+
+    if ((sender < 0) || (sender >= 4) || (viewPos == NULL)) {
+        return 0;
+    }
+    drawn = sCalloutMarks[sender].drawn;
+    if (drawn) {
+        *viewPos = sCalloutMarks[sender].pos;
+    }
+    sCalloutMarks[sender].drawn = false;
+    return drawn;
+}
+
 float CoopView_LockOnZ(int32_t index, const Vec3f* pos, float drawnZ) {
     Vec3f world;
     Vec3f view;
@@ -365,7 +496,9 @@ void CoopView_SeePlayer(const Player* player) {
     }
     sBarShown[i] = false;
     sTagShown[i] = false;
-    sBarOn[i] = !CoopPlayers_IsViewed(i) && !CoopPlayers_IsParked(i) && player->draw;
+    sTagPicShown[i] = false;
+    sTagSpeakerShown[i] = false;
+    sBarOn[i] = !CoopPlayers_IsCurrentView(i) && !CoopPlayers_IsParked(i) && player->draw; // COOP: per view in split screen
     if (sBarOn[i]) {
         world.x = player->pos.x;
         world.y = player->pos.y;
@@ -455,59 +588,188 @@ static void CoopView_TagCorner(f32 x, f32 y, f32* screenX, f32* screenY) {
     CoopView_Project(&eye, screenX, screenY);
 }
 
-// The scale of player i's bar: as Display_ActorMarks, about the same size on screen at any distance.
-static f32 CoopView_BarScale(s32 i) {
+// Display scaling: the co-op overlay scale in percent, clamped to 50..150 (CVar gCoopTagScale, default 100). It
+// scales the on-screen size of the name tags and on-ship shield bars; 100 keeps the original size.
+static f32 CoopView_OverlayScale(void) {
+    s32 pct = CVarGetInteger("gCoopTagScale", 100);
+
+    if (pct < 50) {
+        pct = 50;
+    }
+    if (pct > 150) {
+        pct = 150;
+    }
+    return (f32) pct / 100.0f;
+}
+
+// The scale of player i's bar before the display scale: as Display_ActorMarks, about the same size on screen at
+// any distance.
+static f32 CoopView_BaseBarScale(s32 i) {
     f32 scale = VEC3F_MAG(&sBarView[i]) * 0.0015f;
 
     return (scale > 100.0f) ? 100.0f : (scale < 1.0f) ? 1.0f : scale;
 }
 
-// The scale of player i's name in the bar's units: the size the name has far away (#257, #258).
-static f32 CoopView_NameScale(s32 i) {
-    return MIN(VEC3F_MAG(&sBarView[i]) * 0.0015f, 100.0f) / CoopView_BarScale(i);
+// The scale of player i's bar: the base size times the display scale.
+static f32 CoopView_BarScale(s32 i) {
+    return CoopView_BaseBarScale(i) * CoopView_OverlayScale();
 }
 
-// The names of up to three other ships can meet on the screen (#332). The name of the nearest ship stays over its bar;
-// the name of a ship further away that would cover a nearer ship's name goes up, NAME_GAP pixels above it. In pixels
-// of the 320x240 screen, set by CoopView_PlaceNames each frame.
-#define NAME_GAP 1.0f
-static f32 sTagLift[COOP_PLAYERS_MAX];
+// The scale of player i's name in the bar's units: the size the name has far away (#257, #258), independent of the
+// display scale (CoopView_BarScale carries that, so the drawn name grows with the bar too).
+static f32 CoopView_NameScale(s32 i) {
+    return MIN(VEC3F_MAG(&sBarView[i]) * 0.0015f, 100.0f) / CoopView_BaseBarScale(i);
+}
 
-// Player i's name as it stands without a lift, on the 320x240 screen: left, top, right, bottom, shadow included. As
-// CoopView_DrawShieldBars puts it: from the ship's point, NAME_ABOVE units of the bar up, the font at the name's scale.
-static void CoopView_NameBox(s32 i, f32* box) {
+// True when player i's tag gets the team speaking mark this frame.
+static bool CoopView_TagSpeaks(s32 i) {
+    return (i >= 0) && (i < COOP_PLAYERS_MAX) && ((sSpeakingMask & (1u << i)) != 0);
+}
+
+// True when player i's tag gets the private radio speaking mark this frame.
+static bool CoopView_TagSpeaksPrivate(s32 i) {
+    return (i >= 0) && (i < COOP_PLAYERS_MAX) && ((sPrivateSpeakingMask & (1u << i)) != 0);
+}
+
+// The names and bars of up to three other ships can meet on the screen (#332, #7). The tag of the nearest ship stays
+// on its ship; a tag further away that would cover a nearer one goes up, TAG_GAP pixels above it, bar and name
+// together. Every tag on the screen is also kept inside a safe area: TAG_MARGIN from the screen's sides, below the
+// top HUD band (TAG_TOP) and above the radio box (TAG_BOTTOM), and out of the radar's corner and the team health bars.
+// In pixels of the 320x240 screen, set by CoopView_PlaceTags each frame.
+#define TAG_GAP 1.0f
+#define TAG_MARGIN 2.0f
+#define TAG_TOP 56.0f    // top HUD: score, shield gauge, incoming message, lives, boost, bombs
+#define TAG_BOTTOM 170.0f // the radio portrait and text box start at y 174
+static const f32 sTagHudRects[][4] = {
+    { 244.0f, 150.0f, 320.0f, 216.0f }, // the radar window at the bottom right (x 254..302, y 162..206)
+    { COOP_TEAM_HEALTH_LEFT - 2.0f, COOP_TEAM_HEALTH_TOP - 2.0f, COOP_TEAM_HEALTH_RIGHT + 2.0f,
+      COOP_TEAM_HEALTH_BOTTOM + 2.0f }, // the always-on team health bars (HUD_TeamHealth_Draw)
+};
+static f32 sTagShiftX[COOP_PLAYERS_MAX];
+static f32 sTagShiftY[COOP_PLAYERS_MAX];
+
+// Player i's bar as it stands without a shift, on the 320x240 screen: left, top, right, bottom. As
+// CoopView_DrawShieldBars puts it: from the ship's point, scale * 0.25, -BAR_HALF_WIDTH..240 - BAR_HALF_WIDTH in x and
+// BAR_ABOVE..BAR_ABOVE + 26 in y.
+static void CoopView_BarBoxBase(s32 i, f32* box) {
     f32 bar = CoopView_BarScale(i) * 0.25f;
-    f32 name = bar * CoopView_NameScale(i);
-    f32 x = -Graphics_GetSmallTextWidth((char*) CoopNames_Label(i)) * NAME_TEXEL / 2.0f;
     Vec3f corner = sBarView[i];
 
-    corner.x = sBarView[i].x + name * x;
-    corner.y = sBarView[i].y + bar * NAME_ABOVE + name * NAME_SMALL_H * NAME_TEXEL;
+    corner.x = sBarView[i].x + bar * -BAR_HALF_WIDTH;
+    corner.y = sBarView[i].y + bar * (BAR_ABOVE + 26.0f);
     CoopView_Project(&corner, &box[0], &box[1]);
-    corner.x = sBarView[i].x + name * (-x + NAME_TEXEL);
-    corner.y = sBarView[i].y + bar * NAME_ABOVE - name * NAME_TEXEL;
+    corner.x = sBarView[i].x + bar * (-BAR_HALF_WIDTH + 240.0f);
+    corner.y = sBarView[i].y + bar * BAR_ABOVE;
     CoopView_Project(&corner, &box[2], &box[3]);
 }
 
-// The lifts of this frame's names: the nearest ship first, each name then as high as it must be to clear every nearer
-// one's. Only ever up, so it ends after at most one move per nearer name.
-static void CoopView_PlaceNames(void) {
+// Player i's tag in the name plane's units: the name (shadow included) and, when it has one, the picture above it.
+// The placement box and the box the draw records with the trace both use this.
+static void CoopView_TagBounds(s32 i, f32* left, f32* right, f32* top, f32* bottom) {
+    f32 x = -Graphics_GetSmallTextWidth((char*) CoopNames_Label(i)) * NAME_TEXEL / 2.0f;
+
+    *left = x;
+    *right = -x + NAME_TEXEL;
+    *top = NAME_SMALL_H * NAME_TEXEL;
+    *bottom = -NAME_TEXEL;
+    if (CoopAvatar_Has(i)) {
+        *left = MIN(*left, -TAG_PICTURE_SIZE / 2.0f);
+        *right = MAX(*right, TAG_PICTURE_SIZE / 2.0f);
+        *top = TAG_PICTURE_TOP;
+    }
+    if (CoopView_TagSpeaks(i)) {
+        *right = MAX(*right, -x + SPEAKER_RIGHT);
+    }
+}
+
+// Player i's tag as it stands without a shift, on the 320x240 screen: left, top, right, bottom, shadow included. As
+// CoopView_DrawShieldBars puts it: from the ship's point, NAME_ABOVE units of the bar up, the name at its scale; with
+// a picture, that stands above the name.
+static void CoopView_NameBox(s32 i, f32* box) {
+    f32 bar = CoopView_BarScale(i) * 0.25f;
+    f32 name = bar * CoopView_NameScale(i);
+    f32 left, right, top, bottom;
+    Vec3f corner = sBarView[i];
+
+    CoopView_TagBounds(i, &left, &right, &top, &bottom);
+    corner.x = sBarView[i].x + name * left;
+    corner.y = sBarView[i].y + bar * NAME_ABOVE + name * top;
+    CoopView_Project(&corner, &box[0], &box[1]);
+    corner.x = sBarView[i].x + name * right;
+    corner.y = sBarView[i].y + bar * NAME_ABOVE + name * bottom;
+    CoopView_Project(&corner, &box[2], &box[3]);
+}
+
+static s32 CoopView_BoxOverlap(const f32* a, const f32* b) {
+    return (a[0] < b[2]) && (a[2] > b[0]) && (a[1] < b[3]) && (a[3] > b[1]);
+}
+
+// A player's bar and tag (name and picture) together, on the 320x240 screen: left, top, right, bottom.
+static void CoopView_TagGroupBox(s32 i, f32* box) {
+    f32 bar[4];
+    f32 name[4];
+
+    CoopView_BarBoxBase(i, bar);
+    CoopView_NameBox(i, name);
+    box[0] = MIN(bar[0], name[0]);
+    box[1] = MIN(bar[1], name[1]);
+    box[2] = MAX(bar[2], name[2]);
+    box[3] = MAX(bar[3], name[3]);
+}
+
+// Whether player tag box g, moved by dx and dy, clears every nearer tag and the HUD (and radar).
+static s32 CoopView_TagPlaceFits(const f32* g, f32 dx, f32 dy, const f32 placed[][4], s32 placedCount) {
+    f32 b[4];
+    s32 p;
+    s32 h;
+
+    for (h = 0; h < 4; h++) {
+        b[h] = g[h];
+    }
+    b[0] += dx;
+    b[2] += dx;
+    b[1] += dy;
+    b[3] += dy;
+    for (p = 0; p < placedCount; p++) {
+        if (CoopView_BoxOverlap(b, placed[p])) {
+            return 0;
+        }
+    }
+    for (h = 0; h < (s32) ARRAY_COUNT(sTagHudRects); h++) {
+        if (CoopView_BoxOverlap(b, sTagHudRects[h])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// Where this frame's tags go: the nearest ship first, each tag moved horizontally inside the screen and then vertically
+// to the nearest free place that clears every nearer tag and the HUD, inside the safe band. Upward is preferred, as in
+// #332, but a tag under the top HUD or over the radar moves down when it must. A tag with no free place above or below
+// at its own x also tries the free places beside the nearer tags and the HUD, so that it never covers another tag.
+static void CoopView_PlaceTags(void) {
+    static const f32 screen[4] = { 0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT };
     s32 order[COOP_PLAYERS_MAX];
-    f32 box[COOP_PLAYERS_MAX][4];
+    f32 group[COOP_PLAYERS_MAX][4];
+    f32 placed[COOP_PLAYERS_MAX][4];
     s32 count = 0;
+    s32 placedCount = 0;
     s32 i;
-    s32 j;
     s32 n;
-    s32 m;
-    s32 pass;
-    s32 moved;
+    s32 p;
+    s32 h;
+    s32 q;
 
     for (i = 0; i < CoopPlayers_Count(); i++) {
-        sTagLift[i] = 0.0f;
+        sTagShiftX[i] = 0.0f;
+        sTagShiftY[i] = 0.0f;
         if (!sBarOn[i] || (sBarView[i].z >= 0.0f)) {
             continue;
         }
-        CoopView_NameBox(i, box[i]);
+        CoopView_TagGroupBox(i, group[i]);
+        if (!CoopView_BoxOverlap(group[i], screen)) {
+            continue; // wholly off screen: leave it there, as upstream draws it
+        }
         // nearest first; ships as far apart in player order
         for (n = count; (n > 0) && (VEC3F_MAG(&sBarView[order[n - 1]]) > VEC3F_MAG(&sBarView[i])); n--) {
             order[n] = order[n - 1];
@@ -515,43 +777,206 @@ static void CoopView_PlaceNames(void) {
         order[n] = i;
         count++;
     }
-    for (n = 1; n < count; n++) {
+    for (n = 0; n < count; n++) {
+        f32 g[4];
+        f32 xs[1 + 2 * (COOP_PLAYERS_MAX + ARRAY_COUNT(sTagHudRects))];
+        f32 ys[3 + 2 * (COOP_PLAYERS_MAX + ARRAY_COUNT(sTagHudRects))];
+        f32 baseDx;
+        f32 bestDx = 0.0f;
+        f32 bestDy = 0.0f;
+        f32 bestMove;
+        f32 move;
+        f32 minDx;
+        f32 maxDx;
+        f32 minDy;
+        f32 maxDy;
+        f32 dx;
+        f32 dy;
+        s32 xCount = 0;
+        s32 yCount = 0;
+        s32 bestFound = false;
+        s32 valid;
+
         i = order[n];
-        for (pass = 0; pass < n; pass++) {
-            moved = false;
-            for (m = 0; m < n; m++) {
-                j = order[m];
-                if ((box[i][0] < box[j][2]) && (box[i][2] > box[j][0]) &&
-                    (box[i][1] - sTagLift[i] < box[j][3] - sTagLift[j]) &&
-                    (box[i][3] - sTagLift[i] > box[j][1] - sTagLift[j])) {
-                    sTagLift[i] = box[i][3] - (box[j][1] - sTagLift[j]) + NAME_GAP;
-                    moved = true;
-                }
-            }
-            if (!moved) {
-                break;
+        for (p = 0; p < 4; p++) {
+            g[p] = group[i][p];
+        }
+        minDx = TAG_MARGIN - g[0];
+        maxDx = SCREEN_WIDTH - TAG_MARGIN - g[2];
+        baseDx = 0.0f;
+        if (g[0] < TAG_MARGIN) {
+            baseDx = minDx;
+        } else if (g[2] > SCREEN_WIDTH - TAG_MARGIN) {
+            baseDx = maxDx;
+        }
+        if (minDx > maxDx) {
+            maxDx = minDx; // wider than the margins allow: keep its left edge at TAG_MARGIN
+            baseDx = minDx;
+        }
+        minDy = TAG_TOP - g[1];
+        maxDy = TAG_BOTTOM - g[3];
+        if (minDy > maxDy) {
+            maxDy = minDy; // taller than the safe band: keep its top at TAG_TOP
+        }
+        xs[xCount++] = baseDx;
+        for (p = 0; p < placedCount; p++) {
+            xs[xCount++] = placed[p][0] - TAG_GAP - g[2]; // left of the nearer tag
+            xs[xCount++] = placed[p][2] + TAG_GAP - g[0]; // right of it
+        }
+        for (h = 0; h < (s32) ARRAY_COUNT(sTagHudRects); h++) {
+            xs[xCount++] = sTagHudRects[h][0] - TAG_GAP - g[2];
+            xs[xCount++] = sTagHudRects[h][2] + TAG_GAP - g[0];
+        }
+        ys[yCount++] = 0.0f;
+        ys[yCount++] = minDy;
+        ys[yCount++] = maxDy;
+        for (p = 0; p < placedCount; p++) {
+            ys[yCount++] = placed[p][1] - TAG_GAP - g[3]; // above the nearer tag
+            ys[yCount++] = placed[p][3] + TAG_GAP - g[1]; // below it
+        }
+        for (h = 0; h < (s32) ARRAY_COUNT(sTagHudRects); h++) {
+            if ((g[0] + baseDx < sTagHudRects[h][2]) && (g[2] + baseDx > sTagHudRects[h][0])) {
+                ys[yCount++] = sTagHudRects[h][1] - TAG_GAP - g[3];
+                ys[yCount++] = sTagHudRects[h][3] + TAG_GAP - g[1];
             }
         }
+        for (q = 0; q < xCount; q++) {
+            dx = xs[q];
+            if (q > 0) {
+                if (bestFound) {
+                    break; // a place at the tag's own x was found: keep it there
+                }
+                if ((dx < minDx - 0.001f) || (dx > maxDx + 0.001f)) {
+                    continue;
+                }
+                dx = CLAMP(dx, minDx, maxDx);
+            }
+            for (p = 0; p < yCount; p++) {
+                dy = ys[p];
+                if ((dy < minDy - 0.001f) || (dy > maxDy + 0.001f)) {
+                    continue;
+                }
+                dy = CLAMP(dy, minDy, maxDy);
+                valid = CoopView_TagPlaceFits(g, dx, dy, placed, placedCount);
+                if (!valid) {
+                    continue;
+                }
+                // Prefer no move or an upward move, as #332 lifts names, then the smallest move.
+                move = fabsf(dx - baseDx) + fabsf(dy);
+                bestMove = bestFound ? (fabsf(bestDx - baseDx) + fabsf(bestDy)) : 0.0f;
+                if (!bestFound || (((dy <= 0.0f) && (bestDy > 0.0f)) ||
+                                   (((dy <= 0.0f) == (bestDy <= 0.0f)) && (move < bestMove - 0.0001f)))) {
+                    bestDx = dx;
+                    bestDy = dy;
+                    bestFound = true;
+                }
+            }
+        }
+        if (!bestFound) {
+            bestDx = baseDx;
+            bestDy = CLAMP(0.0f, minDy, maxDy);
+        }
+        sTagShiftX[i] = bestDx;
+        sTagShiftY[i] = bestDy;
+        for (p = 0; p < 4; p++) {
+            placed[placedCount][p] = g[p];
+        }
+        placed[placedCount][0] += bestDx;
+        placed[placedCount][2] += bestDx;
+        placed[placedCount][1] += bestDy;
+        placed[placedCount][3] += bestDy;
+        placedCount++;
     }
 }
 
-// Player i's name, centred on x 0 from y 0 up, with a dark copy one texel down and right behind it so it reads on sky
-// and ground alike. The owner chose the name alone as the mark, no letter (#257).
+// A shift in pixels of the 320x240 screen as a shift in the camera's view units at this tag's depth.
+static void CoopView_TagShiftView(s32 i, f32* vx, f32* vy) {
+    f32 unit = -sBarView[i].z / ((SCREEN_HEIGHT / 2.0f) * CoopView_Cot());
+
+    *vx = sTagShiftX[i] * unit;
+    *vy = -sTagShiftY[i] * unit;
+}
+
+// Player i's own picture, centred on x 0 from TAG_PICTURE_BOTTOM up, TAG_PICTURE_SIZE units square in the units of
+// the name.
+static void CoopView_Avatar(u16* texture) {
+    f32 scale = TAG_PICTURE_SIZE / (f32) COOP_AVATAR_SIZE;
+
+    Matrix_Push(&gGfxMatrix);
+    Matrix_Translate(gGfxMatrix, -TAG_PICTURE_SIZE / 2.0f, TAG_PICTURE_BOTTOM, 0.0f, MTXF_APPLY);
+    Matrix_Scale(gGfxMatrix, scale, scale, 1.0f, MTXF_APPLY);
+    Matrix_SetGfxMtx(&gMasterDisp);
+    gDPLoadTextureBlock(gMasterDisp++, texture, G_IM_FMT_RGBA, G_IM_SIZ_16b, COOP_AVATAR_SIZE, COOP_AVATAR_SIZE, 0,
+                        G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK,
+                        G_TX_NOLOD, G_TX_NOLOD);
+    gSPVertex(gMasterDisp++, sAvatarVtx, 4, 0);
+    gSP2Triangles(gMasterDisp++, 0, 1, 2, 0, 1, 2, 3, 0);
+    Matrix_Pop(&gGfxMatrix);
+}
+
+// The speaking mark beside a tag's name: a speaker and two sound waves, its lower left corner at x, y 0, in units of
+// the name. A dark copy one texel down and right sits behind it, as behind the name. Team speech is green, private
+// radio speech is amber.
+static void CoopView_Speaker(f32 x, bool privateMark) {
+    Matrix_Push(&gGfxMatrix);
+    Matrix_Translate(gGfxMatrix, x, 0.0f, 0.0f, MTXF_APPLY);
+    Matrix_Scale(gGfxMatrix, NAME_TEXEL, NAME_TEXEL, 1.0f, MTXF_APPLY);
+    RCP_SetupDL(&gMasterDisp, SETUPDL_12);
+    gSPClearGeometryMode(gMasterDisp++, G_CULL_BACK);
+    gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 0, 0, 0, 200);
+    Matrix_Push(&gGfxMatrix);
+    Matrix_Translate(gGfxMatrix, 1.0f, -1.0f, 0.0f, MTXF_APPLY);
+    Matrix_SetGfxMtx(&gMasterDisp);
+    gSPDisplayList(gMasterDisp++, sSpeakerDL);
+    Matrix_Pop(&gGfxMatrix);
+    if (privateMark) {
+        gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 150, 70, 255);
+    } else {
+        gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 120, 255, 150, 255);
+    }
+    Matrix_SetGfxMtx(&gMasterDisp);
+    gSPDisplayList(gMasterDisp++, sSpeakerDL);
+    Matrix_Pop(&gGfxMatrix);
+}
+
+// Player i's tag above the bar: its name (#257, #258: the player's custom name, else the character's), when it has a
+// picture, the picture above the name (#257: no letter), and when the player is speaking now, the speaker mark beside
+// the name. The name is centred on x 0 from y 0 up, with a dark copy one texel down and right behind it so it reads
+// on sky and ground alike.
 static void CoopView_DrawTag(s32 i) {
     const char* name = CoopNames_Label(i);
     f32 x = -Graphics_GetSmallTextWidth((char*) name) * NAME_TEXEL / 2.0f;
+    f32 left, right, top, bottom;
 
-    // #332: the box the trace reports, shadow included
-    CoopView_TagCorner(x, NAME_SMALL_H * NAME_TEXEL, &sTagBox[i][0], &sTagBox[i][1]);
-    CoopView_TagCorner(-x + NAME_TEXEL, -NAME_TEXEL, &sTagBox[i][2], &sTagBox[i][3]);
+    // #332: the box the trace reports, shadow and picture included
+    CoopView_TagBounds(i, &left, &right, &top, &bottom);
+    CoopView_TagCorner(left, top, &sTagBox[i][0], &sTagBox[i][1]);
+    CoopView_TagCorner(right, bottom, &sTagBox[i][2], &sTagBox[i][3]);
 
     sTagPlace[i] = sDrawPlace++; // #342: for the trace
+    if (CoopView_TagSpeaks(i) || CoopView_TagSpeaksPrivate(i)) {
+        CoopView_Speaker(-x + SPEAKER_LEFT, !CoopView_TagSpeaks(i));
+        sTagSpeakerShown[i] = true;
+    }
     RCP_SetupDL(&gMasterDisp, SETUPDL_62);
     gDPSetTextureFilter(gMasterDisp++, G_TF_POINT);
     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 0, 0, 0, 200);
     CoopView_SmallText(name, x + NAME_TEXEL, -NAME_TEXEL);
-    gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 255, 255, 255);
+    {
+        const uint8_t* rgb = CoopShipColor_PlayerRgb(i);
+
+        if (rgb != NULL) {
+            gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, rgb[0], rgb[1], rgb[2], 255);
+        } else {
+            gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 255, 255, 255);
+        }
+    }
     CoopView_SmallText(name, x, 0.0f);
+    if (CoopAvatar_Has(i)) {
+        gDPSetTextureFilter(gMasterDisp++, G_TF_BILERP);
+        CoopView_Avatar((u16*) CoopAvatar_TexNow(i)); // COOP: the talking copy on the flip's frames (avatar.h)
+        sTagPicShown[i] = true;
+    }
     gDPSetTextureFilter(gMasterDisp++, G_TF_BILERP);
     sTagShown[i] = true;
 }
@@ -561,14 +986,22 @@ static void CoopView_DrawTag(s32 i) {
 void CoopView_DrawShieldBars(void) {
     f32 scale;
     f32 tagScale;
-    f32 lift;
+    f32 shiftX;
+    f32 shiftY;
     f32 shields;
     s32 i;
 
     if (!CoopPlayers_IsCoop()) {
         return;
     }
-    CoopView_PlaceNames(); // #332
+#ifdef USE_NETWORKING
+    sSpeakingMask = CoopVoice_SpeakingMask();
+    sPrivateSpeakingMask = CoopVoice_PrivateSpeakingMask();
+#else
+    sSpeakingMask = 0;
+    sPrivateSpeakingMask = 0;
+#endif
+    CoopView_PlaceTags(); // #332, #7
     sDrawPlace = 0;
     for (i = 0; i < CoopPlayers_Count(); i++) {
         if (!sBarOn[i] || (sBarView[i].z >= 0.0f)) {
@@ -579,8 +1012,9 @@ void CoopView_DrawShieldBars(void) {
         scale = CoopView_BarScale(i);
         shields = MIN(gPlayer[i].shields, 255) / 255.0f;
 
+        CoopView_TagShiftView(i, &shiftX, &shiftY);
         Matrix_Push(&gGfxMatrix);
-        Matrix_Translate(gGfxMatrix, sBarView[i].x, sBarView[i].y, sBarView[i].z, MTXF_APPLY);
+        Matrix_Translate(gGfxMatrix, sBarView[i].x + shiftX, sBarView[i].y + shiftY, sBarView[i].z, MTXF_APPLY);
         Matrix_Scale(gGfxMatrix, scale * 0.25f, scale * 0.25f, 1.0f, MTXF_APPLY);
         RCP_SetupDL(&gMasterDisp, SETUPDL_12);
         gSPClearGeometryMode(gMasterDisp++, G_CULL_BACK);
@@ -593,7 +1027,13 @@ void CoopView_DrawShieldBars(void) {
         if (shields < 0.25f) {
             gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 40, 0, 255);
         } else {
-            gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 80, 220, 80, 255);
+            const uint8_t* rgb = CoopShipColor_PlayerRgb(i);
+
+            if (rgb != NULL) {
+                gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, rgb[0], rgb[1], rgb[2], 255);
+            } else {
+                gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 80, 220, 80, 255);
+            }
         }
         CoopView_DrawBar(shields);
         Matrix_Pop(&gGfxMatrix);
@@ -610,12 +1050,12 @@ void CoopView_DrawShieldBars(void) {
         FrameInterpolation_RecordOpenChild("CoopShieldName", i);
         scale = CoopView_BarScale(i);
 
+        CoopView_TagShiftView(i, &shiftX, &shiftY);
         Matrix_Push(&gGfxMatrix);
-        Matrix_Translate(gGfxMatrix, sBarView[i].x, sBarView[i].y, sBarView[i].z, MTXF_APPLY);
+        Matrix_Translate(gGfxMatrix, sBarView[i].x + shiftX, sBarView[i].y + shiftY, sBarView[i].z, MTXF_APPLY);
         Matrix_Scale(gGfxMatrix, scale * 0.25f, scale * 0.25f, 1.0f, MTXF_APPLY);
-        // #257, #258: the name above the bar, the size it has far away; #332: lifted clear of a nearer ship's name
-        lift = sTagLift[i] * -sBarView[i].z / ((SCREEN_HEIGHT / 2) * CoopView_Cot()) / (scale * 0.25f);
-        Matrix_Translate(gGfxMatrix, 0.0f, NAME_ABOVE + lift, 0.0f, MTXF_APPLY);
+        // #257, #258: the name above the bar, the size it has far away; #332, #7: its tag placed clear of others
+        Matrix_Translate(gGfxMatrix, 0.0f, NAME_ABOVE, 0.0f, MTXF_APPLY);
         tagScale = CoopView_NameScale(i);
         Matrix_Scale(gGfxMatrix, tagScale, tagScale, 1.0f, MTXF_APPLY);
         CoopView_DrawTag(i);
@@ -627,6 +1067,14 @@ void CoopView_DrawShieldBars(void) {
 
 int32_t CoopView_TagShown(int32_t index) {
     return (index >= 0) && (index < COOP_PLAYERS_MAX) && sTagShown[index];
+}
+
+int32_t CoopView_TagPicShown(int32_t index) {
+    return (index >= 0) && (index < COOP_PLAYERS_MAX) && sTagPicShown[index];
+}
+
+int32_t CoopView_TagSpeakerShown(int32_t index) {
+    return (index >= 0) && (index < COOP_PLAYERS_MAX) && sTagSpeakerShown[index];
 }
 
 int32_t CoopView_TagBox(int32_t index, float* box, float* bar, int32_t* place) {
@@ -645,7 +1093,7 @@ int32_t CoopView_TagBox(int32_t index, float* box, float* bar, int32_t* place) {
 }
 
 float CoopView_TagLift(int32_t index) {
-    return CoopView_TagShown(index) ? sTagLift[index] : 0.0f;
+    return CoopView_TagShown(index) ? -sTagShiftY[index] : 0.0f;
 }
 
 float CoopView_ShieldBar(int32_t index) {

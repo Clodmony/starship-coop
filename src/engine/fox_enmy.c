@@ -1,4 +1,5 @@
 #include "global.h"
+#include "port/coop/game/balance.h" // COOP: co-op balance scaling (follow-up item 10)
 #include "port/coop/game/players.h" // COOP: whose sound it is (#30)
 #include "port/coop/game/hits.h"    // COOP: hits on the other players (#136)
 #include "port/coop/game/aim.h"     // COOP: enemies aim at the nearest human (#193)
@@ -1101,6 +1102,26 @@ void func_enmy_80063F74(Item* item) {
     item->width = item->obj.rot.z * 100.0f;
 }
 
+// COOP: slots whose health co-op balance has already scaled (follow-up item 10).
+static bool sActorBalanced[ARRAY_COUNT(gActors)];
+static bool sBossBalanced[ARRAY_COUNT(gBosses)];
+
+static void Balance_ScaleActor(Actor* actor, s32 index) {
+    if ((actor->health > 0) && !sActorBalanced[index]) {
+        if (!((actor->obj.id == OBJ_ACTOR_ALLRANGE) && (actor->aiType <= AI360_PEPPY))) {
+            actor->health = (s16) CoopBalance_EnemyHealth(actor->health);
+        }
+        sActorBalanced[index] = true;
+    }
+}
+
+static void Balance_ScaleBoss(Boss* boss, s32 index) {
+    if ((boss->health > 0) && !sBossBalanced[index]) {
+        boss->health = (s16) CoopBalance_EnemyHealth(boss->health);
+        sBossBalanced[index] = true;
+    }
+}
+
 void Object_Init(s32 index, ObjectId objId) {
     s32 i;
     s32 j;
@@ -1108,6 +1129,14 @@ void Object_Init(s32 index, ObjectId objId) {
     f32 zRot;
     f32 sp4C;
     PosRot* var_v0;
+
+    // COOP: a reused enemy or boss slot starts unmarked.
+    if ((objId >= OBJ_ACTOR_START) && (objId < OBJ_ACTOR_MAX) && (gActors[index].health <= 0)) {
+        sActorBalanced[index] = false;
+    }
+    if ((objId >= OBJ_BOSS_START) && (objId < OBJ_BOSS_MAX) && (gBosses[index].health <= 0)) {
+        sBossBalanced[index] = false;
+    }
 
     switch (objId) {
         case OBJ_SPRITE_CO_SMOKE:
@@ -1432,6 +1461,28 @@ void Object_Init(s32 index, ObjectId objId) {
         case OBJ_ACTOR_AQ_JELLYFISH:
             Aquas_AqJellyfish_Init(&gActors[index]);
             break;
+    }
+    // COOP: co-op balance scales enemy and boss health with the player count (follow-up item 10). Scale the target
+    // and any enemy or boss parts an init function put in OBJ_INIT slots (for example a carrier's parts). Each
+    // slot is marked, so a part's own Object_Init later does not scale it again.
+    if ((objId >= OBJ_ACTOR_START) && (objId < OBJ_ACTOR_MAX)) {
+        Balance_ScaleActor(&gActors[index], index);
+        for (i = 0; i < ARRAY_COUNT(gActors); i++) {
+            if ((gActors[i].obj.status == OBJ_FREE) || (gActors[i].health <= 0)) {
+                sActorBalanced[i] = false;
+            } else if (gActors[i].obj.status == OBJ_INIT) {
+                Balance_ScaleActor(&gActors[i], i);
+            }
+        }
+    } else if ((objId >= OBJ_BOSS_START) && (objId < OBJ_BOSS_MAX)) {
+        Balance_ScaleBoss(&gBosses[index], index);
+        for (i = 0; i < ARRAY_COUNT(gBosses); i++) {
+            if ((gBosses[i].obj.status == OBJ_FREE) || (gBosses[i].health <= 0)) {
+                sBossBalanced[i] = false;
+            } else if (gBosses[i].obj.status == OBJ_INIT) {
+                Balance_ScaleBoss(&gBosses[i], i);
+            }
+        }
     }
 }
 
