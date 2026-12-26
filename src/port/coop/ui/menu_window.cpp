@@ -58,8 +58,6 @@ extern GameState gGameState;
 #include "port/coop/game/ship_model.h"
 #include "port/coop/game/split.h" // COOP: local split screen controls (WP-13)
 #include "port/coop/game/webcam.h"
-#include "port/coop/net/account.h"
-#include "port/coop/net/account_http.h"
 #include "port/coop/session/identity_game.h"
 #include "port/coop/session/session_id.h"
 #include "port/coop/test/menu_driver.h"
@@ -138,11 +136,6 @@ const char* const kSeatShipCvar2 = "gCoopShip2";
 // Saved player profiles (gCoopProfile1 to gCoopProfile4) and the preferred wingman asked for on join.
 const char* const kProfileCvar = "gCoopProfile%d";
 const char* const kPreferredPickCvar = "gCoopPreferredPick";
-// Open Net player accounts (account.h): the account server typed in the Account box, the username and the sign-in
-// token of the last good sign-in (kept in the config; cleared on sign-out or when the server no longer takes it).
-const char* const kAccountServerCvar = "gCoopAccountServer";
-const char* const kAccountUserCvar = "gCoopAccountUser";
-const char* const kAccountTokenCvar = "gCoopAccountToken";
 // Where published Windows and Linux packages, checksums and release notes live (#358).
 const char* const kReleasesUrl = "https://github.com/Clodmony/starship-coop/releases";
 constexpr size_t kPicturePathSize = 260;
@@ -248,15 +241,6 @@ int sProfileIndex;
 char sProfileName[COOP_ROOM_PRESET_NAME];
 char sProfileMessage[160];
 uint8_t sPreferredPick;
-// The Account box on the Open Net tab (account.h): the typed server address, username and password fields, the saved
-// token to check at start, and the state machine with the one request in flight.
-char sAccountServer[COOP_ACCOUNT_URL_MAX + 1];
-char sAccountUser[COOP_ACCOUNT_USER_MAX + 1];
-char sAccountPassword[COOP_ACCOUNT_PASS_MAX + 1];
-char sAccountSavedToken[COOP_ACCOUNT_TOKEN_MAX + 1];
-bool sAccountTriedRestore;
-CoopAccountState sAccount;
-CoopAccountRequest sAccountRequest;
 // Shareable ship palette code (full color picker).
 char sPaletteCode[COOP_SHIP_PALETTE_CODE_SIZE];
 char sPaletteMessage[160];
@@ -289,7 +273,6 @@ void PollPictureDialog();
 #endif
 void PollRelayCheck();
 void PollOpenNetSearch();
-void PollAccount();
 void DrawJoinCodeField();
 
 // Stops all game input while the player moves through the Co-op window with the keys or types in its field. A window
@@ -341,7 +324,6 @@ class MenuWindow : public Ship::GuiWindow {
 #endif
         PollRelayCheck();
         PollOpenNetSearch();
-        PollAccount();
         bool shown = IsVisible();
         const bool inSession = sMenu.phase != COOP_MENU_IDLE;
         ImGuiIO& io = ImGui::GetIO();
@@ -2840,237 +2822,6 @@ void PollOpenNetSearch() {
     sOpenNetSearchDone.store(false);
 }
 
-// ---- Open Net player accounts (account.h, account_http.h, tools/coop/accounts_server.py) ----
-
-// The account server the box uses: the address typed in the Account box when it is a full http:// or https:// address;
-// else https:// with the host of the Open Net server field (the same computer or the same name); "" when neither works.
-void Account_ServerForRequest(char* out, size_t cap) {
-    char text[COOP_MENU_ADDRESS_SIZE + 16];
-    char host[COOP_MENU_ADDRESS_SIZE];
-    const char* stop;
-    size_t n;
-
-    if ((out == nullptr) || (cap == 0)) {
-        return;
-    }
-    if (CoopAccount_CleanServer(sAccountServer, out, cap)) {
-        return;
-    }
-    out[0] = '\0';
-    stop = strpbrk(sOpenNetServer, ":/");
-    n = (stop != nullptr) ? (size_t) (stop - sOpenNetServer) : strlen(sOpenNetServer);
-    if ((n == 0) || (n >= sizeof(host))) {
-        return;
-    }
-    memcpy(host, sOpenNetServer, n);
-    host[n] = '\0';
-    snprintf(text, sizeof(text), "https://%s", host);
-    if (!CoopAccount_CleanServer(text, out, cap)) {
-        out[0] = '\0';
-    }
-}
-
-// The profile the game sends: the lobby name, the 48 x 48 picture if there is one, local seat 0's ship colors and the
-// preferred wingman: the same things a player types in the window.
-void Account_BuildProfile(CoopAccountProfile* out) {
-    CoopAccount_EmptyProfile(out);
-    CoopAccount_CleanName(sName, out->name);
-    if (sHasAvatar) {
-        out->hasPicture = true;
-        memcpy(out->picture, sAvatar, COOP_ACCOUNT_PICTURE_BYTES);
-    }
-    out->scheme = sMenu.shipScheme;
-    out->accent = sMenu.shipAccent;
-    memcpy(out->custom, sMenu.shipCustom[0], 3);
-    memcpy(out->accentCustom, sMenu.shipAccentCustom[0], 3);
-    out->wingman = sPreferredPick;
-}
-
-// Puts a profile that came from the account into the game: name, picture, local seat 0's ship colors and the preferred
-// wingman, and saves them like edits in the window do. A picture from the account replaces a picture file path; no
-// picture clears it.
-void Account_ApplyProfile(const CoopAccountProfile& profile) {
-    char clean[COOP_NAME_MAX + 1];
-
-    CoopSession_CleanName(profile.name, clean);
-    if (clean[0] != '\0') {
-        snprintf(sName, sizeof(sName), "%s", clean);
-        CVarSetString(kNameCvar, sName);
-        CoopMenu_SetName(&sMenu, sName);
-    }
-    sPicturePath[0] = '\0';
-    CVarSetString(kPictureCvar, "");
-    if (profile.hasPicture) {
-        memcpy(sAvatar, profile.picture, COOP_AVATAR_BYTES);
-        sHasAvatar = true;
-        sPictureMessage[0] = '\0';
-    } else {
-        memset(sAvatar, 0, sizeof(sAvatar));
-        sHasAvatar = false;
-    }
-    CoopMenu_SetAvatar(&sMenu, sHasAvatar ? sAvatar : nullptr);
-    SeatColor_Apply(0, profile.scheme, profile.accent, profile.custom, profile.accentCustom, sMenu.shipModel);
-    sPreferredPick = static_cast<uint8_t>((profile.wingman <= COOP_ACCOUNT_WINGMAN_MAX) ? profile.wingman : 0);
-    CoopMenu_SetPreferredPick(&sMenu, sPreferredPick);
-    CVarSetInteger(kPreferredPickCvar, sPreferredPick);
-    SaveShipColorsIfChanged();
-    SaveCvars();
-}
-
-// Hands the filled request to the HTTP layer and wipes the request's body, which can hold a password.
-void Account_Send() {
-    bool started = CoopAccountHttp_Start(sAccountRequest.method, sAccountRequest.url, sAccountRequest.token,
-                                         sAccountRequest.body);
-
-    memset(sAccountRequest.body, 0, sizeof(sAccountRequest.body));
-    if (!started) {
-        CoopAccount_Fail(&sAccount, "Could not start the account request.");
-    }
-}
-
-// The sign-in worked (or the saved sign-in was checked): keep the user and token in the config for the next start.
-// The server saved is the one that answered: the typed address, or https:// with the Open Net server's host when the
-// field was empty, so the next start can check the token without the player typing it again.
-void Account_RememberSignIn() {
-    char server[COOP_ACCOUNT_URL_MAX + 1];
-
-    snprintf(sAccountSavedToken, sizeof(sAccountSavedToken), "%s", sAccount.token);
-    Account_ServerForRequest(server, sizeof(server));
-    CVarSetString(kAccountServerCvar, (server[0] != '\0') ? server : sAccountServer);
-    CVarSetString(kAccountUserCvar, sAccount.user);
-    CVarSetString(kAccountTokenCvar, sAccount.token);
-    SaveCvars();
-}
-
-// Signed out, or the server no longer takes the token: forget the saved sign-in.
-void Account_ForgetSignIn() {
-    sAccountSavedToken[0] = '\0';
-    CVarSetString(kAccountUserCvar, "");
-    CVarSetString(kAccountTokenCvar, "");
-    SaveCvars();
-}
-
-void Account_SignIn(bool create) {
-    char server[COOP_ACCOUNT_URL_MAX + 1];
-    CoopAccountProfile profile;
-    bool started;
-
-    Account_ServerForRequest(server, sizeof(server));
-    if (create) {
-        Account_BuildProfile(&profile);
-        started = CoopAccount_BeginRegister(&sAccount, server, sAccountUser, sAccountPassword, &profile, &sAccountRequest);
-    } else {
-        started = CoopAccount_BeginLogin(&sAccount, server, sAccountUser, sAccountPassword, &sAccountRequest);
-    }
-    memset(sAccountPassword, 0, sizeof(sAccountPassword)); // typed once, never kept
-    if (started) {
-        Account_Send();
-    }
-}
-
-// Sync profile: sends the profile as it is in the window now, after the player changed the name, picture or colors.
-void Account_Push() {
-    char server[COOP_ACCOUNT_URL_MAX + 1];
-    CoopAccountProfile profile;
-
-    Account_ServerForRequest(server, sizeof(server));
-    Account_BuildProfile(&profile);
-    if (CoopAccount_BeginPush(&sAccount, server, &profile, &sAccountRequest)) {
-        Account_Send();
-    }
-}
-
-void Account_SignOut() {
-    char server[COOP_ACCOUNT_URL_MAX + 1];
-
-    Account_ServerForRequest(server, sizeof(server));
-    if ((server[0] != '\0') && CoopAccount_BeginLogout(&sAccount, server, &sAccountRequest)) {
-        Account_Send();
-        return;
-    }
-    // No usable account server address: sign out on this computer only. The token runs out on the server by itself.
-    if (CoopAccount_BeginLogout(&sAccount, "http://127.0.0.1", &sAccountRequest)) {
-        memset(sAccountRequest.body, 0, sizeof(sAccountRequest.body));
-        if ((CoopAccount_HandleReply(&sAccount, 0, "", "") & COOP_ACCOUNT_APPLY_SIGNED_OUT) != 0) {
-            Account_ForgetSignIn();
-        }
-    }
-}
-
-// Called every frame from UpdateElement: on the first frame, checks a saved sign-in (token in the config); then drives
-// the one request in flight and does what its reply asks for.
-void PollAccount() {
-    int status = 0;
-    char body[COOP_ACCOUNT_REPLY_MAX];
-    char error[160];
-    int apply;
-
-    if (!sAccountTriedRestore) {
-        char server[COOP_ACCOUNT_URL_MAX + 1];
-
-        sAccountTriedRestore = true;
-        Account_ServerForRequest(server, sizeof(server));
-        if ((sAccountSavedToken[0] != '\0') && (sAccountUser[0] != '\0') && (server[0] != '\0')) {
-            if (CoopAccount_BeginRestore(&sAccount, server, sAccountSavedToken, &sAccountRequest)) {
-                Account_Send();
-            }
-        }
-    }
-    if (!CoopAccountHttp_Busy() || !CoopAccountHttp_Poll(&status, body, sizeof(body), error, sizeof(error))) {
-        return;
-    }
-    apply = CoopAccount_HandleReply(&sAccount, status, body, error);
-    if ((apply & COOP_ACCOUNT_APPLY_PROFILE) != 0) {
-        Account_ApplyProfile(sAccount.profile);
-        Account_RememberSignIn();
-    } else if ((apply & COOP_ACCOUNT_APPLY_SIGNED_OUT) != 0) {
-        Account_ForgetSignIn();
-    }
-}
-
-// The Account box at the top of the Open Net tab. Signed out: server address (empty uses the Open Net server's name
-// over https), username, password, Sign in and Create account. Signed in: who, Sync profile to account, Sign out. The
-// status line is always shown.
-void DrawAccount() {
-    if (!sAccount.signedIn) {
-        DrawField("account-server", "Account server", sAccountServer, sizeof(sAccountServer), ImGuiInputTextFlags_None);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("An account server address, http://... or https://.... Empty: https:// with the name of "
-                              "the Open Net server below.");
-        }
-        DrawField("account-user", "Username", sAccountUser, sizeof(sAccountUser), ImGuiInputTextFlags_None);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("3 to 20 letters, digits or _.");
-        }
-        DrawField("account-pass", "Password", sAccountPassword, sizeof(sAccountPassword), ImGuiInputTextFlags_Password);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("8 to 64 characters. The password goes to the account server and is not kept.");
-        }
-        if (Button("account-sign-in", "Sign in", !sAccount.waiting)) {
-            Account_SignIn(false);
-        }
-        if (Button("account-create", "Create account", !sAccount.waiting)) {
-            Account_SignIn(true);
-        }
-    } else {
-        char line[COOP_ACCOUNT_USER_MAX + 32];
-
-        snprintf(line, sizeof(line), "Signed in as %s.", sAccount.user);
-        if (strcmp(sAccount.status, line) != 0) {
-            Text("account-name", line); // shown when the status line says something else
-        }
-        if (Button("account-push", "Sync profile to account", !sAccount.waiting)) {
-            Account_Push();
-        }
-        if (Button("account-sign-out", "Sign out", !sAccount.waiting)) {
-            Account_SignOut();
-        }
-    }
-    Text("account-status", sAccount.status);
-    Text("account-model-note", "Your account keeps your name, picture, ship colors and wingman. It does not keep the ship model.");
-    UIWidgets::PaddedSeparator();
-}
-
 void DrawOpenNet() {
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     const float joinWidth = ButtonWidth("Join Open Net");
@@ -3079,7 +2830,6 @@ void DrawOpenNet() {
     float used = 0.0f;
     const float rowWidth = ImGui::GetContentRegionAvail().x;
 
-    DrawAccount();
     DrawField("open-net-server", "Open Net server", sOpenNetServer, sizeof(sOpenNetServer), ImGuiInputTextFlags_None);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("An open-net server with the room kit lets friends join by room code, or join a public room "
@@ -5206,19 +4956,16 @@ void Setup() {
     }
     snprintf(sRelayServer, sizeof(sRelayServer), "%s", CVarGetString(kRelayServerCvar, ""));
     snprintf(sOpenNetServer, sizeof(sOpenNetServer), "%s", CVarGetString(kOpenNetServerCvar, ""));
-    // Account box: the saved server, username and token; the token is checked once the window ticks (PollAccount).
-    CoopAccount_Reset(&sAccount);
-    snprintf(sAccountServer, sizeof(sAccountServer), "%s", CVarGetString(kAccountServerCvar, ""));
-    CoopAccount_LowerUser(CVarGetString(kAccountUserCvar, ""), sAccountUser, sizeof(sAccountUser));
-    if (!CoopAccount_ValidUsername(sAccountUser)) {
-        sAccountUser[0] = '\0';
+    // The Open Net Account box is gone: erase the sign-in an older build saved in the config (the token is a
+    // bearer credential) and save the config when one was there.
+    if ((CVarGetString("gCoopAccountServer", nullptr) != nullptr) ||
+        (CVarGetString("gCoopAccountUser", nullptr) != nullptr) ||
+        (CVarGetString("gCoopAccountToken", nullptr) != nullptr)) {
+        CVarClear("gCoopAccountServer");
+        CVarClear("gCoopAccountUser");
+        CVarClear("gCoopAccountToken");
+        SaveCvars();
     }
-    snprintf(sAccountSavedToken, sizeof(sAccountSavedToken), "%s", CVarGetString(kAccountTokenCvar, ""));
-    if (!CoopAccount_ValidToken(sAccountSavedToken)) {
-        sAccountSavedToken[0] = '\0';
-    }
-    sAccountPassword[0] = '\0';
-    sAccountTriedRestore = false;
     sOpenNetRoom[0] = '\0';
     sOpenNetFriendInput[0] = '\0';
     sOpenNetSearched = false;
@@ -5318,10 +5065,6 @@ void Destroy() {
     sChatInput[0] = '\0';
     CoopVoice_Shutdown();
     CoopWebcam_Shutdown();
-    CoopAccountHttp_Stop();
-    memset(sAccountPassword, 0, sizeof(sAccountPassword));
-    memset(sAccountRequest.body, 0, sizeof(sAccountRequest.body));
-    CoopAccount_Reset(&sAccount);
     SetGameInputBlocks(false);
     sControlsReset = false;
     {

@@ -216,26 +216,6 @@ turns the relay on; allow that port in the firewall for players on other compute
 `python tools/coop/open_net_server_test.py` tests the helper without a network; a server started by the helper has not
 yet been tried with players on other computers.
 
-**Open Net player accounts (optional):** at the top of the **Open Net** tab, the **Account** box signs in to an account
-server (or creates an account there). An account keeps your profile — lobby name, picture, ship colors (not the ship
-model) and preferred wingman — so the same profile follows you to another PC. Type the account server address into **Account server**
-(`http://...` or `https://...`; leave it empty to use `https://` with the Open Net server's name), your username and
-password, then click **Sign in** or **Create account**. The box says "Signed in as <name>." and the account's profile
-is applied (name, picture, ship colors of the first local seat, preferred wingman). After you change any of those,
-click **Sync profile to account** to save them to the account; **Sign out** ends the sign-in. The username, server and
-sign-in token stay in your config (`gCoopAccountServer`, `gCoopAccountUser`, `gCoopAccountToken`), and the next start
-checks the saved sign-in by itself and applies the account's profile. The password is never saved. To start an account
-server on your own PC, run `python tools/coop/accounts_server.py` (in a package: `py -3 accounts-server.py` or
-`python3 accounts-server.py`): it needs Python 3.8 or newer and nothing outside the standard library, listens on TCP
-port 36101 (`--local` for this computer only, `--port N`, `--db PATH`, `--no-register` to close new sign-ups,
-`--check` shows what would run), and keeps accounts in `accounts.sqlite` in its folder. Use it on localhost or a
-trusted network, or put it behind HTTPS (for example Caddy); without HTTPS the password travels in clear text. Each
-account has one sign-in at a time (a new sign-in ends the old one), a sign-in lasts 30 days, and there is no email or
-password recovery yet. An account server is not needed to play. Checked with `accounts_server_test.py` (93 checks),
-`account_test.py` (1,662 checks) and the scripted `game_account` run against the real server on 127.0.0.1. On
-2026-12-22 the game and a Linux PC (a virtual machine) signed in and synced a profile through the server behind HTTPS
-(Caddy, with a test certificate); a certificate from a public CA and a server on the internet were not tried.
-
 **In the game (co-op lobby):** while a session is open and no level has started, the title screen shows a waiting room
 drawn by the game itself (`src/port/coop/ui/lobby.c`, `lobby_game.c`, `lobby_rml.cpp`) in a Star Fox-like navy and gold
 frame. It lists every player with name, character, ship model, ship color and ping, offers the wingmen to a client,
@@ -412,15 +392,6 @@ No dates are promised for any of this.
 
 ### Follow-up features (2026-12-21)
 
-- **Open Net accounts (smallest version):** the **Account** box at the top of the **Open Net** tab signs in to a small
-  Python + SQLite account server (`tools/coop/accounts_server.py`, in a package `accounts-server.py`), creates an
-  account there, and syncs your profile (lobby name, picture, ship colors, preferred wingman) to it and back. Sign in,
-  Create account, Sync profile to account and Sign out; a saved sign-in is checked on the next start and applies the
-  account's profile. Rules in `src/port/coop/net/account.c`, HTTP with libcurl's multi interface in `account_http.cpp`
-  (no thread, no freeze). Checked with `accounts_server_test.py` (93 checks), `account_test.py` (1,662 checks),
-  `game_account` in `menu_test.py --game`, and on 2026-12-22 over HTTPS behind Caddy with a Linux virtual machine as
-  the second PC (an account and profile from one computer to the other); a public CA certificate and the internet
-  were not tried. See DESIGN.md §14. The dirty test zip on the Desktop is rebuilt with it: unzip it over your old `starship-coop-0186a9099dc7-dirty-windows-x64` folder (same folder name; it keeps your `sf64.o2r`). The build id is still `0186a9099dc7-dirty`, so every PC in the game needs the new zip; the old zip has no Open Net accounts.
 - **In-game lobby:** the lobby now shows the room rules, each player's picture, an animated starfield, a slowly pulsing selected row and a larger ship preview. The footer shows one notice line (event line, else radio, else the build line with F1: UPDATES) and the newest chat or emote message. The host can change the Mode and Start level in the lobby with Left/Right or A. Start (pad A on the Start row, a click on the START row, or the window's Start button) begins a 3-2-1 countdown shown on every screen; any other row click or pad move cancels it. With the ready check on and at least one other player in the room, the countdown also begins by itself when every player is ready; a player who unreadies or leaves cancels it, and it starts again only after the room is not ready and becomes ready again. Clients with the ready check on get a Ready row and READY / NOT READY on their player line; keyboard B, Z and R (and X, LB and RB on an Xbox-style gamepad) send "Hi!", "Good luck!" and "Ready?", and the Co-op window's lobby help names these controls. The host's room info travels in `SESSION_ROOM` (0x001F, protocol version 25; display only; the level start still carries the rules). A layout check in `coop_lobby_rml_test` keeps every block inside the 320 x 240 screen. Checked in `coop_menu_test sim`, `coop_lobby_rml_test` and the menu game scenarios; the lobby was viewed in windowed Release games at 1024x768, and two PCs, Linux and hand-play remain open.
 - **Webcam picture:** tick **Use webcam as my picture** on the Settings tab to use a live, left-right mirrored webcam picture as your player picture; pick the camera and the rate (1 to 10 pictures a second, default 4) and see a small live preview and a status line. It goes through the same avatar path as a picture file (display only, no protocol change) and shows in the lobby, the radio box, the team status and above the ship. A camera that fails to open or stops is not retried until the box is ticked off and on again or another device is picked. CVars: `gCoopWebcam`, `gCoopWebcamDevice`, `gCoopWebcamFps`. Windows capture uses Media Foundation; other systems answer with a short note. Checked with a fake-backend unit test (84 checks), a real-camera smoke test on one Windows PC (`webcam AC310`, 1920 x 1080, 8 to 9 pictures in 3 s) and a scripted two-game run where the client's view trace showed the host's live picture above the ship; the settings window on screen, two PCs, a second camera and Linux remain open.
 - **Talking pictures:** a player's picture flips with a slightly squashed, moved copy while a radio line of that player is on screen or voice chat hears that player, as Fox's radio portrait moves when he talks: the normal picture for 2 frames, then the copy for 2 frames (15 flips a second at 60 frames a second). The copy squeezes the whole picture into its top 42 rows (its bottom row 6 pixels higher) and repeats the last row in the bottom 6 rows. It shows wherever the picture draws: the radio box, the tag over the ship, team status and the pause and level-clear hits list. The Settings tab (before you join a session) has a new checkbox, **Pictures move when players talk** (CVar `gCoopPictureTalk`, default 1), to keep the pictures still on your PC; display only, no protocol or hash change. Checked with a unit test (38 checks) and the scripted `game_picture_talk` run (two players with pictures, forced voice chat on both PCs, the checkbox unticked through the Settings tab, and Corneria's opening Fox radio line), 17 s; the motion viewed on screen, two PCs, a real microphone and Linux remain open. The dirty test zip on the Desktop is rebuilt with it: unzip it over your old `starship-coop-0186a9099dc7-dirty-windows-x64` folder (same folder name; it keeps your `sf64.o2r`). The build id is still `0186a9099dc7-dirty`, so every PC in the game needs the new zip; the old zip has no talking pictures.
@@ -435,7 +406,7 @@ and a **P2 Ship** row, one per local seat). Every player's ship model shows in t
 line names a change (for example `P1 CHANGED SHIP TO WOLFEN`). The choice travels in `SESSION_SHIP` (protocol
 version 26: a 10-byte client choice and a 36-byte host list, ship model ids 0 to 8; display only, no state hash or
 lockstep change), is saved in `gCoopShip1` and `gCoopShip2` and in player profiles as a ninth value (old 8-value
-choices and profile lines load as the Arwing), and an account profile carries no ship model.
+choices and profile lines load as the Arwing).
 
 Ships on the lobby and team previews: the title lobby shows a small top-view picture of the chosen ship (a 13 x 9
 pixel picture in the ship's own colors, built from the same placed triangles that `ship_swap.py` swaps in) in the
@@ -444,23 +415,21 @@ in the tall Ship color row and a plain Ship row. The Co-op window's Team preview
 player, and the window's player line and team preview text add the model name at the end (`Player 1 (you): Fox -
 Gold - Wolfen`, `P2 Sam - Falco - Azure - Venom Fighter 2`); an Arwing line stays as before. The window also says
 that a chosen ship uses its own textures, that a local ship mod changes only the Arwing and a chosen ship keeps the
-game's own model, and that an account keeps name, picture, ship colors and wingman but not the ship model. A chosen
-ship uses its own textures: the ship color and accent paint only the Arwing, and the hit flash, shadow, engine glow,
-contrails and lasers still draw. Damage cues on a chosen ship follow the Arwing wings: red hit flash (same flash and
-prim color setup as the wings), blue repair flash and a steady dark red tint while a wing is broken
-(`CoopShipModel_DamageCue`). The picker changes player Arwings only: wingmen, team Arwings, the Landmaster and the
-Blue Marine keep their own draws (ship colors still paint them). Custom ship models remain local mod files (next
-section).
+game's own model. A chosen ship uses its own textures: the ship color and accent paint only the Arwing, and the hit
+flash, shadow, engine glow, contrails and lasers still draw. Damage cues on a chosen ship follow the Arwing wings:
+red hit flash (same flash and prim color setup as the wings), blue repair flash and a steady dark red tint while a
+wing is broken (`CoopShipModel_DamageCue`). The picker changes player Arwings only: wingmen, team Arwings, the
+Landmaster and the Blue Marine keep their own draws (ship colors still paint them). Custom ship models remain local
+mod files (next section).
 
 Checked with `coop_menu_test sim` (57 scenarios), `coop_lobby_rml_test` (including the preview picture rows and the
 8-row split-screen lobby layout), `coop_session_test sim`, the real-game runs `game_ship_model` (four rounds, ids 1
 to 8 drawn; the last run, after the audit fixes below, had equal hashes on 1795, 1722, 1722 and 1706 frames) and
-`game_profiles_presets`, and `game_account`
-(account note). The eight ships were viewed on screen in drawn windowed Corneria runs at 1024 x 768, one per model,
+`game_profiles_presets`. The eight ships were viewed on screen in drawn windowed Corneria runs at 1024 x 768, one per model,
 each at the player's spot in place of the Arwing and at a similar size; the lobby ship picture, the window Team
 preview pictures, the model names and the window notes were viewed in a windowed host-and-client lobby. The damage
-tints, the split-screen P2 Ship row in a live lobby and the account note were not viewed on screen (unit, trace and
-layout tests only); two PCs, Linux and hand-play remain open. See DESIGN.md §16 and `docs/coop/QA.md`.
+tints, the split-screen P2 Ship row in a live lobby were not viewed on screen (unit, trace and
+layout tests only); two PCs, Linux and hand-play remain open. See DESIGN.md §15 and `docs/coop/QA.md`.
 
 ### Ship models: swap the Arwing for another ship (mods)
 

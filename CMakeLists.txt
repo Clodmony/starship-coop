@@ -341,12 +341,6 @@ if(COOP_IN_GAME_UPDATE)
     target_link_libraries(coop_update PUBLIC CURL::libcurl libzip::zip ZLIB::ZLIB nlohmann_json::nlohmann_json Threads::Threads)
 endif()
 target_link_libraries(${PROJECT_NAME} PRIVATE coop_update)
-if(COOP_IN_GAME_UPDATE)
-    # COOP: the Open Net account box talks to its account server with libcurl's multi interface on the menu thread
-    # (src/port/coop/net/account_http.cpp); the same builds as the updater get it, other builds get stubs.
-    target_compile_definitions(${PROJECT_NAME} PRIVATE COOP_ACCOUNT_HTTP=1)
-    target_link_libraries(${PROJECT_NAME} PRIVATE CURL::libcurl)
-endif()
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
     target_compile_definitions(${PROJECT_NAME} PRIVATE

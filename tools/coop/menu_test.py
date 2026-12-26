@@ -79,8 +79,6 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 import zipfile
 import zlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -1348,181 +1346,6 @@ def scenario_game_picture_talk(args, exe, out):
                 f"line shows and draws the copy on its frames ({len(want)} copy frames in {len(fox)} line frames)")
 
     return level_run(args, all_games, body)
-
-
-def account_http(url, method, path, body=None, token=None):
-    """Calls the account server under test on 127.0.0.1 (tools/coop/accounts_server.py). Returns (status, JSON)."""
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    request = urllib.request.Request(url + path, data=data, method=method)
-    if data is not None:
-        request.add_header("Content-Type", "application/json")
-    if token is not None:
-        request.add_header("Authorization", "Bearer " + token)
-    try:
-        with urllib.request.urlopen(request, timeout=10) as reply:
-            return reply.status, json.loads(reply.read().decode("utf-8"))
-    except urllib.error.HTTPError as error:
-        return error.code, json.loads(error.read().decode("utf-8") or "{}")
-
-
-def account_server_start(out):
-    """Starts tools/coop/accounts_server.py --local on a free loopback port, database in out. Returns (process, log, url)."""
-    server_script = ROOT / "tools" / "coop" / "accounts_server.py"
-    expect(server_script.is_file(), f"{server_script} is missing")
-    db = out / "accounts.sqlite"
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    log_path = out / "accounts-server.log"
-    log = open(log_path, "w", encoding="utf-8")
-    server = subprocess.Popen([sys.executable, "-I", str(server_script), "--local", "--port", str(port), "--db", str(db)],
-                              stdout=log, stderr=subprocess.STDOUT)
-    url = f"http://127.0.0.1:{port}"
-    try:
-        deadline = time.monotonic() + 10
-        while True:
-            if server.poll() is not None:
-                log.flush()
-                detail = log_path.read_text(encoding="utf-8", errors="replace")[-400:]
-                raise Fail(f"account server exited with {server.returncode}: {detail}")
-            try:
-                with urllib.request.urlopen(url + "/", timeout=2) as reply:
-                    if json.loads(reply.read().decode("utf-8")).get("service") == "starship-coop-accounts":
-                        return server, log, url
-            except OSError:
-                pass
-            expect(time.monotonic() < deadline, f"the account server did not answer on {url}")
-            time.sleep(0.1)
-    except BaseException:
-        account_server_stop(server, log)
-        raise
-
-
-def account_server_stop(server, log):
-    server.terminate()
-    try:
-        server.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        server.kill()
-        server.wait()
-    log.close()
-
-
-def scenario_game_account(args, exe, out):
-    """Open Net player accounts in the real Co-op window against tools/coop/accounts_server.py on 127.0.0.1. Create
-    account on the Open Net tab signs in as ana_01, saves the token and puts the profile (name ANA) on the server; Sign
-    out ends the token there; a wrong password says so; Sign in and Sync profile to account save the changed name
-    FOX-1; and a second game started with the saved token signs in by itself and takes the account's name FOX-1 over
-    the local name LOCAL. The server test and the pure C test cover the rest of the rules."""
-    server, server_log, url = account_server_start(out)
-    games = []
-
-    def body():
-        host = Game(exe, "host", out)
-        games.append(host)
-        host.wait(lambda g=host: "menu" in g.items, "Co-op entry in the menu bar", BOOT_SECONDS)
-        toggle_window(host)
-        host.wait_text("status", r"Not in a session\.")
-        # The name is typed on the Settings tab; the Account box is at the top of the Open Net tab.
-        host.click("tab-settings")
-        host.type("name", "ANA")
-        host.click("tab-open-net")
-        host.wait_text("account-status", r"Not signed in\.")
-        host.wait_text("account-model-note", r"It does not keep the ship model\.")
-        for item, label in (("account-server", "Account server"), ("account-user", "Username"),
-                            ("account-pass", "Password"), ("account-sign-in", "Sign in"),
-                            ("account-create", "Create account")):
-            host.wait_item(item, enabled=True, label=label)
-
-        # Create account: signed in, the user, server and token are saved, and the server has the profile with name ANA.
-        host.type("account-server", url)
-        host.type("account-user", "Ana_01")
-        host.type("account-pass", "secret123")
-        host.click("account-create")
-        host.wait_text("account-status", r"Signed in as ana_01\.", seconds=15)
-        expect("account-name" not in host.items, "the signed-in line is shown twice")
-        token = saved_cvar(host, "gCoopAccountToken")
-        expect(token is not None and re.fullmatch(r"[0-9a-f]{64}", token) is not None, f"token CVar is {token!r}")
-        expect(saved_cvar(host, "gCoopAccountUser") == "ana_01", f"user CVar is {saved_cvar(host, 'gCoopAccountUser')!r}")
-        expect(saved_cvar(host, "gCoopAccountServer") == url, f"server CVar is {saved_cvar(host, 'gCoopAccountServer')!r}")
-        expect(saved_cvar(host, "gCoopName") == "ANA", f"name CVar is {saved_cvar(host, 'gCoopName')!r}")
-        status, reply = account_http(url, "GET", "/v1/profile", token=token)
-        expect(status == 200 and reply.get("profile", {}).get("name") == "ANA",
-               f"server profile after create: {status} {reply}")
-        expect(reply["profile"].get("picture") == "" and reply["profile"].get("wingman") == 0,
-               f"server profile picture and wingman: {reply['profile']}")
-        for item, label in (("account-push", "Sync profile to account"), ("account-sign-out", "Sign out")):
-            host.wait_item(item, enabled=True, label=label)
-        expect("account-sign-in" not in host.items, "the sign-in field is still shown while signed in")
-
-        # Sign out: the token CVar goes and the server no longer takes the token.
-        host.click("account-sign-out")
-        host.wait_text("account-status", r"Signed out\.", seconds=15)
-        host.wait_item("account-sign-in", enabled=True, label="Sign in")
-        expect((saved_cvar(host, "gCoopAccountToken") or "") == "", "token CVar not cleared on sign-out")
-        status, reply = account_http(url, "GET", "/v1/profile", token=token)
-        expect(status == 401, f"the server still takes the old token: {status} {reply}")
-
-        # A wrong password: the same box says so, still signed out.
-        host.type("account-user", "ana_01")
-        host.type("account-pass", "wrongpass1")
-        host.click("account-sign-in")
-        host.wait_text("account-status", r"Wrong username or password\.", seconds=15)
-        host.wait_item("account-sign-in", enabled=True, label="Sign in")
-
-        # Sign in: a new token; change the name; sync the profile to the account.
-        host.type("account-pass", "secret123")
-        host.click("account-sign-in")
-        host.wait_text("account-status", r"Signed in as ana_01\.", seconds=15)
-        token = saved_cvar(host, "gCoopAccountToken")
-        expect(token is not None and re.fullmatch(r"[0-9a-f]{64}", token) is not None, f"token CVar is {token!r}")
-        expect(saved_cvar(host, "gCoopName") == "ANA", "signing in changed the local name")
-        host.click("tab-settings")
-        host.type("name", "FOX-1")
-        host.click("tab-open-net")
-        host.click("account-push")
-        host.wait_text("account-status", r"Profile saved to account\.", seconds=15)
-        host.wait_text("account-name", r"^Signed in as ana_01\.$")
-        status, reply = account_http(url, "GET", "/v1/profile", token=token)
-        expect(status == 200 and reply.get("profile", {}).get("name") == "FOX-1",
-               f"server profile after sync: {status} {reply}")
-        host.stop()
-
-        # A second game with the saved server, user and token and a local name: it checks the saved sign-in at start
-        # and the account's profile (name FOX-1) replaces the local name.
-        second = Game(exe, "restore", out, cvars={"gCoopAccountServer": url, "gCoopAccountUser": "ana_01",
-                                                  "gCoopAccountToken": token, "gCoopName": "LOCAL"})
-        games.append(second)
-        second.wait(lambda g=second: saved_cvar(g, "gCoopName") == "FOX-1",
-                    "the restored account name FOX-1 in the config", 30)
-        second.wait(lambda g=second: "menu" in g.items, "Co-op entry in the menu bar", BOOT_SECONDS)
-        toggle_window(second)
-        second.wait_text("status", r"Not in a session\.")
-        second.click("tab-open-net")
-        second.wait_text("account-status", r"Signed in as ana_01\.", seconds=15)
-        expect("account-name" not in second.items, "the signed-in line is shown twice (second game)")
-        expect(saved_cvar(second, "gCoopAccountToken") == token, "the saved token changed on restore")
-        second.click("account-sign-out")
-        second.wait_text("account-status", r"Signed out\.", seconds=15)
-        expect((saved_cvar(second, "gCoopAccountToken") or "") == "", "token CVar not cleared on sign-out (second game)")
-        status, reply = account_http(url, "GET", "/v1/profile", token=token)
-        expect(status == 401, f"the server still takes the token after sign-out: {status} {reply}")
-        return ("1 account server and 2 games: Create account signed in as ana_01 with the profile on the server; Sign "
-                "out ended the token; a wrong password said so; Sign in and Sync profile to account saved FOX-1; a "
-                "second game with the saved token signed in by itself and took the account's name FOX-1 over LOCAL")
-
-    try:
-        return body()
-    except (Fail, join_test.Fail):
-        args.keep = True
-        raise
-    finally:
-        for game in games:
-            game.stop()
-        account_server_stop(server, server_log)
-        if not args.keep:
-            for game in games:
-                shutil.rmtree(game.run, ignore_errors=True)
 
 
 def teamhud_rows(game, active_only=False):
@@ -3623,8 +3446,9 @@ def scenario_game_steam(args, exe, out):
     """The real Co-op window's Steam section on a PC with no Steam library next to the game: the window asks Steam by
     itself the first time it opens and says the library is missing; Check Steam asks again; a bad host
     Steam name is refused before Steam is asked; Host on Steam, and Join with Steam name with a name (or with a
-    17-digit Steam ID), report the missing library in the same clear words. No Steam account and no second PC: the
-    Steam transport itself is tested on a fake Steam (steam_test.py)."""
+    17-digit Steam ID), report the missing library in the same clear words. A config seeded with the removed Open
+    Net account sign-in CVars has them erased at start. No Steam account and no second PC: the Steam transport
+    itself is tested on a fake Steam (steam_test.py)."""
     # This scenario checks the window with no Steam library for the game. A library next to the exe gives the OK line
     # instead: say so instead of waiting for the missing-library line.
     library = exe.parent / ("steam_api64.dll" if platform.system() == "Windows" else "libsteam_api.so")
@@ -3639,10 +3463,16 @@ def scenario_game_steam(args, exe, out):
 
     try:
         # Two blocked players come from the config: the Steam tab shows them and can unblock one.
-        host = start("host", cvars={"gCoopSteamBlocked": "76561190000000002,76561190000000003"})
+        host = start("host", cvars={"gCoopSteamBlocked": "76561190000000002,76561190000000003",
+                                    "gCoopAccountServer": "http://127.0.0.1:1", "gCoopAccountUser": "ana_01",
+                                    "gCoopAccountToken": "0" * 64})
         host.wait(lambda: "menu" in host.items, "Co-op entry in the menu bar", BOOT_SECONDS)
         toggle_window(host)
         host.wait_text("status", r"Not in a session\.")
+        # Older builds saved an Open Net account sign-in in the config; the window erases it at start.
+        host.wait(lambda g=host: saved_cvar(g, "gCoopAccountServer") is None
+                  and saved_cvar(g, "gCoopAccountUser") is None and saved_cvar(g, "gCoopAccountToken") is None,
+                  "the old Open Net account sign-in CVars to be cleared from the config", 30)
         host.click("tab-steam")
         # Opening the window asked Steam by itself: there is no steam_api64.dll (or libsteam_api.so) next to
         # Starship.exe.
@@ -3701,6 +3531,9 @@ def scenario_game_steam(args, exe, out):
         for item in ("open-net-server", "host-open-net", "host-open-net-public", "open-net-room", "join-open-net",
                      "open-net-friend", "open-net-add-friend", "open-net-search"):
             host.wait_item(item, enabled=True)
+        expect(not any(name.startswith("account-") for name in host.items),
+               f"the removed Account box is still in the Open Net tab: "
+               f"{sorted(k for k in host.items if k.startswith('account-'))}")
         host.type("open-net-friend", "Alice")
         host.click("open-net-add-friend")
         host.wait(lambda g=host: saved_cvar(g, "gCoopOpenNetFriends") == "Alice", "saved Open Net friend")
@@ -3717,7 +3550,8 @@ def scenario_game_steam(args, exe, out):
                 "on Steam and Join with Steam name (by name and by ID) all report the missing Steam library; Friends "
                 "only saves its choice in the config; Public games shows Refresh public games and its hint line, and "
                 "Refresh with no library reports the missing library; the seeded blocked players show with Unblock "
-                "saving the rest of the list; Open Net "
+                "saving the rest of the list; the removed Account box is gone from the Open Net tab and old "
+                "account sign-in CVars are erased from the config; Open Net "
                 "tab shows public room, "
                 "room browser and saved friend name controls; a 16-digit public room ID in the Join Open Net field "
                 "tries the room-ID join (server message, not code message)")
@@ -3967,7 +3801,6 @@ GAME_SCENARIOS = {"game": scenario_game, "game_level": scenario_game_level, "gam
                   "game_pad": scenario_game_pad,
                   "game_avatar_name": scenario_game_avatar_name,
                   "game_picture_talk": scenario_game_picture_talk,
-                  "game_account": scenario_game_account,
 
                   "game_radio_box": scenario_game_radio_box, "game_radio_box_solo": scenario_game_radio_box_solo,
                   "game_radio_box_campaign": scenario_game_radio_box_campaign,

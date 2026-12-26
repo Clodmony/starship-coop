@@ -9,6 +9,45 @@ Private notes (your paths, your PC, your logs) go in `local/`, not here.
 
 ## Build and run
 
+### 2026-12-26, Open Net account sign-in removed
+
+Observed:
+- The owner asked to take the account sign-in out of the Open Net tab. The **Account** box sat at the top of the tab
+  (`DrawAccount` in `menu_window.cpp`), kept its sign-in in the config (`gCoopAccountServer`, `gCoopAccountUser`,
+  `gCoopAccountToken`) and talked to `tools/coop/accounts_server.py` through `account.c` and `account_http.cpp`.
+
+What changed:
+- Removed `src/port/coop/net/account.h/.c`, `account_http.h/.cpp`, `tools/coop/accounts_server.py`,
+  `accounts_server_test.py`, `account_test.py`, `tools/coop/accounttest/coop_account_test.c`, the `accounts-server`
+  and `account-test` steps of `test_all.py`, the `accounts_server_test.py` run in `check.py`, the `game_account`
+  scenario and account helpers in `menu_test.py`, the `COOP_ACCOUNT_HTTP` define and game-target `CURL::libcurl` link
+  in `CMakeLists.txt`, and the `accounts-server.py` copy, allowed name and README lines in `package.py` (with
+  `package_test.py`). `menu_window.cpp` has no account includes, CVars, state, `Account_*` functions, `DrawAccount`,
+  `PollAccount` or `DrawAccount()` call; `Setup` erases the old `gCoopAccount*` CVars from older configs and saves
+  the config when one was there. `game_steam` now checks that the Open Net tab has no `account-*` item and that
+  seeded old account CVars are erased at start.
+- Docs: README.md's accounts paragraph, follow-up bullet and ship picker lines; the `tools/coop/README.md` rows;
+  DESIGN.md section 14 (sections 15 to 19 are now 14 to 18; the `§` links in README.md and DESIGN.md follow). The
+  2026-12-21/22 account entries in NOTES.md and QA.md are marked removed.
+
+Checked (2026-12-26, Windows 11, MSVC Release, short-path clone `%TEMP%\sc-gate`):
+- `cmake -S . -B build/x64` ok (22.6 s); `cmake --build build/x64 --config Release --target Starship coop_menu_test
+  --parallel` ok, 0 `error C`. `Starship.exe` (16,357,376 bytes) has 0 hits for the removed UI and server strings
+  (`account-sign-in`, `account-create`, `account-status`, `account-model-note`, `account-server`, `account-push`,
+  `account-sign-out`, `Signed in as`, `Could not reach the account server`, `accounts-server.py`,
+  `COOP_ACCOUNT_HTTP`, `CoopAccount_Begin`, `starship-coop-accounts`); the three old CVar names are in only for the
+  erase at start; and it still has the Open Net strings.
+- `menu_test.py --only sim --no-build` PASS 60 scenarios; `menu_test.py --game --only game_steam --no-build` PASS 1/1
+  (2.5 s) including the two new checks (no `account-*` item in the Open Net tab; old account CVars erased from the
+  config); `menu_test.py --list` 46 scenarios; `test_all.py --list` 66 steps;
+  `test_all_test.py` PASS 12 scenarios; `menu_test_test.py` ok 109 checks; `package_test.py` PASS 38/38;
+  `open_net_server_test.py` PASS 5/5; `relay_server_test.py` PASS; `coop_log_test.py` ok 14 checks;
+  `release_check_test.py` PASS 17/17; `release_bundle_test.py` PASS 11/11.
+
+Not checked:
+- Linux; the Co-op window by eye (the guard reads the driver items); play by hand; two PCs; the full
+  `test_all.py --game` gate; a package built from these sources.
+
 ### 2026-12-23, Bot marks itself ready for the host's ready check
 
 Observed:
@@ -832,7 +871,10 @@ Not checked:
 - The real game by hand (the removed Settings checkbox was not looked for on screen; `game_account` reads the window's
   driver items); a full `test_all.py --mixed` run; a Linux build; two PCs. Not committed.
 
-### 2026-12-22, Open Net accounts over the real network path (HTTPS, Linux, a second PC)
+### 2026-12-22, Open Net accounts over the real network path (HTTPS, Linux, a second PC) [removed, see 2026-12-26]
+
+[removed 2026-12-26] Open Net accounts are no longer in the tree (owner's request; NOTES.md, 2026-12-26);
+DESIGN.md section 14 at the time is removed. The entry is kept as a record of what was tried.
 
 Observed:
 - On Windows the game's libcurl uses Schannel. HTTPS sign-in to the account server behind a trusted private-CA
@@ -901,7 +943,10 @@ Not checked:
   being refused (only the "cannot check" case was seen); the redirect line in the game (C test only); the box by eye
   in a real window.
 
-### 2026-12-21, Open Net player accounts (smallest version)
+### 2026-12-21, Open Net player accounts (smallest version) [removed, see 2026-12-26]
+
+[removed 2026-12-26] Open Net accounts are no longer in the tree (owner's request; NOTES.md, 2026-12-26);
+DESIGN.md section 14 at the time is removed. The entry is kept as a record of what was tried.
 
 Observed:
 - The Open Net tab had no player identity beyond the local profile the window keeps (`gCoopName`, `gCoopPicture`,

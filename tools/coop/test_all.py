@@ -136,8 +136,6 @@ def all_steps():
         Step("voice-test", PURE, ["voice_test.py"]),
         Step("webcam-test", PURE, ["webcam_test.py"]),
         Step("picture-talk", PURE, ["picture_talk_test.py"]),
-        Step("accounts-server", PURE, ["accounts_server_test.py"]),
-        Step("account-test", PURE, ["account_test.py"]),
         Step("mouse-aim", PURE, ["mouse_aim_test.py"]),
         Step("radio-text", PURE, ["radio_text_test.py"]),
         Step("net", PURE, ["net_test.py"], "build", "net"),

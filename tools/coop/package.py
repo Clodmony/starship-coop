@@ -51,7 +51,7 @@ PORT_FILES = (
     "shaders/opengl/default.shader.vs",
 )
 ALLOWED_NAMES = {"Starship", "Starship.exe", "config.yml", "gamecontrollerdb.txt", "README.txt", "relay-server.py",
-                 "open-net-server.py", "accounts-server.py", "update.py", "version.txt", "RELEASE-NOTES.txt"}
+                 "open-net-server.py", "update.py", "version.txt", "RELEASE-NOTES.txt"}
 ALLOWED_IN_ASSETS = re.compile(r"\.ya?ml$", re.IGNORECASE)
 RELEASE_TAG = re.compile(r"^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}-coop(?:-(?:alpha|beta|rc)[0-9]{1,6})?$")
 
@@ -105,14 +105,6 @@ repository's port/ folder; keep it next to the game, which does not start withou
   build the pinned server (kept in your user cache; `--check` shows what would run). It listens on TCP and UDP port 36100
   (allow that port in the firewall for players on other PCs) and turns the relay on. Add `--local` for games on this
   computer only, or `--server PATH` for a server binary you already have.
-- Open Net accounts (optional): this folder also holds `accounts-server.py`, which starts an account server for the
-  Account box at the top of the Co-op window's Open Net tab (sign in or create an account, and sync your profile:
-  name, picture, ship colors and preferred wingman). Run `py -3 accounts-server.py` on Windows or
-  `python3 accounts-server.py` on Linux. It listens on TCP port 36101 and keeps its accounts in `accounts.sqlite` in
-  this folder (`--local` for games on this computer only, `--port N`, `--db PATH`, `--no-register` to close new
-  sign-ups, `--check` shows what would run). Use it on localhost or a trusted network, or put it behind HTTPS: without
-  HTTPS the password travels in clear text. It needs Python 3.8 or newer and nothing outside the standard library.
-
 Updates and release notes:
 - Release notes and packages for Windows and Linux: https://github.com/Clodmony/starship-coop/releases
 - In the game, open the Co-op window (F1, then Co-op), open the **Settings** tab and click `Check for updates`. The window shows the release notes
@@ -272,8 +264,6 @@ def main():
     shutil.copy2(ROOT / "tools" / "coop" / "relay_server.py", folder / "relay-server.py")
     # Lets a player start an Open Net server for the Open Net tab without finding the helper in the repository.
     shutil.copy2(ROOT / "tools" / "coop" / "open_net_server.py", folder / "open-net-server.py")
-    # Lets a player start an account server for the Account box on the Open Net tab.
-    shutil.copy2(ROOT / "tools" / "coop" / "accounts_server.py", folder / "accounts-server.py")
     # Lets a player check for and install a newer release, and tells the updater what this folder is.
     shutil.copy2(ROOT / "tools" / "coop" / "update.py", folder / "update.py")
     (folder / "version.txt").write_text(f"build_id={build_id}\nrelease_tag={built_tag}\nplatform={system}-x64\n",

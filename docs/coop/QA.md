@@ -3356,7 +3356,11 @@ Work in the same uncommitted follow-up change. Windows 11, MSVC 19.44 Release mi
   (the view trace has rows only in a level; their mapping to lines is covered by the C test); the POSIX link (no
   Linux build was made); the Settings checkbox by eye or by hand; two PCs. Not committed.
 
-## Open Net player accounts (2026-12-21)
+## Open Net player accounts (2026-12-21, removed 2026-12-26)
+
+[removed 2026-12-26] Not in the tree any more: the owner asked to take the account sign-in out of the Open Net
+tab (NOTES.md, 2026-12-26). DESIGN.md section 14 at the time held the design; it is removed, and the sections
+after it moved down by one. This section is kept as the record of the checks that were run on it.
 
 - **What it is.** The **Account** box at the top of the Co-op window's **Open Net** tab signs in to a small account
   server (or creates an account) and syncs the player's profile: lobby name, picture, ship colors of the first local
@@ -4494,3 +4498,50 @@ gamepad connected on this PC at test time (no present PnP device with VID_3537; 
   against Linux in one session (decision 0010); a person playing this build; real Steam accounts, webcam, microphone and
   a relay to the internet; a real dropped connection; a macOS build; why `libultraship/src/public/libultra/os_time.cpp`
   went missing in the 01:49:38 run (the `tree` step was ok here).
+
+## 2026-12-26: Open Net account sign-in removed
+
+Removed at the owner's request: the **Account** box at the top of the **Open Net** tab is gone, and the game no longer
+signs in to an account server. Open Net hosting and joining are unchanged and need no account. Display-only and
+local: no protocol, state hash or lockstep change. Older configs may still hold the removed sign-in CVars
+(`gCoopAccountServer`, `gCoopAccountUser`, `gCoopAccountToken`); `Setup` erases them and saves the config.
+
+- **What changed.** Removed `src/port/coop/net/account.h/.c` and `account_http.h/.cpp` (rules, JSON, state machine,
+  libcurl glue), `tools/coop/accounts_server.py`, `accounts_server_test.py`, `account_test.py` and
+  `tools/coop/accounttest/`. `CMakeLists.txt`: the `COOP_ACCOUNT_HTTP` define and the game target's `CURL::libcurl`
+  link are gone. `menu_window.cpp`: the account includes, the CVars, `sAccount*`, the `Account_*` functions,
+  `DrawAccount`, `PollAccount`, the `DrawAccount()` call in `DrawOpenNet` and `CoopAccountHttp_Stop` with the buffer
+  wipe in `Destroy` are gone. `Setup` erases any old `gCoopAccountServer`, `gCoopAccountUser` and `gCoopAccountToken`
+  from the config and saves the config when one was there. `test_all.py`: steps `accounts-server` and
+  `account-test`; `check.py`: the `accounts_server_test.py` run; `menu_test.py`: the `game_account` scenario, the
+  account helpers and the unused `urllib` imports, plus two checks in `game_steam`: no `account-*` item is in the
+  Open Net tab, and old account CVars seeded in the config are erased at start. `package.py`: no
+  `accounts-server.py` copy, README line or allowed name, with `package_test.py` following. Docs: README.md's
+  Open Net accounts paragraph, follow-up bullet and the account lines in the ship
+  picker section; the `tools/coop/README.md` rows; DESIGN.md section 14 (sections 15 to 19 are now 14 to 18 and the
+  `§` links in README.md and DESIGN.md follow). The 2026-12-21/22 accounts sections in this file and NOTES.md are
+  marked removed.
+- **Build.** Windows 11, MSVC Release, short-path clone (`%TEMP%\sc-gate`, same build dir as the fifth gate):
+  `cmake -S . -B build/x64` ok (22.6 s) and `cmake --build build/x64 --config Release --target Starship coop_menu_test
+  --parallel` ok, 0 `error C`; `menu_window.cpp` has only the existing `C4005` macro-redefinition warnings from
+  `include/libc/math.h`, as other files do.
+- **Byte scan of the new `Starship.exe`** (16,357,376 bytes): 0 hits for `account-sign-in`, `account-create`,
+  `account-status`, `account-model-note`, `account-server`, `account-push`, `account-sign-out`, `Signed in as`,
+  `Could not reach the account server`, `accounts-server.py`, `COOP_ACCOUNT_HTTP`, `CoopAccount_Begin` and
+  `starship-coop-accounts`; the three old CVar names (`gCoopAccountServer`, `gCoopAccountUser`, `gCoopAccountToken`)
+  are in only for the erase at start; the Open Net strings are in (`open-net-server`, `Host on Open Net`,
+  `Join Open Net`, `open-net-room`, `gCoopOpenNetServer`, `Host public room`).
+- **Tests (short-path clone, after the audit fixes).** `menu_test.py --only sim --no-build` (Release): PASS 60
+  scenarios. `menu_test.py --game --only game_steam --no-build` (Release): PASS 1/1 (2.5 s), including the two new
+  checks (the Open Net tab has no `account-*` item; the seeded old account CVars are erased from the config).
+  `menu_test.py --list`: 46 scenarios, no `game_account`. `test_all.py --list`: 66 steps, no
+  `accounts-server` or `account-test`. `test_all_test.py`: PASS 12 scenarios. `menu_test_test.py`: ok, 109 checks.
+  `package_test.py`: PASS 38 of 38. `open_net_server_test.py`: PASS 5 of 5. `relay_server_test.py`: PASS.
+  `coop_log_test.py`: ok, 14 checks. `release_check_test.py`: PASS 17 of 17. `release_bundle_test.py`: PASS 11 of 11.
+  `py_compile` of the edited Python files: ok.
+- **Run from the workspace (`Q:`).** `test_all_test.py` and `package_test.py` fail there on the long workspace path
+  (temp folders cannot be created: `WinError 206` / `WinError 3`; `package_test.py` 35 of 38); both pass in the
+  short-path clone above.
+- **Not checked.** Linux (no Linux here; the removed module and its CMake define are not platform-specific, and the
+  updater's own libcurl link is untouched); the Co-op window on screen (the guard reads the window's driver items);
+  play by hand; two PCs; the full `test_all.py --game` gate; a package built from these sources.

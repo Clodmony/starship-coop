@@ -411,12 +411,12 @@ player line shows `Ship/Accent` when either differs from the default.
   Import applies the scheme, accent, primary RGB and accent RGB to the local seat; copy puts the current code in the
   field. `SESSION_SHIP` is protocol version 24: a client sends 9 bytes (player, scheme, accent, primary RGB 3 bytes,
   accent RGB 3 bytes), the host list is 32 bytes (four schemes, four accents, then per slot 3 bytes primary RGB and
-  3 bytes accent RGB). Protocol version 26 adds a ship model byte per seat (10 and 36 bytes; see §16). Leaves reset
+  3 bytes accent RGB). Protocol version 26 adds a ship model byte per seat (10 and 36 bytes; see §15). Leaves reset
   to Standard with Match primary. The view trace records drawn accents in `accents=`,
 drawn schemes in `ships=`, and each drawn vehicle's resolved primary RGB in `looks=`.
 - **Remembered ship colors, saved profiles and preferred wingman.** The window saves both local seats' colors in CVars
 `gCoopShip1` and `gCoopShip2` as `scheme,accent,r,g,b,ar,ag,ab` as soon as they change, with no level start needed
-(a ninth value, the ship model, follows in §16).
+(a ninth value, the ship model, follows in §15).
 Four profile slots live in `gCoopProfile1` to `gCoopProfile4`; each is
 `name|playerName|playerName2|picture|picture2|seat0color|seat1color|preferredPick|preferredPick2`, with a seat color in
 that same comma text. The Settings tab has the slot combo (`profile-slot`, entries `profile-slot-1..4`), Load
@@ -511,7 +511,7 @@ both games report `rules=1,0/1/2` and player 2's shields drop by 0, 10 and 20 wi
 `SF64_COOP_VIEW_POKE=0:0:friendlybomb:1@0` at off, half and full strength: player 2's shields drop by 0, 40 and 80
 with equal hashes. The view trace adds `rules=`, `display=`, `accents=`, `looks=`, `models=` and `ffhit=`;
 `coop_session_test` and `session_test.py --only level_start` cover the 10-byte and 36-byte ship payloads, bounds,
-host-list checks and the 187 level-start values (the ship picker is in §16); `coop_menu_test sim` (57 scenarios) and
+host-list checks and the 187 level-start values (the ship picker is in §15); `coop_menu_test sim` (57 scenarios) and
 `coop_lobby_rml_test` check the menu and lobby markup. Team health scale pixels and long-name fit, on-foot friendly fire and 3-4 player friendly hits,
 the RGB picker wheel dragged by hand, four-player host room layout and the visuals were not exercised; the package
 zip was rebuilt, not hand-played.
@@ -606,109 +606,7 @@ zip was rebuilt, not hand-played.
   the frames the line draws the picture). The local player's own picture is not drawn on its own screen in flight, so
   only the other players' screens draw it there (the radio box, or team status once a status screen draws it).
 
-## 14. Open Net player accounts, the smallest version (2026-12-21)
-
-An optional account server lets a player keep one profile — lobby name, picture, ship colors and preferred wingman —
-across PCs. It is outside the game state and the state hash: the account only fills in the same profile a player types
-by hand (the window fields, `gCoopName`, `gCoopPicture`, `gCoopShip1`, `gCoopPreferredPick`). Nothing in a session or
-the protocol changes; an account is never needed to play.
-
-- **Server.** `tools/coop/accounts_server.py`, Python 3.8+ standard library only (`http.server`, `sqlite3`,
-  `hashlib.scrypt`, PBKDF2 fallback). One SQLite file (`accounts.sqlite`; `--db PATH`) holds one row per account: the
-  lower-case username, the display name, a salted password hash (`scrypt$n$r$p$salt$hash`, never the password), the
-  profile JSON, and one sign-in token stored as its SHA-256 hash with an expiry 30 days out. A new sign-in replaces the
-  token, so an account is signed in on one PC at a time. Options: `--local` (127.0.0.1 only), `--host`, `--port`
-  (36101), `--db`, `--no-register` (new sign-ups get 403), `--check` (print what would run, exit 0). Five wrong
-  passwords for one username from one address within a minute stop tries for that username until the minute is over
-  (429; the same limit holds on the password of `DELETE /v1/account`). Bodies are at most 16 KB (413 above), must
-  be JSON objects (400); a missing `Content-Length` is 411, a malformed one 400. An unknown username is checked
-  against a dummy hash, so the 401 answer takes as long as a wrong password.
-- **Requests** (JSON in, JSON out; errors are `{"error":"..."}`):
-  `POST /v1/register {"username","password","profile"}` -> 201 `{"username","token","profile"}` (409 taken, 403
-  closed); `POST /v1/login {"username","password"}` -> 200 the same (401 wrong username or password, the same text
-  for an unknown user; 429 rate limit); `GET /v1/profile` (Bearer token) -> 200 `{"username","profile"}` (401 bad or
-  expired token); `PUT /v1/profile {"profile"}` -> 200 `{"username","profile"}`; `POST /v1/logout` -> 200
-  `{"ok":true}`; `DELETE /v1/account {"password"}` -> 200 `{"ok":true}` (401 wrong password); `GET /` ->
-  `{"ok":true,"service":"starship-coop-accounts"}`. 404 for unknown paths; 405 for a wrong method on a known path
-  (GET, POST, PUT and DELETE are the methods handled; other methods get 501 from the HTTP library). Every error reply
-  is an object `{"error":"..."}`.
-- **Rules, the same in the server and the game** (`src/port/coop/net/account.h/.c`): username 3 to 20 letters, digits
-  or `_` (sent and kept in lower case); password 8 to 64 printable ASCII characters; profile name 1 to 8 characters
-  from `COOP_NAME_CHARS`, no space at either end (the lobby name rules); picture base64 of 48 x 48 x 3 bytes (9216
-  characters, `""` for none); scheme 0 to 8, accent 0 to 9, custom and accent custom three numbers 0 to 255, wingman 0
-  to 3. The server keeps only the known profile fields.
-- **Pure C module.** `account.c` holds the checks, base64, the JSON writer and a small strict JSON reader (escapes,
-  unknown fields skipped, any field order, whole-number fields only), and the state machine: `CoopAccount_BeginLogin`,
-  `BeginRegister`, `BeginRestore` (GET with the saved token), `BeginPush`, `BeginLogout` fill a
-  `CoopAccountRequest {kind, method, url, token, body}` and set `waiting`; `CoopAccount_HandleReply(state, status,
-  body, transportError)` turns the answer into the `status` line and returns `COOP_ACCOUNT_APPLY_PROFILE` or
-  `COOP_ACCOUNT_APPLY_SIGNED_OUT`; `CoopAccount_Fail` puts a request that could not start back to idle. One request at
-  a time. Status lines: "Not signed in.", "Signing in...", "Creating account...", "Checking saved sign-in...", "Saving
-  profile...", "Signing out...", "Signed in as <user>.", "Profile saved to account.", "Signed out.", "Wrong username
-  or password.", "Your sign-in has ended. Sign in again.", "That username is taken.", "Too many tries. Wait a minute
-  and try again.", "The account server does not take new sign-ups.", "Enter the account server address (http://... or
-  https://...).", "Username: 3 to 20 letters, digits or _.", "Password: 8 to 64 characters.", "Type your name
-  first.", "Could not reach the account server: <reason>.", "The account server sent a redirect. Use its https://
-  address." A restore that cannot reach the server keeps the saved
-  token and leaves the player signed out until the next start; a push or restore answered with 401 signs out and
-  clears the token; a logout with no answer signs out on this computer too.
-- **HTTP glue.** `src/port/coop/net/account_http.h/.cpp` uses libcurl's multi interface on the menu thread: Start adds
-  the easy handle, Poll drives it once a frame and hands back the reply (status, body up to 16 KB, error text), Stop
-  frees it. 5 s connect, 10 s total, no redirects, `Expect:` suppressed, certificate checked for `https://`. On
-  Windows (Schannel) a revocation check that cannot be made (a private CA with no revocation list, or an OCSP/CRL
-  responder that is down) does not stop the sign-in (`CURLSSLOPT_REVOKE_BEST_EFFORT`); a certificate known to be
-  revoked is still refused. A failed certificate check gives the box one line ("Could not reach the account server:
-  certificate check failed: wrong name, expired, not trusted or revoked.") instead of Schannel's own long text; the
-  reason in "Could not reach the account server: <reason>." is cut at 100 characters. The
-  request body (which can hold the password) and the reply buffer are wiped after use. Built where the updater is
-  built (`COOP_IN_GAME_UPDATE`: Windows and Linux x64 with networking; CMake adds `COOP_ACCOUNT_HTTP=1` and
-  `CURL::libcurl`); other builds link stubs where Start returns false.
-- **Window.** The **Account** box sits at the top of the **Open Net** tab (`DrawAccount` in `menu_window.cpp`). Signed
-  out: fields `account-server` (Account server), `account-user` (Username), `account-pass` (Password, hidden) and
-  buttons `account-sign-in` (Sign in) and `account-create` (Create account), disabled while a request runs. An empty
-  server field means `https://` with the host of the Open Net server field. Signed in: the line `account-name`
-  ("Signed in as <user>.", shown when the status line says something else), `account-push` (Sync profile to account)
-  and `account-sign-out` (Sign out). `account-status` shows the state's line always. CVars: `gCoopAccountServer` (as
-  typed; after a good sign-in it holds the address that answered, so an empty field saved as `https://` + the Open
-  Net host still restores on the next start), `gCoopAccountUser`, `gCoopAccountToken`
-  (written only after a good sign-in, cleared on sign-out or a 401; the password is never saved). `PollAccount` runs
-  every frame from `UpdateElement`: on the first frame, a saved user + token + server starts a restore; later it polls
-  the HTTP layer and on `APPLY_PROFILE` applies the profile to the game (name to `sName` and `gCoopName`, picture to
-  `sAvatar`/`sHasAvatar` and `CoopMenu_SetAvatar`, clearing `sPicturePath` and `gCoopPicture`; colors with
-  `SeatColor_Apply(0, ...)`; wingman to `sPreferredPick`), saves the account CVars; on `APPLY_SIGNED_OUT` clears user
-  and token CVars. The profile sent (register, push) is the current window/profile state: `sName`, the avatar if
-  `sHasAvatar`, `sMenu.shipScheme`/`shipAccent`/`shipCustom[0]`/`shipAccentCustom[0]`, `sPreferredPick`. `Destroy`
-  calls `CoopAccountHttp_Stop` and wipes the password buffer.
-- **Tests.** `tools/coop/accounts_server_test.py` (93 checks): rules and hashing, a real server on a free loopback
-  port with a temp database: health line, 404/405/400/413/411 and a malformed `Content-Length`, each error an object
-  with `error`, register validation, 201, duplicate 409 in any case, login and token rotation, GET/PUT profile with a
-  48 x 48 picture, bad tokens, logout, closed sign-ups, the rate limit on sign-in and on delete, delete, an expired
-  token, a restart over the same file, and that neither password nor token is in the database file. `tools/coop/account_test.py` with `tools/coop/accounttest/coop_account_test.c` (1,662 checks): rules, name
-  cleaning, base64, request JSON, reply parsing (unknown fields, escapes, bad values, a reply cut at many lengths),
-  and the whole state machine with the exact status lines. `tools/coop/menu_test.py --game --only game_account`: the
-  real server subprocess on 127.0.0.1, one game that creates an account, signs out, gets a wrong password, signs in,
-  changes the name and syncs, then a second game started with the saved token that restores the account's name over
-  the local one. Packaging: `package.py` copies the server as `accounts-server.py` and the README names it;
-  `package_test.py` checks it. Steps `accounts-server` and `account-test` of `test_all.py`; `check.py` runs
-  `accounts_server_test.py`.
-- **Limits.** No email or password recovery; one token per account (a second sign-in ends the first); the token sits
-  in the config in clear text; HTTP sends the password in clear text, so use localhost, a trusted network or HTTPS;
-  the account changes only local seat 0's colors, name, picture and the preferred wingman; a picture from the account
-  replaces a picture file path; no account screen for deleting an account (the server has `DELETE /v1/account`,
-  covered by its test only). Behind a reverse proxy every player has the address 127.0.0.1, so the rate limit is one
-  bucket per username (the same count as for one address without a proxy). Run on 2026-12-22 behind HTTPS with a test
-  CA (Caddy 2.11.9 and a small Python TLS proxy in front of the server on this PC, the CA trusted in the Windows
-  store and in a Debian 12 virtual machine), with the Linux x64 build of `account.c` and `account_http.cpp` (GCC
-  12.2, libcurl 7.88.1 OpenSSL, HTTP/2) and with the virtual machine as a second PC: an account created on one was
-  signed in and restored on the other over `https://<LAN address>:36443`. Wrong host name, expired and untrusted
-  certificates, a redirect, a reply over 16 KB, a reply that is not JSON, a refused connection and the 10 s timeout
-  were seen on both systems (the game on Windows and the Linux driver); a certificate whose revocation cannot be
-  checked was seen on Windows only. Not tried: a certificate from a
-  public CA (no domain here), a server on the internet, a second physical PC (the VM used QEMU user-mode networking),
-  Caddy's automatic HTTPS, or the full Linux game build (only those two source files were compiled and linked there).
-  The dirty zip was not rebuilt with this.
-
-## 15. Gamepad in a level with the Co-op window open, and Reset controller settings (2026-12-22)
+## 14. Gamepad in a level with the Co-op window open, and Reset controller settings (2026-12-22)
 
 In a level the gamepad always belongs to the game: the Co-op window and the F1 menu bar keep the mouse and keyboard
 there and never take the pad or block it. That holds with the window closed, open, left open or docked, host or
@@ -754,7 +652,7 @@ client, and with Menubar Controller Navigation (`gControlNav`) on and the F1 men
   that SDL does not recognise (not in `gamecontrollerdb.txt`) is not helped by any of this: Reset restores the SDL
   gamepad defaults only.
 
-## 16. Synced lobby ship picker: the game's own ships (2026-12-22)
+## 15. Synced lobby ship picker: the game's own ships (2026-12-22)
 
 - **Model table.** `src/port/coop/game/ship_model.h/.c` holds the game's own ships that a player can fly in place of
   their Arwing: `COOP_SHIP_MODEL_ARWING` 0, `COOP_SHIP_MODEL_COUNT` 9, `COOP_SHIP_MODEL_PLAYERS` 4 (a static assert
@@ -799,8 +697,7 @@ client, and with Menubar Controller Navigation (`gControlNav`) on and the F1 men
   `scheme,accent,r,g,b,ar,ag,ab,model` for `gCoopShip1`/`gCoopShip2` and the profile seat fields; the old 8-value
   text loads with model 0 (the Arwing), an unknown or negative model becomes the Arwing, and a bad scheme or accent
   becomes the default. `SavedProfile.model[2]` and `SeatColor_Apply(..., model)` (`menu_window.cpp`) carry the choice
-  through profile save/load. Account profiles have no model field: `Account_BuildProfile` sends name, picture, ship
-  colors and preferred wingman, and `Account_ApplyProfile` keeps the local seat's current model.
+  through profile save/load.
 - **Drawing.** In `src/engine/fox_display.c`, `Display_ArwingWingsFor(s32 player, ArwingInfo* arwing)` holds the
   Arwing draw and the model branch; `Display_ArwingWings` calls it with -1 for the plain upstream Arwing (title,
   map, ending and team Arwings in `ActorTeamArwing_Draw`, `fox_edisplay.c`). In `GSTATE_PLAY` for a player, the draw
@@ -842,8 +739,7 @@ client, and with Menubar Controller Navigation (`gControlNav`) on and the F1 men
   after the ship color for a model other than the Arwing; the Rml lobby player line uses the short code when the line
   is too wide. `DrawTeamPreview` puts ` - <ModelName>` at the end of its line (`P2 Sam - Falco - Azure - Venom
   Fighter 2`). `DrawShipScheme` has `ship-mod-note` ("A local ship mod (tools/coop/ship_swap.py) changes only the
-  Arwing; a ship chosen here keeps the game's own model."), `DrawAccount` has `account-model-note` ("Your account
-  keeps your name, picture, ship colors and wingman. It does not keep the ship model.").
+  Arwing; a ship chosen here keeps the game's own model.").
 - **View trace and tests.** `CoopView_BeginDraw` (`view.c`) calls `CoopShipModel_BeginFrame()`; the view trace writes
   `models=<player>:<model>,...` after `looks=` (0 for the Arwing, `-` for none; `view_trace.c/.h`).
   `coop_menu_test sim` passes 57 scenarios (`ship_models`: table, API, frame marks, each preview picture with a
@@ -866,9 +762,9 @@ client, and with Menubar Controller Navigation (`gControlNav`) on and the F1 men
   and the shield drop. `game_profiles_presets` (1/1) picks `ship-model-3`, checks `gCoopShip1 ==
   "8,9,17,34,51,68,85,102,3"`, saves and restores the model in a profile across a restart, loads an old 8-value
   text and profile line as the Arwing (`profiles-old`), and checks `ship-mod-note`, the team preview
-  `P1 Fox - Standard - Venom Fighter 1` and player lines with the model name; `game_account` checks
-  `account-model-note`. Drawn windowed check: eight solo host Corneria runs at 1024 x 768 (`SF64_COOP_TEST_NO_DRAW=0`)
-  with `gCoopShip1` set to model 1 to 8, each trace showing `models=0:<id>`; `PrintWindow` pictures show each ship
+  `P1 Fox - Standard - Venom Fighter 1` and player lines with the model name. Drawn windowed check: eight solo
+  host Corneria runs at 1024 x 768 (`SF64_COOP_TEST_NO_DRAW=0`) with `gCoopShip1` set to model 1 to 8, each trace
+  showing `models=0:<id>`; `PrintWindow` pictures show each ship
   at the player's spot in place of the Arwing, in level flight and at a similar size to the Arwing (no placement
   change needed). A windowed host-and-client lobby (Gold Wolfen, Azure Venom Fighter 2) showed the Rml lobby ship
   picture in the `SHIP:` row, the compact color row, abbreviated player lines (`WLF`, `VF2`), the window Team
@@ -876,10 +772,10 @@ client, and with Menubar Controller Navigation (`gControlNav`) on and the F1 men
   `ship-mod-note`.
 - **Limits.** The damage tints (red, blue, broken) were not viewed on screen (unit table and `flash=` trace only);
   the split-pair `P2 SHIP` row and `pair` layout were not viewed in a live window (headless layout test only); the
-  `account-model-note` and the `ship-model2` combo were not viewed or driven in the real window; team Arwings or
-  wingmen with a chosen model, an old account profile, two PCs, Linux and hand-play remain open.
+  `ship-model2` combo was not viewed or driven in the real window; team Arwings or wingmen with a chosen model, an
+  old profile line, two PCs, Linux and hand-play remain open.
 
-## 17. Join a Steam game by the host's Steam name (2026-12-23)
+## 16. Join a Steam game by the host's Steam name (2026-12-23)
 
 - **Field and flow.** The Steam tab's join field is **Host's Steam name** (widget `steam-host-name`, buffer
   `COOP_MENU_STEAM_NAME_SIZE`, 64 bytes) with the button **Join with Steam name** (`join-steam`). `CoopMenu_JoinSteam`
@@ -912,7 +808,7 @@ client, and with Menubar Controller Navigation (`gControlNav`) on and the F1 men
   [--name NAME]` creates the lobby and finds and joins it from a second backend on real Steam (first with a wrong
   name, to check the restart on the right name).
 
-## 18. The Steam tab's Public games list (2026-12-23)
+## 17. The Steam tab's Public games list (2026-12-23)
 
 - **The list.** Below the Steam join controls the Steam tab has **Public games**: a **Refresh public games** button
   (`steam-refresh-games`), one line for each open game (`steam-public-game-<i>`: `<host> - n/m players - <version>`,
@@ -923,16 +819,16 @@ client, and with Menubar Controller Navigation (`gControlNav`) on and the F1 men
   list yet; Refresh public games asks again. Opening or leaving a session, or a new Steam check, drops the list so the
   tab asks again.
 - **Where the games come from.** `CoopSteamFlat_ListLobbies` asks Steam in two filtered searches, one after the other
-  (§19): `starship=coop` (Steam Co-op lobbies, worldwide, 50 results at most), then, while the list has fewer than 16
+  (§18): `starship=coop` (Steam Co-op lobbies, worldwide, 50 results at most), then, while the list has fewer than 16
   entries, `starship=opennet` (Open Net public rooms published on Steam by
   `CoopMenuSteam_OpenNetPresence`, which also sets `hostname` = this player's Steam name, `players` = `n/4` from the
   tick's player count and `version` = the version label; the keys are set until every one of them took, a key
   Steam refused is tried again on the next tick). Full lobbies (`players` data `n/m` with `n >= m`) and
   `starship=opennet` lobbies without `opennet_server` or `opennet_room` are left out. Each entry has the lobby owner
   (the host's Steam ID: Steam's `GetLobbyOwner` when the player is in the lobby, else the `hostid` lobby data key the
-  host publishes, §19), `hostname`, `players` (`n/m`, 1/4 when missing) and `version` ("" when missing) from the
+  host publishes, §18), `hostname`, `players` (`n/m`, 1/4 when missing) and `version` ("" when missing) from the
   lobby data; an Open Net room also has its `opennet_server`, `opennet_port` and `opennet_room`. Steam's list returns
-  the lobby data as of the search; §19 adds live updates through the watch.
+  the lobby data as of the search; §18 adds live updates through the watch.
 - **One search at a time.** `CoopSteamFlat_ListLobbies` returns 0 while the request is on its way (call again on the
   next idle tick), 1 with the list, 2 with `error` (no lobby support, Steam refused the search, or no answer within
   8 s); a call after 1 or 2 starts a new request. While a `FindByName` search waits for Steam's answer the list waits
@@ -949,12 +845,12 @@ client, and with Menubar Controller Navigation (`gControlNav`) on and the F1 men
   watch; the same lobby marked `starship=opennet` with its server, port and room; a full lobby dropped by the watch;
   a friends-only lobby left out); `menu_test.py --only game_steam` checks the section in the real window with no
   Steam library.
-- **Limits.** §19 adds live updates, friends-only hosting, the block list and the name check, so player counts and
+- **Limits.** §18 adds live updates, friends-only hosting, the block list and the name check, so player counts and
   versions are kept up to date by the watch. Two real Steam accounts, two PCs, Linux and hand-play remain open.
 
-## 19. Public games list: filtered searches, privacy, moderation and live updates (2026-12-23)
+## 18. Public games list: filtered searches, privacy, moderation and live updates (2026-12-23)
 
-Follow-ups 2, 5 and 3 after §18. It replaces the one unfiltered lobby search and the "values as of the search" limit.
+Follow-ups 2, 5 and 3 after §17. It replaces the one unfiltered lobby search and the "values as of the search" limit.
 
 - **Two filtered searches.** Steam has no OR filter, and the unfiltered search over the shared Spacewar app (480)
   could let other projects' lobbies fill the 50 results. `CoopSteamFlat_ListLobbies` now runs two Steam lobby
@@ -964,7 +860,7 @@ Follow-ups 2, 5 and 3 after §18. It replaces the one unfiltered lobby search an
   timeout. A pass's answer is taken from whichever comes first, the `LobbyMatchList_t` callback or the API call
   result of `RequestLobbyList`; the callback twin of an answer that came as a call result is skipped, so it cannot
   pass for the next pass's answer. An Open Net pass that fails keeps the Steam Co-op entries already found. Full
-  lobbies, lobbies without an owner and Open Net rooms without a server or room are left out, as in §18.
+  lobbies, lobbies without an owner and Open Net rooms without a server or room are left out, as in §17.
   `FindByName` keeps its own `starship=coop` search.
 - **Host ID in the list.** A row's owner is needed to join it (the Steam transport connects to the host's Steam ID)
   and to match the block list. Steam's `GetLobbyOwner` answers only for a lobby the player is a member of

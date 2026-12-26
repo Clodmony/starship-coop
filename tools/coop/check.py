@@ -121,10 +121,6 @@ def main():
     if helper.returncode != 0:
         failures.append("tools/coop/open_net_server_test.py failed:\n  "
                         + "\n  ".join((helper.stdout + helper.stderr).strip().splitlines()))
-    accounts = run_tool("accounts_server_test.py")
-    if accounts.returncode != 0:
-        failures.append("tools/coop/accounts_server_test.py failed:\n  "
-                        + "\n  ".join((accounts.stdout + accounts.stderr).strip().splitlines()))
 
     # 8c. hash_check.py slots: its rule tells a leak from a burst or a set that ends by itself (#284, no game).
     slots = run_tool("hash_check.py", "slots", "--rule-test")
