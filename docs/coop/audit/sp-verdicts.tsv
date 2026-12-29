@@ -35,7 +35,7 @@ src/engine/fox_display.c	Display_Update@gPlayer->	ok	read	debug numbers (csTimer
 src/engine/fox_display.c	Display_Update@gPlayer[0]	view	site	water, turret, Aquas lighting, starfield roll and face drawing keyed to player 0
 src/engine/fox_display.c	Display_Player_Update	setup	site	loops gCamCount players
 src/engine/fox_display.c	Display_DrawHelpAlert	flow	read	goes by player 0 state; the arrow follows the camera drawn (#30)
-src/engine/fox_display.c	Display_ArwingWings	sim	site	draws wings with player 0 joint table for every Arwing drawn this way; wrong for player 2
+src/engine/fox_display.c	Display_ArwingWingsFor	view	site	wing joint table of the player given (sCoopArwing, #30); the canopy glass dim on Corneria's level intro goes by player 0's state
 src/engine/camera_interp_skip.c	should_interpolate_perspective	view	read	port interpolation skip keyed to player 0 state
 src/engine/fox_radio.c	Radio_Draw@gCamCount	setup	site	no radio when gCamCount != 1
 src/engine/fox_radio.c	Radio_Draw@gPlayer[0]	view	site	radio shown only while player 0 is active
@@ -154,7 +154,7 @@ src/engine/fox_effect.c	*	view	name	effect moves with or faces player 0 (velocit
 #
 # --- engine: HUD, pause, team AI (fox_hud.c)
 src/engine/fox_hud.c	HUD_TeamDownWrench_Draw	view	site	player 0 state
-src/engine/fox_hud.c	HUD_TeamShields_Draw	view	site	player 0 state
+src/engine/fox_hud.c	HUD_TeamShields_DrawTint	view	site	the OK/DOWN tag goes by player 0's state; the gauge value and tint come from the caller
 src/engine/fox_hud.c	HUD_PauseScreen_Update	flow	site	pause menu retry and quit set player 0 state only
 src/engine/fox_hud.c	HUD_RadarMark_Arwing_Draw	setup	site	gCamCount != 1 as versus flag
 src/engine/fox_hud.c	HUD_RadarMark_Draw	setup	site	gCamCount != 1 as versus flag
@@ -302,14 +302,14 @@ src/engine/fox_beam.c	PlayerShot_CheckObjectHitbox@shooter	ok	site	sourceId < 4 
 src/engine/fox_beam.c	PlayerShot_CheckEventHitbox@shooter	ok	site	sourceId < 4 and gLaserStrength[sourceId]: every player, own lasers
 src/engine/fox_beam.c	PlayerShot_CheckActorHitbox@shooter	ok	site	sourceId < 4 and gLaserStrength[sourceId]: every player, own lasers
 src/engine/fox_beam.c	PlayerShot_ApplyDamageToActor@shooter	ok	read	damage by the shooter's own lasers; dmgSource through CoopPlayers_DmgSource since #86
-src/engine/fox_beam.c	PlayerShot_CollisionCheck@shooter	flow	site	open rules: Star Wolf dodges only player 0's shots outside Venom 2 and every human hurts the Saucerer since #210 (0008 1a), shots hit player 0 only in all-range (friendly fire, #7), Shogun bonus only for sourceId 0 (fox_sy.c:564, :602, WP-16 #14)
+src/engine/fox_beam.c	PlayerShot_CollisionCheck@shooter	flow	site	open rules: Star Wolf dodges only player 0's shots outside Venom 2 and every human hurts the Saucerer since #210 (0008 1a), friendly fire (CoopRules_FriendlyFire, #7) lets a human's shot hit the other humans and otherwise shots hit player 0 only in all-range, Shogun bonus only for sourceId 0 (fox_sy.c:564, :602, WP-16 #14)
 src/engine/fox_beam.c	PlayerShot_DrawLaser@shooter	view	site	colour by NPC id; player colours in the versus branch; twin or hyper look from the shooter's own gLaserStrength in co-op (#201)
 src/engine/fox_beam.c	PlayerShot_DrawShot@shooter	view	site	player colours in versus branches
 src/engine/fox_beam.c	PlayerShot_UpdateBeam@shooter	ok	read	ground hit uses the shooter's own lasers and form since #86; :1696 tests NPC ids
 src/engine/fox_beam.c	PlayerShot_FindLockTarget@shooter	ok	site	per shooter: lock-on timers, sound, reticle; gVsLockOnTimers in versus only
 src/engine/fox_beam.c	PlayerShot_SearchLockOnTarget@shooter	input	site	gControllerHold[sourceId] in versus only; the campaign reads gMainController for every shooter (WP-14)
 src/engine/fox_beam.c	PlayerShot_SetBombLight@shooter	ok	site	player colours in versus only
-src/engine/fox_beam.c	PlayerShot_ApplyExplosionDamage@shooter	ok	site	dmgSource through CoopPlayers_DmgSource since #86; the player loop is versus only
+src/engine/fox_beam.c	PlayerShot_ApplyExplosionDamage@shooter	ok	site	dmgSource through CoopPlayers_DmgSource since #86; the player loop is versus, or co-op friendly fire with a human's shot
 src/engine/fox_beam.c	PlayerShot_UpdateBomb@shooter	input	site	the campaign detonates on gMainController with the shooter's button map, so a bomb of player 1 and up follows player 0's press (WP-14)
 src/engine/fox_beam.c	PlayerShot_UpdateLockOnShot@shooter	ok	site	per shooter: lock-on timers; gVsLockOnTimers in versus only
 src/engine/fox_beam.c	PlayerShot_UpdateShot@shooter	ok	site	the shooter's own player; gPlayerScores in versus only; the lock-on bonus adds to gHitCount for any shooter (WP-16, #14)

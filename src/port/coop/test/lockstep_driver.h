@@ -40,15 +40,20 @@
 //   SF64_COOP_LOCKSTEP_POKE_AT=<run>:<place>:<frames>[,...]  flip the bit (as SF64_COOP_LOCKSTEP_POKE) on that frame of
 //                                      that place in that run, up to 4 of them; the report says `poke_at ...`
 //   SF64_COOP_LOCKSTEP_MUTE_AT=<run>:<place>:<frames>[,...]  stop sending input there, as SF64_COOP_LOCKSTEP_MUTE
-//   SF64_COOP_LOCKSTEP_FREEZE_AT=<run>:<place>:<frames>[,...]  this game stops dead there (SIGSTOP on itself, not on
-//                                      Windows) after the report says `freeze_at ...`; the test thaws it (SIGCONT). A
-//                                      frame-exact stand-in for a connection that is cut at that place (#262)
+//   SF64_COOP_LOCKSTEP_FREEZE_AT=<run>:<place>:<frames>[,...]  this game stops dead there (SIGSTOP on itself on
+//                                      Linux, NtSuspendProcess on Windows) after the report says `freeze_at ...`; the
+//                                      test thaws it (SIGCONT; NtResumeProcess on Windows). A frame-exact stand-in for a
+//                                      connection that is cut at that place (#262)
 //   SF64_COOP_LOCKSTEP_RING_TO=<player>  in the first run, the level's own checkpoint ring is put across the path where
 //                                      that player is (x and y; its depth stays), until someone flies through it; the
 //                                      report says `ring_to frame=N ...` once
 //   SF64_COOP_LOCKSTEP_CAMPAIGN_CHEATS=1  gInvincible on but in Corneria, gInfiniteBombs in Zoness and Andross, set on
 //                                      every game on the same lockstep frame of each level, as tools/coop/campaign.py
 //                                      sets them for a level of its own
+//   SF64_COOP_LOCKSTEP_CLEAR=<n>       each stage is cleared after n frames in PLAY_UPDATE with player 0 ACTIVE: player 0
+//                                      goes to PLAYERSTATE_NEXT with fadeout type 4 and a black screen, the way a level's
+//                                      own clear fades out to the map. Both games set it: same lockstep frames, same hashes.
+//                                      Report lines: `clear frame=N level=L` for each stage cleared
 // With none set, no listener is registered and the game runs unchanged. Without a feed or a pilot port 0 stays empty,
 // so no pad on this PC reaches a test.
 //
@@ -58,7 +63,7 @@
 // there). `checkpoint frame=N run=N load=N allrange=N path=N hits=N` whenever the game's checkpoint changes in a level,
 // and `run_state run=N frame=5 ... load=N path=N hits=N ...` once per run: where that run's level began. With
 // SF64_COOP_LOCKSTEP_ROUTE, `route frame=N run=N place=L1 state=N level=N phase=N mission=N ... save=<hex>` at each
-// place.
+// place. `clear frame=N level=L` with SF64_COOP_LOCKSTEP_CLEAR.
 
 #ifdef __cplusplus
 extern "C" {

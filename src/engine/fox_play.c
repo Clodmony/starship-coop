@@ -1,5 +1,6 @@
 #include "prevent_bss_reordering.h"
 #include "global.h"
+#include "port/coop/game/balance.h" // COOP: co-op balance scaling (follow-up item 10)
 #include "fox_map.h"
 #include "assets/ast_corneria.h"
 #include "assets/ast_training.h"
@@ -26,6 +27,8 @@
 #include "port/coop/game/score.h"   // COOP: each player's own hit count (#252)
 #include "port/coop/game/team.h"    // COOP: a human-flown wingman's gTeamShields (WP-17)
 #include "port/coop/game/view.h"    // COOP: what each client sees and hears (#140)
+#include "port/coop/game/vehicles.h" // COOP: each Macbeth tank's own bump offset (#346)
+#include "port/coop/game/modes.h"    // COOP: Endless survival, Boss Rush and Arcade
 
 extern float gCurrentScreenWidth;
 extern float gCurrentScreenHeight;
@@ -60,8 +63,11 @@ Environment* sEnvironment;
 #define MEM_ARRAY_ALLOCATE(arr, count) ((arr) = Memory_Allocate((count) * sizeof(*(arr))))
 
 bool Play_CheckMedalStatus(u16 hitCount) {
+    // COOP: co-op balance raises the medal hit target for 3 or 4 players (follow-up item 10).
+    u16 target = (u16) CoopBalance_MedalTarget((int32_t) hitCount);
+
     if ((gTeamShields[TEAM_ID_SLIPPY] > 0) && (gTeamShields[TEAM_ID_PEPPY] > 0) && (gTeamShields[TEAM_ID_FALCO] > 0) &&
-        (gHitCount >= hitCount)) {
+        (gHitCount >= target)) {
         return true;
     } else {
         return false;
@@ -988,6 +994,7 @@ void Player_ApplyDamage(Player* player, s32 direction, s32 damage) {
     if ((damage == 39) || (damage == 41) || (damage == 42) || (damage == 43)) {
         damage = 40;
     }
+    damage = CoopBalance_IncomingDamage(damage); // COOP: co-op balance scales damage taken
 
     if (gExpertMode) {
         player->damage = damage * 2;
@@ -1053,7 +1060,7 @@ void Player_ApplyDamage(Player* player, s32 direction, s32 damage) {
             player->knockback.y = sp38.y;
             player->knockback.z = sp38.z;
             Play_SpawnHitmark(player->hit1.x - player->vel.x, player->hit1.y, player->hit1.z - player->vel.z);
-            Player_DamageWings(player, 1, 20);
+            Player_DamageWings(player, 1, CoopBalance_IncomingDamage(20)); // COOP: co-op balance scales wing damage
             break;
 
         case 2:
@@ -1064,7 +1071,7 @@ void Player_ApplyDamage(Player* player, s32 direction, s32 damage) {
             player->knockback.y = sp38.y;
             player->knockback.z = sp38.z;
             Play_SpawnHitmark(player->hit2.x - player->vel.x, player->hit2.y, player->hit2.z - player->vel.z);
-            Player_DamageWings(player, 2, 20);
+            Player_DamageWings(player, 2, CoopBalance_IncomingDamage(20)); // COOP: co-op balance scales wing damage
             break;
 
         case 3:
@@ -3018,6 +3025,7 @@ void Play_Init(void) {
         }
     }
     Play_InitLevel();
+    CoopModes_OnPlayInit(); // COOP: Endless survival starts the Training arena in all-range
 }
 
 void Player_SetupArwingShot(Player* player, PlayerShot* shot, f32 arg2, f32 arg3, PlayerShotId shotId, f32 speed) {
@@ -3638,6 +3646,7 @@ void Player_UpdatePath(Player* player) {
     s32 temp_v0;
 
     if (CoopPlayers_FollowPath(player)) { // COOP: player 0 owns the path, the others take it from there (WP-12)
+        CoopVehicles_TankBumpUpdate(player); // #346
         return;
     }
 
@@ -3659,6 +3668,7 @@ void Player_UpdatePath(Player* player) {
         Play_ClearObjectData();
     }
     player->trueZpos = player->pos.z + player->camDist;
+    CoopVehicles_TankBumpUpdate(player); // #346: after player 0's shared path update
     player->bankAngle = player->rot.z + player->zRotBank + player->zRotBarrelRoll;
 
     while (true) {
@@ -6170,7 +6180,11 @@ void Player_Update(Player* player) {
 
                     switch (gFadeoutType) {
                         case 7:
-                            if (gCurrentLevel == LEVEL_TRAINING) {
+                            if ((gCurrentLevel == LEVEL_TRAINING) && CoopModes_IsEndless()) { // COOP: Endless survival ends at
+                                gNextGameState = GSTATE_GAME_OVER;
+                                gSavedGoldRingCount[0] = 0;
+                                gDrawMode = DRAW_NONE;
+                            } else if (gCurrentLevel == LEVEL_TRAINING) {
                                 gGameState = GSTATE_MENU;
                                 gNextGameStateTimer = 2;
                                 gOptionMenuStatus = OPTION_WAIT;
@@ -6181,7 +6195,7 @@ void Player_Update(Player* player) {
                                 if ((gCurrentLevel == LEVEL_SECTOR_X) || (gCurrentLevel == LEVEL_METEO)) {
                                     gLevelPhase = 0;
                                 }
-                                if (gLifeCount[gPlayerNum] < 0) {
+                                if (gLifeCount[CoopScore_LifeSlot(gPlayerNum)] < 0) {
                                     gNextGameState = GSTATE_GAME_OVER;
                                     gSavedGoldRingCount[0] = 0;
                                 } else {

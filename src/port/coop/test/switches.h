@@ -58,9 +58,9 @@ void CoopTestSwitches_Init(void);
 // Host: what a level start carries for the RNG, in the order of level_start.c, if SF64_COOP_TEST_START_SEEDS says so,
 // and for the radio, if SF64_COOP_TEST_START_NO_TITLE_RADIO does.
 void CoopTestSwitches_StartSeeds(int* values);
-// This game stops dead (SIGSTOP on itself), as a PC that hangs or a connection that is cut does: nothing is sent and
-// nothing is read until the test thaws it (SIGCONT). Only ever called behind a test switch. Not on Windows, where it
-// does nothing.
+// This game stops dead, as a PC that hangs or a connection that is cut does: nothing is sent and nothing is read until
+// the test thaws it. SIGSTOP on itself on Linux; on Windows, where there is no SIGSTOP, NtSuspendProcess on every
+// thread of the process. Only ever called behind a test switch.
 void CoopTestSwitches_FreezeNow(void);
 
 #ifdef __cplusplus

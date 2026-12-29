@@ -226,6 +226,27 @@ static void CoopVehicles_OnShotPostUpdate(IEvent* event) {
     sShotSwapped = -1;
 }
 
+void CoopVehicles_TankBumpUpdate(Player* player) {
+    s32 i;
+    f32 step;
+    f32 delta;
+
+    if (!CoopPlayers_IsCoop() || (gCurrentLevel != LEVEL_MACBETH) || (player->form != FORM_LANDMASTER)) {
+        return;
+    }
+    i = player->num;
+    if ((i < 0) || (i >= COOP_PLAYERS_MAX) || (D_800C9F00 == 0)) {
+        return;
+    }
+    // Upstream replaces vel.z with 2 * D_800C9F00 while the timer runs (#346): the tank moves back 2 * timer this
+    // frame, not forward and back. Undo the normal step that the tank's update and the shared path already added.
+    step = 2.0f * D_800C9F00;
+    delta = step - player->vel.z;
+    gCoopTankState[i].bumpZ += delta;
+    player->pos.z += delta;
+    player->trueZpos += delta;
+}
+
 void CoopVehicles_MarineLock(int32_t player, int32_t* target, int32_t* homing) {
     if (player == 0) {
         *target = D_i3_801C4190[0];

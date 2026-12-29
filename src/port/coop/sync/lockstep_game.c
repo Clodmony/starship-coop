@@ -11,21 +11,23 @@
 #include <SDL2/SDL.h>
 
 #include "global.h"
+#include "public/bridge/consolevariablebridge.h"
+#include "port/coop/game/app_folder.h"
 #include "port/coop/game/input.h"
 #include "port/coop/game/players.h"
 #include "port/coop/game/save.h"
+#include "port/coop/game/split.h"
 #include "port/coop/log/coop_log.h"
 #include "port/coop/math/atan.h"
 #include "port/coop/math/sincos.h"
 #include "port/coop/net/protocol.h"
+#include "port/coop/ui/status_game.h"
 #include "port/hooks/Events.h"
 #include "desync.h"
 #include "desync_game.h"
 #include "lockstep.h"
 #include "repair_game.h"
-
-// src/port/Game.cpp
-extern void Graphics_PushFrame(Gfx* data);
+#include "session_record.h"
 
 // A frame that has to wait looks again this often, and hands over to the window after this long: a message that is
 // nearly here costs no frame, and a long wait still keeps the window alive.
@@ -71,6 +73,8 @@ static bool sStallAsked = false; // host: the session was asked to drop the play
 static uint32_t sQuickParts = 0; // desyncs in a row that came within SYNC_QUICK_FRAMES of their level start
 static int32_t sLastGameState = GSTATE_PLAY; // gGameState on the lockstep frame before this one
 static char sDesyncText[SYNC_DESYNC_TEXT_SIZE]; // client: the desync's line, for when the host makes no repair offer
+static CoopSessionRecordWriter sRecord; // follow-up item 10: gCoopRecord on, open from the first level start to the end
+static char sRecordPath[640];
 // Host: a client that came back and has been asked whether it can go on where it was (decision 0016 part A).
 static struct {
     bool pending;
@@ -125,6 +129,54 @@ static void Desync_Identity(int peer, char* out, size_t cap) {
     }
 }
 
+// Follow-up item 10: one record file per game and session in the game's own folder, only when gCoopRecord is on.
+static void Record_Open(uint8_t localMask) {
+    char folder[512];
+
+    if (sRecord.open || (CVarGetInteger("gCoopRecord", 0) == 0) || sConfig.spectator) {
+        return;
+    }
+    CoopAppFolder_Path(folder, sizeof(folder));
+    if (folder[0] == '\0') {
+        snprintf(folder, sizeof(folder), ".");
+    }
+    snprintf(sRecordPath, sizeof(sRecordPath), "%s/coop-record-%08x-player%d.sfcrec", folder, (unsigned) SDL_GetTicks(),
+             (int) sConfig.self + 1);
+    if (!CoopSessionRecord_Open(&sRecord, sRecordPath, (uint8_t) sConfig.self, localMask)) {
+        CoopLog_Write(COOP_LOG_ERROR, false, "could not open the session record %s", sRecordPath);
+        sRecordPath[0] = '\0';
+        return;
+    }
+    CoopLog_Write(COOP_LOG_SESSION, false, "recording the session to %s", sRecordPath);
+}
+
+static void Record_Close(void) {
+    if (!sRecord.open) {
+        return;
+    }
+    CoopSessionRecord_Close(&sRecord);
+    CoopLog_Write(COOP_LOG_SESSION, false, "session record closed: %u level starts, %u input frames, %s",
+                  (unsigned) sRecord.starts, (unsigned) sRecord.frames, sRecordPath);
+    sRecordPath[0] = '\0';
+}
+
+void CoopSyncGame_RecordStart(const CoopLevelStart* start) {
+    uint8_t present = 0;
+    int32_t i;
+
+    if (!sRecord.open || (start == NULL)) {
+        return;
+    }
+    for (i = 0; i < COOP_PLAYERS_MAX; i++) {
+        if (start->roster[i] != 0) {
+            present |= (uint8_t) (1u << i);
+        }
+    }
+    if (!CoopSessionRecord_Start(&sRecord, start, present)) {
+        CoopLog_Write(COOP_LOG_ERROR, false, "could not write a level start to the session record %s", sRecordPath);
+    }
+}
+
 static void Sync_Start(void) {
     CoopDesyncGameLink desync = { Desync_Send, Desync_Identity, Dump_Send, sRun };
     int32_t i;
@@ -134,12 +186,14 @@ static void Sync_Start(void) {
         CoopInput_SetSource(i, &sSource);
     }
     CoopInput_SetLocalSource(&sSource);
-    CoopDesyncGame_Begin(&desync, sConfig.self, sConfig.host, sConfig.present, sConfig.delay);
-    {
-        CoopRepairLink repair = { Desync_Send, Dump_Send, sLink.notice, sConfig.host, sConfig.self, sConfig.present,
-                                  sConfig.delay, sRun };
+    if (!sConfig.spectator) {
+        CoopDesyncGame_Begin(&desync, sConfig.self, sConfig.host, sConfig.present, sConfig.delay);
+        {
+            CoopRepairLink repair = { Desync_Send, Dump_Send, sLink.notice, sConfig.host, sConfig.self, sConfig.present,
+                                      sConfig.delay, sRun };
 
-        CoopRepair_Begin(&repair);
+            CoopRepair_Begin(&repair);
+        }
     }
     sState = SYNC_RUNNING;
     sLastGameState = gGameState;
@@ -172,7 +226,7 @@ static void Sync_Recover(const char* text) {
 static void Sync_CheckDesync(void) {
     char text[SYNC_DESYNC_TEXT_SIZE];
 
-    if ((sState == SYNC_RUNNING) && CoopDesyncGame_Check(SDL_GetTicks(), text, sizeof(text))) {
+    if ((sState == SYNC_RUNNING) && !sConfig.spectator && CoopDesyncGame_Check(SDL_GetTicks(), text, sizeof(text))) {
         if (CoopRepair_Found(CoopDesyncGame_FoundFrame(), sLockstep.frame, SDL_GetTicks(), text)) {
             snprintf(sDesyncText, sizeof(sDesyncText), "%s", text);
             return;
@@ -188,6 +242,9 @@ static void Sync_Stalled(int32_t player) {
     char text[SYNC_TEXT_SIZE];
     uint32_t waited = SDL_GetTicks() - sLockstep.progressMs;
 
+    if (sConfig.spectator) {
+        return; // follow-up item 1: only players end or recover a session
+    }
     if (!sConfig.host && (waited < SYNC_CLIENT_STALL_MS)) {
         return;
     }
@@ -197,8 +254,12 @@ static void Sync_Stalled(int32_t player) {
     if (sConfig.host && (sLink.away != NULL) && sLink.away(player)) {
         return; // its connection was lost and its slot is kept: the session waits for it (decision 0016 part A)
     }
-    if (sConfig.host && (player >= 1) && (player <= COOP_NET_MAX_PEERS) && sResume[player - 1].pending) {
-        return; // it came back and is being asked to go on: the wait is over, its input follows
+    if (sConfig.host) {
+        int peer = (sLink.peerOfPlayer != NULL) ? sLink.peerOfPlayer(player) : (int) player - 1;
+
+        if ((peer >= 0) && (peer < COOP_NET_MAX_PEERS) && sResume[peer].pending) {
+            return; // it came back and is being asked to go on: the wait is over, its input follows
+        }
     }
     snprintf(text, sizeof(text), "Player %d stopped sending input, so the session is over.", (int) player + 1);
     CoopLog_Write(COOP_LOG_LOCKSTEP, false, "stall: no input from player %d for %u ms at frame %u", (int) player + 1,
@@ -410,8 +471,8 @@ int32_t CoopSyncGame_HoldFrame(void) {
     }
     if (!Sync_FrameIsReady()) {
         sHeldFrames++;
-        // What the debugger's pause does (Graphics_ThreadUpdate): the last frame again, so the window answers.
-        Graphics_PushFrame(gGfxPool->masterDL);
+        // The last frame again, with the wait line on it, so the window answers and the player sees why it waits.
+        CoopStatusGame_PushHeldFrame();
         return 1;
     }
     if (sWaiting) {
@@ -436,7 +497,52 @@ static void CoopSyncGame_OnGamePreUpdate(IEvent* event) {
 
         // The state this frame starts from, hashed before anything of the frame runs, then the frame's input.
         CoopDesyncGame_Frame(sLockstep.frame, now);
-        CoopLockstep_Advance(&sLockstep, CoopInput_Controller(), now);
+        {
+            uint32_t local = sConfig.localMask;
+            CoopInputFrame frames[COOP_PLAYERS_MAX];
+            int32_t count = 0;
+            int32_t p;
+
+            for (p = 0; p < COOP_PLAYERS_MAX; p++) {
+                int32_t k;
+
+                if ((local & (1u << p)) == 0) {
+                    continue;
+                }
+                // Which local controller port drives this slot; port 0 when none is mapped.
+                for (k = 0; k < CoopPlayers_LocalCount(); k++) {
+                    if (CoopPlayers_LocalSeat(k) == p) {
+                        break;
+                    }
+                }
+                if (k >= CoopPlayers_LocalCount()) {
+                    k = 0;
+                }
+                frames[count] = *CoopInput_ControllerAt(k);
+                if (count < COOP_PLAYERS_MAX) {
+                    count++;
+                }
+            }
+            uint32_t recordFrame = sLockstep.frame;
+
+            CoopLockstep_AdvanceSeats(&sLockstep, frames, count, now);
+            if (sRecord.open) {
+                CoopInputFrame all[COOP_PLAYERS_MAX];
+                uint8_t present = (uint8_t) sConfig.present;
+                int32_t q;
+
+                memset(all, 0, sizeof(all));
+                for (q = 0; q < COOP_PLAYERS_MAX; q++) {
+                    if ((present & (1u << q)) != 0) {
+                        CoopLockstep_Read(&sLockstep, recordFrame, q, &all[q]);
+                    }
+                }
+                if (!CoopSessionRecord_Inputs(&sRecord, sRun, recordFrame, present, all)) {
+                    CoopLog_Write(COOP_LOG_ERROR, false, "could not write frame %u to the session record %s",
+                                  (unsigned) recordFrame, sRecordPath);
+                }
+            }
+        }
         Sync_CheckDesync();
         // The host's game goes into a level by itself: what it enters from is what a recovery starts again. A level
         // jumps to the next with gNextGameState, which Game_SetGameState takes right after this event; the map sets
@@ -499,7 +605,8 @@ static void Sync_MathOn(void) {
                   (unsigned) sinIn, (unsigned) sinOut, (unsigned) atanIn, (unsigned) atanOut);
 }
 
-void CoopSyncGame_Begin(const CoopSyncLink* link, const uint8_t* roster, int32_t self, bool host, uint8_t run) {
+static void Sync_Begin(const CoopSyncLink* link, const uint8_t* roster, int32_t self, uint32_t localMask,
+                       const uint32_t* peerMask, uint32_t spectatorPeers, bool host, bool spectator, uint8_t run) {
     uint32_t present = 0;
     int32_t players = 0;
     int32_t i;
@@ -510,11 +617,32 @@ void CoopSyncGame_Begin(const CoopSyncLink* link, const uint8_t* roster, int32_t
             players++;
         }
     }
-    CoopPlayers_SetLocalIndex(self);
+    if (spectator) {
+        localMask = 0;
+    } else if (localMask == 0) {
+        localMask = (self >= 0 && self < COOP_PLAYERS_MAX) ? (1u << self) : 1u;
+    }
+    {
+        int32_t seats[COOP_SPLIT_VIEWS];
+        int32_t count = 0;
+        int32_t p;
+
+        for (p = 0; p < COOP_PLAYERS_MAX; p++) {
+            if (((localMask & (1u << p)) != 0) && (count < COOP_SPLIT_VIEWS)) {
+                seats[count++] = p;
+            }
+        }
+        if (count == 2) {
+            CoopPlayers_SetLocalSeats(seats, 2);
+        } else {
+            CoopPlayers_SetLocalIndex((self >= 0) ? self : 0);
+        }
+    }
     if (sState == SYNC_RUNNING) {
         CoopSyncGame_Pause(); // a level start in a level that runs: the old run ends here
     }
     if ((players < 2) || sNoExchange) {
+        Record_Close();
         sState = SYNC_OFF; // a restart that left this game alone, or the control run
         return;
     }
@@ -526,10 +654,31 @@ void CoopSyncGame_Begin(const CoopSyncLink* link, const uint8_t* roster, int32_t
     sConfig.self = self;
     sConfig.host = host;
     sConfig.present = present;
+    sConfig.localMask = localMask;
+    sConfig.spectatorPeers = spectatorPeers;
+    sConfig.spectator = spectator;
+    memset(sConfig.peerMask, 0, sizeof(sConfig.peerMask));
+    if (peerMask != NULL) {
+        memcpy(sConfig.peerMask, peerMask, sizeof(sConfig.peerMask));
+    }
+    Record_Open((uint8_t) localMask); // follow-up item 10: needs this end's seat mask and self seat
     sWaiting = false;
     sMuted = false;
     sState = SYNC_ARMED;
     Sync_MathOn();
+}
+
+void CoopSyncGame_BeginSeats(const CoopSyncLink* link, const uint8_t* roster, int32_t self, uint32_t localMask,
+                             const uint32_t* peerMask, uint32_t spectatorPeers, bool host, uint8_t run) {
+    Sync_Begin(link, roster, self, localMask, peerMask, spectatorPeers, host, false, run);
+}
+
+void CoopSyncGame_BeginSpectator(const CoopSyncLink* link, const uint8_t* roster, uint8_t run) {
+    Sync_Begin(link, roster, -1, 0, NULL, 0, false, true, run);
+}
+
+void CoopSyncGame_Begin(const CoopSyncLink* link, const uint8_t* roster, int32_t self, bool host, uint8_t run) {
+    CoopSyncGame_BeginSeats(link, roster, self, 0, NULL, 0, host, run);
 }
 
 void CoopSyncGame_Receive(int peer, uint16_t msgId, const uint8_t* data, uint16_t size) {
@@ -620,6 +769,7 @@ void CoopSyncGame_End(void) {
     CoopRepair_End();
     memset(sResume, 0, sizeof(sResume));
     CoopDesyncGame_DropDump(); // #189: nobody is left to send it, so the log says what is missing
+    Record_Close(); // follow-up item 10: the session record ends with the session
     sQuickParts = 0;
     CoopMath_SetSession(0); // the C library again, as upstream (decision 0011)
     sState = SYNC_OFF;
@@ -674,6 +824,10 @@ void CoopSyncGame_SetOff(bool off) {
 
 #else
 
+void CoopSyncGame_RecordStart(const CoopLevelStart* start) {
+    (void) start;
+}
+
 bool CoopSyncGame_ResumeOn(void) {
     return false;
 }
@@ -691,6 +845,24 @@ void CoopSyncGame_Begin(const CoopSyncLink* link, const uint8_t* roster, int32_t
     (void) roster;
     (void) self;
     (void) host;
+    (void) run;
+}
+
+void CoopSyncGame_BeginSeats(const CoopSyncLink* link, const uint8_t* roster, int32_t self, uint32_t localMask,
+                             const uint32_t* peerMask, uint32_t spectatorPeers, bool host, uint8_t run) {
+    (void) link;
+    (void) roster;
+    (void) self;
+    (void) localMask;
+    (void) peerMask;
+    (void) spectatorPeers;
+    (void) host;
+    (void) run;
+}
+
+void CoopSyncGame_BeginSpectator(const CoopSyncLink* link, const uint8_t* roster, uint8_t run) {
+    (void) link;
+    (void) roster;
     (void) run;
 }
 

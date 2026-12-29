@@ -18,6 +18,7 @@
 #include "port/coop/game/players.h"    // COOP: the session gate (#209)
 #include "port/coop/math/rand_order.h" // COOP: two draws in their written order in a session (#209)
 #include "port/coop/game/aim.h"        // COOP: Goras follows and aims at the nearest human (campaign run, #220)
+#include "port/coop/game/balance.h"    // COOP: co-op balance enemy fire cadence (follow-up item 8)
 
 typedef struct {
     /* 0x00 */ PosRot unk_00;
@@ -254,7 +255,7 @@ void Titania_TiDesertRover_Update(TiDesertRover* this) {
             }
 
             if (this->timer_0BC == 0) {
-                this->timer_0BC = 40;
+                this->timer_0BC = CoopBalance_EnemyFireTimer(40);
                 Titania_80189380(this);
                 if ((fabsf(this->obj.pos.z - gPlayer[0].trueZpos) > 200.0f) && (this->iwork[0] == 1)) {
                     this->fwork[6] = -10.0f;
@@ -415,11 +416,11 @@ void Titania_TiFekuda_Update(TiFekuda* this) {
         sp40.y = this->fwork[4];
         sp40.z = 0.0f;
 
-        if ((this->timer_0BC < 15) && ((this->timer_0BC % 7) == 0)) {
+        if ((this->timer_0BC < 15) && ((this->timer_0BC % CoopBalance_EnemyFireTimer(7)) == 0)) {
             func_effect_8007EE68(OBJ_EFFECT_ENEMY_LASER_1, (Vec3f*) &this->fwork[0], &sp40, &this->obj.rot,
                                  &D_i5_801B755C, 1.0f);
             if (this->timer_0BC == 0) {
-                this->timer_0BC = 90;
+                this->timer_0BC = CoopBalance_EnemyFireTimer(90);
             }
         }
     } else if (((gGameFrameCount % 8) == 0) && (Rand_ZeroOne() < 0.5f)) {

@@ -20,6 +20,12 @@
 //                                                                      point, from its body (campaign run, #220)
 //   ma=<slot>,<state>,<x>,<y>,<z>,<rot x>,<rot y>,<kept>               Macbeth's train end (actor 207), an actor
 //                                                                      with a kept slot of its own (#220)
+//   bo<i>=<x>,<y>,<z>,<to x>,<to y>,<to z>                             every active Bolse laser cannon (actor i), with
+//                                                                      the point its next aim uses (#220)
+//   bw<i>=<status>,<state>,<x>,<y>,<z>                                 wingman actor slots 1 to 3 while a Bolse laser
+//                                                                      cannon is active (#220); slot i is the hidden body
+//                                                                      on a human flyer while it flies, else the game's
+//                                                                      wingman
 //
 // kept and held are the slots of src/port/coop/game/aim.h, -1 for an empty one. The trace only reads; it does not ask
 // the aim code to pick, so it changes nothing.

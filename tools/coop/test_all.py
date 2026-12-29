@@ -109,6 +109,7 @@ PROGRAMS = {
     "menu": ["coop_menu_test", "coop_session_test"], "menu-asan": ["coop_menu_test_asan"],
     "input": ["coop_input_test"],
     "lockstep": ["coop_lockstep_test", "coop_desync_test"],
+    "update-center": ["coop_update_test"],
 }
 
 # name, lane, the tool and its arguments, what it takes (see command_of), what goes in front of it, Linux only
@@ -124,11 +125,19 @@ def all_steps():
         Step("package", PURE, ["package_test.py"]),
         Step("injection-scan", PURE, ["injection_scan_test.py"]),
         Step("release-check", PURE, ["release_check_test.py"]),
+        Step("release-bundle", PURE, ["release_bundle_test.py"]),
+        Step("update", PURE, ["update_test.py"]),
+        Step("update-center", PURE, ["update_center_test.py"], "build", "net"),
         Step("math", PURE, ["math_test.py"]),
         Step("rand_order", PURE, ["rand_order_test.py"]),
         Step("handover", PURE, ["handover_test.py"]),
         Step("desync_dump", PURE, ["desync_dump_test.py"]),
         Step("save-merge", PURE, ["save_merge_test.py"]),
+        Step("voice-test", PURE, ["voice_test.py"]),
+        Step("webcam-test", PURE, ["webcam_test.py"]),
+        Step("picture-talk", PURE, ["picture_talk_test.py"]),
+        Step("mouse-aim", PURE, ["mouse_aim_test.py"]),
+        Step("radio-text", PURE, ["radio_text_test.py"]),
         Step("net", PURE, ["net_test.py"], "build", "net"),
         Step("session", PURE, ["session_test.py"], "build", "net"),
         Step("steam", PURE, ["steam_test.py"], "build", "net"),
@@ -163,9 +172,11 @@ def all_steps():
         ("exit-test", ["exit_test.py", "--jobs", str(EXIT_JOBS)], "exe", True),
         ("view-check", ["view_check.py"], "exe", False),
         ("solar-heat", ["solar_check.py"], "exe", False),
+        ("split", ["split_test.py"], "exe", False),
         ("wingman", ["wingman_check.py", "all"], "exe", True),
         ("full-level", ["full_level.py"], "exe", False),
         ("campaign-4", ["campaign.py", "--players", "4", "--levels", "fortuna"], "exe", False),  # 38 s, four clients (#322)
+        ("wait-bar", ["wait_bar_test.py"], "exe", False),  # 30 s, two games: the wait line of a held frame
         ("lowhealth-allrange", ["player_trace.py", "lowhealth", "--players", "2", "--section", "all-range"], "exe",
          False),
         ("lowhealth-rails", ["player_trace.py", "lowhealth", "--players", "2"], "exe", False),

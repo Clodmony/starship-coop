@@ -11,11 +11,20 @@
 #include "ve1_pillar_probe.h"
 #include "escape_probe.h"
 #include "audio_trace.h"
+#include "wait_trace.h"
 
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <signal.h>
 #endif
 
@@ -24,6 +33,7 @@
 
 #include "port/coop/game/level_start.h"
 #include "port/coop/game/players.h"
+#include "port/coop/game/split.h"
 #include "port/coop/sync/lockstep_game.h"
 #include "port/hooks/Events.h"
 
@@ -81,7 +91,20 @@ int CoopTestSwitches_TakeMostDraws(void) {
 }
 
 void CoopTestSwitches_FreezeNow(void) {
-#ifndef _WIN32
+#ifdef _WIN32
+    // Windows has no SIGSTOP: stop every thread of this process with ntdll's NtSuspendProcess (not in an import
+    // library), as a PC that hangs does. The test thaws the game with NtResumeProcess (tools/coop/lockstep_test.py).
+    typedef LONG(WINAPI * NtSuspendProcessFn)(HANDLE);
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    NtSuspendProcessFn suspend = NULL;
+
+    if (ntdll != NULL) {
+        suspend = (NtSuspendProcessFn) (void*) GetProcAddress(ntdll, "NtSuspendProcess");
+    }
+    if (suspend != NULL) {
+        suspend(GetCurrentProcess());
+    }
+#else
     raise(SIGSTOP);
 #endif
 }
@@ -188,6 +211,17 @@ void CoopTestSwitches_Init(void) {
         LUSLOG_INFO("coop: test switch: a level start does not play the sound ahead (#289)%s", "");
     }
 
+    // Not CoopTestSwitches_IsSet: level 0 is Corneria, so "0" is a level here, not "off".
+    const char* split = getenv("SF64_COOP_TEST_SPLIT");
+    if ((split != NULL) && (split[0] != '\0')) {
+        const char* comma = strchr(split, ',');
+        int level = atoi(split);
+        int wingman = (comma != NULL) ? atoi(comma + 1) : -1;
+
+        CoopSplit_SetTestStart(level, wingman);
+        LUSLOG_INFO("coop: test switch: local split screen at level %d, wingman %d", level, wingman);
+    }
+
     CoopTeamTrace_Init(); // no-op unless SF64_COOP_TEAM_* is set (#89)
     CoopAimTrace_Init();  // no-op unless SF64_COOP_AIM_TRACE is set (#193)
     CoopBossTrace_Init(); // no-op unless SF64_COOP_BOSS_TRACE is set (#213)
@@ -197,5 +231,6 @@ void CoopTestSwitches_Init(void) {
     CoopVe1PillarProbe_Init(); // no-op unless SF64_COOP_VE1_PILLAR_PROBE is set (#276)
     CoopEscapeProbe_Init(); // no-op unless SF64_COOP_ESCAPE_PROBE is set (#282)
     CoopAudioTrace_Init(); // no-op unless SF64_COOP_AUDIO_TRACE is set (#289)
+    CoopWaitTrace_Init(); // no-op unless SF64_COOP_WAIT_TRACE is set
     CoopTestStart_Init(); // no-op unless SF64_COOP_TEST_START_LEVEL is set (#148)
 }

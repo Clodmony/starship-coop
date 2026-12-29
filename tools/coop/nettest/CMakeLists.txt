@@ -14,6 +14,7 @@ foreach(COOP_TARGET ${COOP_NET_TEST_TARGETS})
     add_executable(${COOP_TARGET} EXCLUDE_FROM_ALL
         coop_net_test.c
         ${CMAKE_SOURCE_DIR}/src/port/coop/net/net_core.c
+        ${CMAKE_SOURCE_DIR}/src/port/coop/net/relay.c
         ${CMAKE_SOURCE_DIR}/src/port/coop/net/transport_sdlnet.c
     )
     target_include_directories(${COOP_TARGET} PRIVATE ${CMAKE_SOURCE_DIR}/src)

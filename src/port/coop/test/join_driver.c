@@ -57,6 +57,7 @@ static u32 sFrame = 0;
 static u8 sPicks[JOIN_MAX_PICKS];
 static s32 sPickCount = 0;
 static s32 sNextPick = 0;
+static bool sReady = false; // SF64_COOP_JOIN_READY: marks the client ready once it joined, as Ready in the menu
 static s32 sClients = 1;
 static s32 sJoined = 0;
 static s32 sLevel = 0;
@@ -67,6 +68,7 @@ static u32 sConnectFrame = 0;
 static u32 sConnectTitle = 0; // frames in a row at the title screen before the session opens
 static u32 sTitleRun = 0;
 static bool sPokeTeam = false;
+static bool sHostAlone = false;
 static bool sKeepOwn = false;
 static bool sKeepOwnSave = false;
 static const char* sLeaveFile = NULL;
@@ -439,6 +441,10 @@ static void Session_Event(const CoopSessionEvent* ev) {
                 }
                 if (!ev->rejoined) {
                     Pick_Next();
+                    if (sReady) {
+                        CoopSession_SetReady(sSession, true); // as Ready in the co-op window does (menu.c)
+                        Report("ready");
+                    }
                 }
             }
             break;
@@ -548,6 +554,11 @@ static void Host_TryStart(void) {
     if (sPokeTeam) {
         Team_Poke();
     }
+    if (sHostAlone) {
+        // #343: a host that flew alone before hosting has used gClearPlayerInfo and holds its own lives.
+        gClearPlayerInfo = 0;
+        gLifeCount[0] = 7;
+    }
     CoopLevelStart_FromGame(&start, (u8) sLevel, (u8) sPhase);
     if (sCheckpoint > 0) {
         CoopLevelStart_SetAllRangeCheckpoint(&start, sCheckpoint);
@@ -598,6 +609,16 @@ static void Session_Pump(void) {
     while ((sSession != NULL) && CoopSession_Poll(sSession, SDL_GetTicks(), &ev)) {
         Session_Event(&ev);
     }
+    if ((sSession != NULL) && (sName != NULL)) {
+        Names_Pump();
+    }
+}
+
+// The menu (GamePreUpdateEvent, HIGH) writes its own names every frame, and a join-driver game has no session in the
+// menu: it would show FALCO for the other seat. Write the session's names again during the level's update
+// (PlayUpdateEvent, after the menu and before the view trace, which writes the tags on GamePostUpdateEvent).
+static void CoopJoinDriver_OnPlayUpdateNames(IEvent* event) {
+    (void) event;
     if ((sSession != NULL) && (sName != NULL)) {
         Names_Pump();
     }
@@ -664,15 +685,18 @@ void CoopJoinDriver_Init(void) {
     sConnectFrame = (connectFrame != NULL) ? (u32) atoi(connectFrame) : 0;
     sConnectTitle = (connectTitle != NULL) ? (u32) atoi(connectTitle) : 0;
     sPokeTeam = Env_Text("SF64_COOP_JOIN_POKE_TEAM") != NULL;
+    sHostAlone = Env_Text("SF64_COOP_JOIN_HOST_ALONE") != NULL;
     sKeepOwn = Env_Text("SF64_COOP_JOIN_KEEP_OWN") != NULL;
     sKeepOwnSave = Env_Text("SF64_COOP_JOIN_KEEP_OWN_SAVE") != NULL;
     sLeaveFile = Env_Text("SF64_COOP_JOIN_LEAVE_FILE");
     sName = Env_Text("SF64_COOP_JOIN_NAME");
+    sReady = (sPortFile == NULL) && (Env_Text("SF64_COOP_JOIN_READY") != NULL);
     if (sName != NULL) {
         strcpy(sNamesSaid, "-,-,-,-");
     }
     // After the state hash (EVENT_PRIORITY_NORMAL): a frame's hash shows what came before this frame's session.
     REGISTER_LISTENER(GamePreUpdateEvent, CoopJoinDriver_OnGamePreUpdate, EVENT_PRIORITY_HIGH);
+    REGISTER_LISTENER(PlayUpdateEvent, CoopJoinDriver_OnPlayUpdateNames, EVENT_PRIORITY_HIGH);
 }
 
 #else

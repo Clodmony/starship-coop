@@ -27,14 +27,20 @@ typedef struct {
     float rails[COOP_TANK_RAILS]; // D_MA_801BE250: Macbeth's rail under this tank, only swapped in Macbeth
     float boostStart;   // D_800C9F24
     float jetStart;     // D_800C9F20
+    float bumpZ;        // #346: this tank's own Macbeth bump offset from the shared track (slot 0 used too)
     uint8_t knockback;  // D_800C9F00
     uint8_t hitFlag;    // D_800C9F04
     uint8_t wobble;     // D_800C9F08
     uint8_t soundGate;  // D_800C9F3C
 } CoopTankState;
 
-// Index = player; slot 0 is unused, as player 0 keeps the fox_tank.c globals. Hashed in state_hash.c.
+// Index = player; slot 0's fox_tank.c globals are not stored, but its bumpZ is (#346). Hashed in state_hash.c.
 extern CoopTankState gCoopTankState[COOP_PLAYERS_MAX];
+
+// #346: in Macbeth a bump moves only the tank that hit: this adds its knockback step to the tank's own pos.z and
+// trueZpos while the swapped-in timer D_800C9F00 runs. Call from Player_UpdatePath after the path fields are in place.
+struct Player;
+void CoopVehicles_TankBumpUpdate(struct Player* player);
 
 // The fox_aq.c values one Blue Marine owns. Only 4-byte fields, so no padding.
 #define COOP_MARINE_INTS 6

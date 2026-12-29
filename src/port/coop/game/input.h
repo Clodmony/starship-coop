@@ -58,12 +58,19 @@ void CoopInput_ClearSource(const CoopInputSource* source);
 // Fills the slots for this frame. `hold` and `press` are the four slots as Controller_UpdateInput left them, `count` is
 // the number of players and `local` the local player's index.
 void CoopInput_Route(int32_t count, int32_t local, OSContPad* hold, OSContPad* press);
+// Follow-up item 8: the same for a local split-screen pair. localSeats holds the localCount session player slots, in
+// controller-port order (port 0 for localSeats[0], port 1 for localSeats[1]): port k drives player localSeats[k].
+void CoopInput_RouteSeats(int32_t count, const int32_t* localSeats, int32_t localCount, OSContPad* hold,
+                          OSContPad* press);
 
 // Call on frames without CoopInput_Route. A button already down when routing starts again is not a press.
 void CoopInput_Rest(void);
 
 // What the local controller did on the last routed frame, whoever it steers. This is what a client sends.
 const CoopInputFrame* CoopInput_Controller(void);
+// Follow-up item 8: what local controller port `index` (0, or 1 for the second split-screen player) did on the last
+// routed frame.
+const CoopInputFrame* CoopInput_ControllerAt(int32_t index);
 
 // The entry of gControllerRumbleFlags for `player`. Controller_Rumble only serves entry 0, which is the local pad
 // (src/sys/sys_joybus.c, the status bit), so the local player gets that one and player 0 takes its place.

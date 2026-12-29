@@ -718,8 +718,10 @@ def check_rail_flight(rows, i, args, changes_speed=True):
 
 
 def rails(args):
-    team = ROOT / "local" / "test-trace-rails.sfcr"
-    quiet = ROOT / "local" / "test-trace-rails-quiet.sfcr"
+    # The player count in the names: test_all.py runs rails-2 and rails-4 at the same time, and one run would replace
+    # the other's replay under its game.
+    team = ROOT / "local" / f"test-trace-rails-{args.players}p.sfcr"
+    quiet = ROOT / "local" / f"test-trace-rails-{args.players}p-quiet.sfcr"
     args.start = LEVEL
     args.frames = args.frames or args.start.frame(RAIL_FLIGHT)
     # Pad 0 is the same in both, so single player plays either.
@@ -981,7 +983,8 @@ def check_effect_line(fields, count):
 
 
 def effects(args):
-    replay = ROOT / "local" / "test-trace-effects.sfcr"
+    # effects and effects-allrange run at the same time in test_all.py: a replay file each.
+    replay = ROOT / "local" / f"test-trace-effects{'-all-range' if args.all_range else ''}.sfcr"
     args.start = PAST_INTRO
     args.frames = args.frames or args.start.frame(EFFECT_FLIGHT)
     write_generated_replay(replay, frames=args.frames, l_at=GENERATED_L if args.all_range else None, start=args.start)

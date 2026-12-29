@@ -1,4 +1,5 @@
 #include "global.h"
+#include "port/coop/game/balance.h" // COOP: co-op balance scaling (follow-up item 10)
 #include "port/coop/game/players.h" // COOP: the camera drawn (#30)
 #include "port/coop/game/aim.h"     // COOP: dogfighters chase the nearest human (#213)
 #include "port/coop/game/score.h"   // COOP: a kill by any human scores (#210)
@@ -411,7 +412,7 @@ void ActorAllRange_SpawnTeam(void) {
                 actor->state = STATE360_3;
             }
 
-            actor->health = 50;
+            actor->health = (s16) CoopBalance_EnemyHealth(50); // COOP: balance scaling
 
             if ((gLevelType == LEVELTYPE_PLANET) || (gCurrentLevel == LEVEL_BOLSE)) {
                 actor->drawShadow = true;
@@ -456,7 +457,7 @@ void ActorAllRange_SpawnStarWolf(void) {
             actor->aiType = i + AI360_WOLF;
             actor->aiIndex = sStarWolfSpawnTargets[i];
             gActors[actor->aiIndex].aiIndex = -1;
-            actor->health = 100;
+            actor->health = (s16) CoopBalance_EnemyHealth(100); // COOP: balance scaling
             actor->drawShadow = true;
             actor->rot_0F4.y = 225.0f;
             actor->state = STATE360_0;

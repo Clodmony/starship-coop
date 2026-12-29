@@ -8,6 +8,7 @@
 #include "assets/ast_meteo.h"
 #include "fox_record.h"
 #include "port/coop/game/aim.h" // COOP: the Crusher's rings home in on the nearest human (#220)
+#include "port/coop/game/balance.h" // COOP: co-op balance enemy fire cadence (follow-up item 8)
 
 Vec3f D_i2_80195430[] = {
     { 122.0, -5.0, -1200.0 },   { 122.0, -103.0, -727.0 }, { 142.0, -323.0, -848.0 }, { 362.0, -59.0, -435.0 },
@@ -254,7 +255,7 @@ void Meteo_MeLaserCannon2_Update(MeLaserCannon2* this) {
     }
 
     if (this->timer_0BC == 0) {
-        this->timer_0BC = 40;
+        this->timer_0BC = CoopBalance_EnemyFireTimer(40);
         if (this->obj.pos.z < (gPlayer[0].trueZpos - 1000.0f)) {
             Effect_EnemyLaser(OBJ_EFFECT_ENEMY_LASER_1, this->obj.pos.x, this->obj.pos.y, this->obj.pos.z, 120.0f);
         }
@@ -277,7 +278,7 @@ void Meteo_MeLaserCannon1_Update(MeLaserCannon1* this) {
                          0.0f, 0.0f, 4.0f, 10);
     }
 
-    if ((gGameFrameCount % 8) == 0) {
+    if ((gGameFrameCount % CoopBalance_EnemyFireTimer(8)) == 0) {
         Math_Vec3fFromAngles(&vec, this->obj.rot.x, this->obj.rot.y, 100.0f);
         func_effect_8007F04C(OBJ_EFFECT_ENEMY_LASER_1, this->obj.pos.x + (vec.x * 3.0f),
                              this->obj.pos.y + (vec.y * 3.0f), this->obj.pos.z + (vec.z * 3.0f), this->obj.rot.x,

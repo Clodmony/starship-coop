@@ -92,11 +92,14 @@ pass: a client's input reaches the host only through lockstep, and `control` sho
   host_left the same with the host.
   leave     a player leaves through the real menu: the other reads why, in a window it never opened.
   stall     a client stops sending input with its connection up: the session ends after COOP_LOCKSTEP_STALL_MS.
-  frozen    a client stops dead (SIGSTOP): the session ends on the transport's timeout, and it can be thawed.
+  frozen    a client stops dead (SIGSTOP; NtSuspendProcess on Windows): the session ends on the transport's timeout,
+            and it can be thawed.
   menu      the whole way through the real menu, with real widgets.
   bot       play_with_bot.py (#370): a stand-in for a person hosts from the real window at real time, the tool's bot
             first tries before anyone hosts and starts again, is refused for a setting the host's config holds, then
-            joins with --settings-from that config; its pilot flies player 2. Same hash and input log on every frame.
+            joins with --settings-from that config and marks itself ready, as the client's Ready click in the menu
+            scenarios does (the host's Require ready check is on by default); its pilot flies player 2. Same hash and
+            input log on every frame.
   full      all of Corneria: pilots fly it live, one on each client, then plain runs repeat what they flew. Takes a while.
   player_hits Corneria with pilots (#252): each human's own hits count, add up to at most the team's, same on both.
   results   the level clear status screen out of Corneria (#252): the scene holds until both pressed A, a press
@@ -109,7 +112,8 @@ pass: a client's input reaches the host only through lockstep, and `control` sho
             each save file is the one from before with the flags the session earned (decision 0017: the host's gets
             Corneria's clear), and each game's save in memory is its file's again. About 15 minutes.
   map_saves_host_full the same with the host's save all cleared and the client's blank: the clear was the host's
-            before, so it is not earned and the client's save does not get it.
+            before, but the level's own clear and played events earn it, so the client's save gets both (the host's
+            already has them).
   map_saves_equal the same with one save on both, all cleared.
   own_lasers each player keeps its own laser strength from level to level (decision 0007 rule 14, #380): pilots fly
             Corneria, player 0 takes a laser item, the map starts the next level, and when player 1 joins there player
@@ -131,8 +135,8 @@ pass: a client's input reaches the host only through lockstep, and `control` sho
             map. Each save file afterwards is the one from before but for Corneria's byte and the checksum, in the save
             and its backup; the client's does not get the host's Meteo; nothing was written while the session ran; the
             co-op window's line and the co-op log name Corneria.
-  save_kept_host_had the same with a host that had Corneria cleared: the session's copy began with the clear, so
-            nothing is earned and the client's save does not get it.
+  save_kept_host_had the same with a host that had Corneria cleared: the map's played and clear events still earn
+            them, so the client's save gets Corneria's clear and played (not the host's Meteo).
   save_kept_none the same two games, and the session ends 600 frames into Corneria: both save files are byte for byte
             as before.
   save_kept_window the same flight started and left through the real co-op windows, with blank saves: after the
@@ -320,6 +324,7 @@ from run_folder import make_run_folder  # noqa: E402
 import view_check  # noqa: E402
 
 IS_LINUX = platform.system() == "Linux"
+IS_WINDOWS = platform.system() == "Windows"
 BUTTON_A, BUTTON_B, BUTTON_START, BUTTON_L = 0x8000, 0x4000, 0x1000, 0x0020
 BUTTON_C_LEFT = 0x0002  # gBoostButton, src/engine/fox_game.c
 BOOST_AT, BOOST_FRAMES = 2000, 40  # feed frames of sc_boost
@@ -404,6 +409,7 @@ class Client(join_test.LevelLog):
             "SF64_COOP_LOCKSTEP_REPORT": str(self.sync_report),
             "SF64_COOP_LOCKSTEP_LOG": str(self.sync_log),
             "SF64_COOP_TRACE": str(self.run / "trace.txt"),
+            "SF64_COOP_TEST_STOP_FILE": str(self.run / "stop"),
         })
         self.env.update(env)
         self.log = open(folder / f"{name}.log", "wb")
@@ -424,6 +430,14 @@ class Client(join_test.LevelLog):
             # Only the process this script started.
             if kill:
                 self.proc.kill()
+            elif os.name == "nt":
+                # Windows has no SIGTERM: make the stop file and let the game end its loop and its exit handlers run
+                # (src/port/coop/test/stop_signal.c), so the co-op log gets its closing line ("log closed").
+                try:
+                    (self.run / "stop").write_text("stop", encoding="utf-8")
+                    self.proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.proc.terminate()
             else:
                 self.proc.terminate()
             try:
@@ -733,11 +747,149 @@ def sc_unlimited(args, folder):
     return f"no frame limit: same hash on {frames} frames, moved {moved[0]:.0f} and {moved[1]:.0f}; {played(host)}"
 
 
+# #329, #345: four Landmasters kept in lanes inside the track. The stick held against the wall at x = +-700 bumps a
+# tank (336 on its bump offset, never reset, which moves its world z out of a turret's window and makes the mabomb
+# probe's `front` 0 for good), and the structures on the right bump and push a tank at x 220..650 on path 33700..39600
+# and at x 500..650 on path 52400..55400; a soft push moves a tank at x 16..53 to 228..462 on path 26000..33000. The
+# four lanes are 250 apart and inside x -600..150, clear of all these. The first three lanes hold the three tanks of
+# the intro from x 0, 250 and 500, which all have to move -600; the fourth moves -505 from 655.
+FOUR_TANK_LANES = (-600, -350, -100, 150)
+FOUR_TANK_PERIOD = 240
+
+
+FOUR_TANK_INTRO = 270  # the first lockstep frame the Landmasters drive (state 3); sticks before it do nothing
+
+
+def four_tank_pulse(delta):
+    """(frames of full stick, stick) that move a tank `delta` across the track: about 10.3 a frame for each frame the
+    stick is held, plus 13, which the coast after the release adds (from traces: 0 to 57 frames of stick)."""
+    size = abs(int(delta))
+    if size == 0:
+        return 0, 0
+    return max(4, int(round((size - 13) / 10.3))), (60 if delta > 0 else -60)
+
+
+def four_tank_script(players, intro=False, initial=None, start=JOIN_FRAME, period=FOUR_TANK_PERIOD,
+                     lanes=FOUR_TANK_LANES):
+    """Four tanks in FOUR_TANK_LANES (#329, #345). `intro`: steer from frame 0 into the lanes (the probe run's intro
+    would bump a tank left at x 10 on path 11300..12000). `initial`: the x each tank is at on `start` (None: already in
+    its lane). From `start` the lane order turns by one every `period` frames (player k leftmost in turn, and the
+    rightmost the turn before), so each tank is an edge tank for two turns in four, the only ones the mabomb probe's
+    blast case can use (the others 250 or more away; the blast 700 across is 950 from the nearest)."""
+    pulses = [[] for _ in range(players)]
+    lanes = tuple(lanes)
+
+    def add(player, frame, delta):
+        frames, stick = four_tank_pulse(delta)
+        if frames > 0:
+            pulses[player].append((frame, frame + frames, stick))
+
+    if intro:
+        for player in range(players):
+            add(player, FOUR_TANK_INTRO, lanes[player] - (0, 250, 500, 700)[player])
+    if initial is not None:
+        for player in range(players):
+            add(player, start, lanes[player] - initial[player])
+    k = 1
+    while True:
+        first = start + k * period
+        if first > 9500:
+            break
+        for player in range(players):
+            before = (player - (k - 1)) % players
+            now = (player - k) % players
+            if before < len(lanes) and now < len(lanes):
+                add(player, first, lanes[now] - lanes[before])
+        k += 1
+
+    def script(frame, player):
+        for first, end, stick in pulses[player]:
+            if first <= frame < end:
+                return 0, stick, 0
+        return 0, 0, 0
+    return script
+
+
+# #329: the four-tank mabomb run. The probe places a bomb, beam, shot, roll or blast on each tank in turn; a target
+# needs every other tank 250 or more away (strictly), the blast also one side of it. The walls at x = +-700 and the
+# scenery bump a tank and add to its bump offset for good, which makes the probe's `front` 0 for that tank; so no tank
+# is held at an edge where the bump zone is, and no tank is bumped during the probe's 40 cases. One tank is sent out
+# at a time (one probe case per turn of 58 frames, the target order of the probe) while the other three wait against
+# the left clamp at -700 (clear of walls and structures until path 45650, and the left clamp bends a knocked tank back).
+# The intro lanes keep all four tanks clear of the intro bumps (x -20..30 near path 11350, 680..700 near 12450 and
+# 18150, -700..-660 near 13100 and 18950). For path 45650..50600 the left clamp is blocked, so from path about 45200
+# the next target waits at +135 and the others at -170, both clear there; all drive back to -700 for path about 52000.
+# The turn at path about 59300..59500 stays pinned, where the scenery reaches to -380.
+FOUR_TANK_BOMBS_INTRO = 270
+FOUR_TANK_BOMBS_LANES = (-110, 160, 430, 700)
+FOUR_TANK_BOMBS_JOIN = 1700
+FOUR_TANK_BOMBS_ROT = 1860          # all at -700 by now, wherever the intro left them
+FOUR_TANK_BOMBS_TURN = 58           # one probe case (40 frames after the hit) per turn
+FOUR_TANK_BOMBS_OUT_LONG = 44       # out tank ends near -374, 326 from the stack
+FOUR_TANK_BOMBS_PARK = 3310         # 1860 + 58 * 25: start of turn 25, before path 45650
+FOUR_TANK_BOMBS_PARK_OUT_L = 93     # the next target to +135
+FOUR_TANK_BOMBS_PARK_STAY_L = 64    # the three stack tanks to -170
+FOUR_TANK_BOMBS_PARK_BACK_L = 32    # the tank still out (near -374) to -170
+FOUR_TANK_BOMBS_PARK_END = 3720     # path about 51400: the left clamp is clear again
+FOUR_TANK_BOMBS_RESUME = 3860       # all at -700 again
+FOUR_TANK_BOMBS_FREEZE = (4382,)    # turn start frames held at -700 (scenery at path 59300..59500)
+
+
+def four_tank_bombs(players=4):
+    """For `players` tanks in the mabomb probe: see the block above."""
+    pulses = [[] for _ in range(players)]
+
+    def hold(player, first, last, stick):
+        if last > first:
+            pulses[player].append((first, last, stick))
+
+    def add_turns(start, stop):
+        k = 0
+        while start + k * FOUR_TANK_BOMBS_TURN < stop:
+            first = start + k * FOUR_TANK_BOMBS_TURN
+            last = min(first + FOUR_TANK_BOMBS_TURN, stop)
+            for player in range(players):
+                if player == k % players and first not in FOUR_TANK_BOMBS_FREEZE:
+                    hold(player, first, first + FOUR_TANK_BOMBS_OUT_LONG, 60)
+                else:
+                    hold(player, first, last, -60)
+            k += 1
+
+    for player in range(players):
+        frames, stick = four_tank_pulse(FOUR_TANK_BOMBS_LANES[player] - (0, 250, 500, 700)[player])
+        hold(player, FOUR_TANK_BOMBS_INTRO, FOUR_TANK_BOMBS_INTRO + frames, stick)
+        hold(player, FOUR_TANK_BOMBS_JOIN, FOUR_TANK_BOMBS_ROT, -60)
+    add_turns(FOUR_TANK_BOMBS_ROT, FOUR_TANK_BOMBS_PARK)
+    last_out = ((FOUR_TANK_BOMBS_PARK - FOUR_TANK_BOMBS_ROT) // FOUR_TANK_BOMBS_TURN - 1) % players
+    next_out = (last_out + 1) % players
+    for player in range(players):
+        if player == next_out:
+            length, stick = FOUR_TANK_BOMBS_PARK_OUT_L, 60
+        elif player == last_out:
+            length, stick = FOUR_TANK_BOMBS_PARK_BACK_L, 60
+        else:
+            length, stick = FOUR_TANK_BOMBS_PARK_STAY_L, 60
+        hold(player, FOUR_TANK_BOMBS_PARK, FOUR_TANK_BOMBS_PARK + length, stick)
+        hold(player, FOUR_TANK_BOMBS_PARK_END, FOUR_TANK_BOMBS_RESUME, -60)
+    add_turns(FOUR_TANK_BOMBS_RESUME, 9500)
+
+    def script(frame, player):
+        for first, end, stick in pulses[player]:
+            if first <= frame < end:
+                return 0, stick, 0
+        return 0, 0, 0
+    return script
+
+
 def apart_in_turn(players, period=150):
     """For `players` Landmasters (#329): for `period` frames at a time one tank steers to the left edge of the track
     and every other to the right, each tank in its turn, so that each is far across the track from all the others for
     a part of every round. sway and sway_apart do not part three or four tanks by 250 (macbeth_bombs_three placed 11
-    of its 30 cases with sway_apart)."""
+    of its 30 cases with sway_apart). Four tanks use four_tank_bombs, in lanes clear of the walls and the structures
+    (the edges bump a tank, and a bump moves its world z, which the mabomb probe's `front` refuses)."""
+    if players == 4:
+        return four_tank_bombs(players)
+
     def script(frame, player):
         if frame < JOIN_FRAME:
             return 0, 0, 0
@@ -2286,6 +2438,18 @@ def rails_script(frame, player):
 # reaches its fight (state 3) SF64_COOP_BOSS_POKE puts it into state 10, the rings, which it then repeats (Meteo_
 # MeCrusher_Update, states 9 and 10).
 CRUSHER_POKE = "0:3:10:40"
+# Bolse's laser cannons (#220): player 0 circles away from JOIN_FRAME + 200, player 1 flies on; player 1 goes down at
+# BOLSE_CANNON_DOWN and comes back 150 frames later.
+BOLSE_CANNON_DOWN = JOIN_FRAME + 800
+BOLSE_CANNON_TOLERANCE = 2.0  # the trace prints one decimal place
+
+
+def bolse_cannon_script(frame, player):
+    if frame < JOIN_FRAME + 200:
+        return 0, 0, 0
+    if player == 0:
+        return 0, -70, 0
+    return 0, 0, 0
 OTHER_BOSS_RUNS = {  # name: level, frames, script, CVars beyond gInvincible, environment of both games
     "granga": (0, JOIN_FRAME + 100 + 3900, granga_script, {"gDebugJumpToAllRange": 1}, {}),
     "shogun": (5, JOIN_FRAME + 100 + 3900, granga_script, {"gDebugJumpToAllRange": 1}, {}),  # Sector Y's all-range
@@ -2306,6 +2470,10 @@ OTHER_BOSS_RUNS = {  # name: level, frames, script, CVars beyond gInvincible, en
     # do not aim at it, so it is not shot down and the run ends before the track does (the ram of states 18 and 19).
     "macbeth": (11, 12000, rails_script, {}, {"SF64_COOP_LOCKSTEP_PILOT": "1", "SF64_COOP_PILOT_LOG": "pilot-log.txt",
                                              "SF64_COOP_PILOT_LANES": "60,-60"}),
+    # Bolse's laser cannons (#220): player 0 circles away while player 1 flies straight, then player 1 goes down and
+    # its hidden body actor stays where it was; a cannon has to stop aiming at that stale place and pick a flying one.
+    "bolse": (17, JOIN_FRAME + 1500, bolse_cannon_script, {}, {"SF64_COOP_VIEW_TRACE": "view-trace.txt",
+                                                              "SF64_COOP_VIEW_POKE": f"{BOLSE_CANNON_DOWN}:1:down:4"}),
 }
 OBJ_BOSS_SX_SPYBORG, OBJ_BOSS_TI_GORAS, OBJ_BOSS_SO_VULKAIN = 303, 306, 315  # include/sf64object.h
 SPYBORG_CHASES = (1, 2, 3, 4, 8, 9, 85)  # SectorX_SxSpyborg_Update's states that move it to its target's x and y
@@ -2581,6 +2749,76 @@ def w7macbeth_story(trace):
     return goes, faces, picks, kept
 
 
+def bolse_cannon_pick(candidates, cannon, fallback):
+    """The target Bolse_8018CCE8 picks from `candidates` (slot, (x, y, z)) in slot order: its non-Euclidean compare
+    from best dx and dz 10000 (Armips: var_fv1 and var_fa0), with the tie to the later candidate; slot 0 is the
+    result when no candidate is under both 10000, and its place is `fallback`."""
+    best = (0, fallback)
+    best_dx = 10000.0
+    best_dz = 10000.0
+    for slot, pos in candidates:
+        dx = abs(pos[0] - cannon[0])
+        dz = abs(pos[2] - cannon[2])
+        if not ((best_dx < dx) or (best_dz < dz)):
+            best = (slot, pos)
+            best_dx = dx
+            best_dz = dz
+    return best
+
+
+def bolse_cannons_story(trace):
+    """#220: every active Bolse laser cannon aims at the nearest candidate of its rule: player 0, the human of a
+    human-flown wingman slot when it flies, and the game's actor for the other slots; a parked or down human is
+    skipped, not its stale body actor. Returns (text, wrong, stale_old_picks)."""
+    frames = cannons = checks = stale = skipped = 0
+    wrong = []
+    for row in trace:
+        cannon_rows = [(k, [float(v) for v in row[k].split(",")]) for k in row if re.fullmatch(r"bo\d+", k)]
+        if not cannon_rows or "p0" not in row or "p1" not in row:
+            continue
+        bw = {}
+        for i in (1, 2, 3):
+            if f"bw{i}" in row:
+                v = [float(v) for v in row[f"bw{i}"].split(",")]
+                bw[i] = (v[2], v[3], v[4])
+        if len(bw) != 3:
+            continue
+        p0 = [float(v) for v in row["p0"].split(",")]
+        p1 = [float(v) for v in row["p1"].split(",")]
+        pos0 = (p0[2], p0[3], p0[4])
+        pos1 = (p1[2], p1[3], p1[4])
+        p1_parked = int(p1[1]) != 0
+        valid = [(0, pos0)]
+        if not p1_parked:
+            valid.append((1, pos1))
+        valid += [(2, bw[2]), (3, bw[3])]
+        old = [(0, pos0), (1, bw[1] if p1_parked else pos1), (2, bw[2]), (3, bw[3])]
+        frames += 1
+        for key, v in cannon_rows:
+            cannon = v[:3]
+            target = v[3:6]
+            if all(x == 0.0 for x in target):
+                skipped += 1  # the cannon did not update on this frame (player 0 is in STANDBY or LEVEL_COMPLETE)
+                continue
+            cannons += 1
+            pick = bolse_cannon_pick(valid, cannon, pos0)
+            old_pick = bolse_cannon_pick(old, cannon, pos0)
+            checks += 1
+            if p1_parked:
+                if math.dist(target, pick[1]) > BOLSE_CANNON_TOLERANCE:
+                    wrong.append(f"frame {row.get('frame')} {key}: target {target} is not the pick {pick}")
+                elif old_pick[0] == 1:
+                    stale += 1
+                    if math.dist(target, old_pick[1]) <= BOLSE_CANNON_TOLERANCE:
+                        wrong.append(f"frame {row.get('frame')} {key}: target {target} is the stale slot 1 body "
+                                     f"{old_pick[1]}")
+            elif min(math.dist(target, pos) for _, pos in valid) > BOLSE_CANNON_TOLERANCE:
+                wrong.append(f"frame {row.get('frame')} {key}: target {target} is not any flying candidate {valid}")
+    text = (f"{frames} frames with cannons, {checks} cannon checks ({skipped} before the cannons update), player 1 "
+            f"parked while its stale actor would be picked on {stale} checks")
+    return text, wrong, stale, cannons
+
+
 def sc_other_bosses(args, folder):
     """#220: the bosses other than Area 6's and Andross go after the nearer human. granga: Corneria's Granga walks at
     and turns its guns to player 1 when player 1 is the nearer. --levels picks some of OTHER_BOSS_RUNS."""
@@ -2675,6 +2913,14 @@ def sc_other_bosses(args, folder):
             expect(goes[0][0] + faces[0][0] >= 2 * (goes[0][1] + faces[0][1]),
                    f"macbeth: the train's end goes after player 1 while player 0 is nearer: {text}")
             lines.append(f"macbeth: same hash on {frames} frames; {text}")
+        if name == "bolse":
+            text, wrong, stale, cannons = bolse_cannons_story(trace)
+            expect(cannons > 0, f"bolse: no active laser cannon check in the trace: {text}")
+            expect(not wrong, f"bolse: a cannon does not aim at the nearest flying candidate ({len(wrong)} checks), first "
+                              f"{wrong[:3]}: {text}")
+            expect(stale > 0, f"bolse: player 1 was never parked with its stale actor the old pick, so the run says "
+                              f"nothing about the body actor: {text}")
+            lines.append(f"bolse: same hash on {frames} frames; {text}")
     return "; ".join(lines)
 
 
@@ -4066,21 +4312,24 @@ def differing(before, now):
     return [n for n in range(max(len(before), len(now))) if before[n:n + 1] != now[n:n + 1]]
 
 
-def leave_and_check_saves(host, client, files, want=None):
+def leave_and_check_saves(host, client, files, want=None, earned_more=None):
     """The client leaves the session (SF64_COOP_JOIN_LEAVE_FILE), the host sees it go, and both end their session.
     files: name -> the bytes of its default.sav before the session. Checked (decisions 0009 item 8 and 0017):
 
     - until the leave, every game's default.sav is byte for byte what it was before the session;
     - in the session each game held the host's progress with its own settings;
     - what the session earned is the same on both games: the flags its copy held at the end (`save_session_end`) and
-      did not begin with (`save_session`), worked out here from the games' reports;
+      did not begin with (`save_session`), worked out here from the games' reports, plus the events `earned_more`
+      gives (save slot -> flags; for level ends whose save hooks note them even when the host's copy already held
+      them);
     - after the session each default.sav is the one from before with those flags ORed into its planets, the checksum
       of that, and nothing else changed: byte for byte the same when the session earned nothing this save lacked;
     - the save in memory after the session is that file's save, and the line for the co-op window names every planet
       whose flags this save got, and is empty when it got none.
 
     want: name -> {save slot: flags} that have to be new in that game's file, and no other planet may change in it;
-    None looks at what the reports give alone. Returns a line about it."""
+    None looks at what the reports give alone. `earned_more`: save slot -> flags the session's save hooks earned beyond
+    what the copy's diff shows. Returns a line about it."""
     for game in (host, client):
         during = (game.run / "default.sav").read_bytes()
         expect(during == files[game.name], f"{game.name}'s default.sav changed while the session ran: bytes "
@@ -4108,7 +4357,9 @@ def leave_and_check_saves(host, client, files, want=None):
         expect(held[0][make_save.LANGUAGES] == before[make_save.LANGUAGES], f"{game.name}: language bytes")
         ended = save_lines(game, "save_session_end")
         expect(ended, f"{game.name}: no `save_session_end` line")
-        earned = bytes(ended[0][slot] & ~held[0][slot] & PLANET_FLAGS for slot in range(len(make_save.SLOTS)))
+        earned = bytes(((ended[0][slot] & ~held[0][slot]) |
+                        (0 if earned_more is None else earned_more.get(slot, 0))) & PLANET_FLAGS
+                       for slot in range(len(make_save.SLOTS)))
         earned_by[game.name] = earned
         now = (game.run / "default.sav").read_bytes()
         expect(not make_save.check(now, game.name), f"{game.name}: {make_save.check(now, game.name)}")
@@ -4171,14 +4422,18 @@ def map_saves_run(args, folder, host_save, client_save, what, want=None):
     """Pilots fly Corneria to its end, the map writes the save (src/overlays/ovl_menu/fox_map.c, Map_Setup...), and
     the games go on through the map into the next level. host_save and client_save are save files, or None for none:
     the game writes gDefaultSave at boot. The hashes and lockstep logs must be equal on every frame, from the level
-    start through the map into the next level; then leave_and_check_saves, with want as there."""
+    start through the map into the next level; then leave_and_check_saves, with want as there. The map's level end
+    notes Corneria's played and clear events (Map_PlanetSaveSlot_Setup), so the session earns both even when the
+    host's progress already held them."""
     blank = make_save.save_file()
     files = {"host": host_save or blank, "client0": client_save or blank}
     leave = {"SF64_COOP_JOIN_LEAVE_FILE": "leave"}  # in the game's own folder, where it runs
+    earned_more = {CORNERIA_SLOT: PLANET_CLEAR | PLANET_PLAYED}
     checked = []
     host, client, frames = fly(args, folder, saves={"host": host_save, "client0": client_save}, next_level=MAP_SAVES_NEXT,
                                client_env=leave,
-                               before_close=lambda h, c: checked.append(leave_and_check_saves(h, c, files, want)))
+                               before_close=lambda h, c: checked.append(
+                                   leave_and_check_saves(h, c, files, want, earned_more)))
     equal = compare(host, client, frames)
     return (f"{what}: equal on {equal} frames, Corneria to the map at {host.at_map}, the next level at {host.at_next} "
             f"and {MAP_SAVES_NEXT} frames of it; {checked[0]}")
@@ -4191,8 +4446,8 @@ def sc_map_saves(args, folder):
     save went to the clients the first real Windows and Linux session parted 41 frames into the map after Corneria
     (route line 15 of gTexturedLines started on one game only, and the random numbers). Both games must stay one game
     through the map into the next level, and no save file may change while the session runs. After it the host's
-    save has Corneria cleared, which the session earned (decision 0017), and the client's, which had it, is as before
-    but for a medal if the session earned one."""
+    save has Corneria cleared, which the session earned (decision 0017), and the client's, which already had it, is as
+    before but for a medal if the session earned one."""
     client = make_save.save_file(clear=make_save.slots("all"), volumes=OWN_VOLUMES, sound_mode=OWN_SOUND_MODE)
     return map_saves_run(args, folder, None, client, "host blank, client all cleared",
                          {"host": {CORNERIA_SLOT: PLANET_CLEAR | PLANET_PLAYED}, "client0": {}})
@@ -4200,9 +4455,9 @@ def sc_map_saves(args, folder):
 
 def sc_map_saves_host_full(args, folder):
     """map_saves the other way round: the host's save has every level cleared and its own sound settings, the client's
-    is blank. The session's copy began with Corneria cleared, so its clear is not earned and the client's save does not
-    get it (decision 0017 keeps the flags the session's copy did not begin with); a medal, which the host's save does
-    not have, would be."""
+    is blank. The session's copy began with Corneria cleared, but the map's level end notes Corneria's played and clear
+    events, so the client's save gets both too (the host's already has them); a medal, which the host's save does not
+    have, would be as well."""
     host = make_save.save_file(clear=make_save.slots("all"), volumes=OWN_VOLUMES, sound_mode=OWN_SOUND_MODE)
     return map_saves_run(args, folder, host, None, "host all cleared, client blank")
 
@@ -4506,20 +4761,23 @@ def sc_save_kept(args, folder):
 
 def sc_save_kept_host_had(args, folder):
     """save_kept with a host that had Corneria cleared and a client that had not. The session's copy begins with the
-    host's clear, so the session's own clear sets nothing new in it: by decision 0017's rule nothing is earned, and
-    the client's save does not get the clear (nor the host's Meteo). Both files stay byte for byte, unless the pilots
-    earn the medal, which the host's save does not have."""
+    host's clear, and the map's level end notes Corneria's played and clear events: the client's save gets both, while
+    the host's Meteo stays the host's alone. The client's save gets no other flag, unless the pilots earn the medal,
+    which the host's save does not have."""
     host_save = make_save.save_file(clear=make_save.slots("corneria,meteo"))
     client_save = make_save.save_file(clear=make_save.slots("katina"), volumes=OWN_VOLUMES, sound_mode=OWN_SOUND_MODE)
     files = {"host": host_save, "client0": client_save}
+    earned_more = {CORNERIA_SLOT: PLANET_CLEAR | PLANET_PLAYED}
     checked = []
     host, client, frames = fly(args, folder, saves={"host": host_save, "client0": client_save}, tail=SAVE_KEPT_MAP,
                                client_env={"SF64_COOP_JOIN_LEAVE_FILE": "leave"},
-                               before_close=lambda h, c: checked.append(leave_and_check_saves(h, c, files)))
+                               before_close=lambda h, c: checked.append(
+                                   leave_and_check_saves(h, c, files, None, earned_more)))
     equal = compare(host, client, frames)
     now = (client.run / "default.sav").read_bytes()
-    expect(not now[CORNERIA_SLOT] & (PLANET_CLEAR | PLANET_PLAYED) and not now[make_save.SLOTS.index("meteo")],
-           f"the client's save got the host's progress: planets {make_save.planets(now)}")
+    expect(now[CORNERIA_SLOT] & (PLANET_CLEAR | PLANET_PLAYED) == (PLANET_CLEAR | PLANET_PLAYED) and
+           not now[make_save.SLOTS.index("meteo")],
+           f"the client's save got the wrong flags: planets {make_save.planets(now)}")
     return f"equal on {equal} frames, Corneria to the map at {host.at_map} and {SAVE_KEPT_MAP} frames of it; {checked[0]}"
 
 
@@ -4916,11 +5174,6 @@ def sc_frozen(args, folder):
     """A client that stops dead for longer than the host waits for input, and then goes on: a connection that dropped
     and came back. The host drops the player with its slot kept, the thawed client finds its connection closed, comes
     back with the session id as the player it was, and the level starts again for both (the session survives)."""
-    expect(IS_LINUX, "needs SIGSTOP")
-
-    def freeze(game):
-        os.kill(game.proc.pid, signal.SIGSTOP)  # the game this script started
-
     folder.mkdir(parents=True, exist_ok=True)
     feed = folder / "feed.txt"
     write_feed(feed, 3 * SHORT_FRAMES, sway)
@@ -4934,12 +5187,12 @@ def sc_frozen(args, folder):
         wait_for([host], "over", TIMEOUT_MS / 1000 + 30, "after the freeze")
         ended = time.monotonic() - started
         wait_for([host], "alive", 120, "after the freeze: the host hangs")
-        os.kill(client.proc.pid, signal.SIGCONT)
+        thaw(client)
         survive_wait(games, "again", 1, SURVIVE_AGAIN_SECONDS, "after the thaw: the level did not start again")
         survive_wait(games, "done", 2, 600, "in the level that started again")
         survive_no_end(games)
     finally:
-        os.kill(client.proc.pid, signal.SIGCONT)
+        thaw(client)
         host.close()
         client.close()
     left = join_test.said(host.report(), "left")
@@ -4987,6 +5240,8 @@ def menu_level(args, folder, env):
         host.wait_text("status", r", 2 of 4 players\.")
         client.click("pick-falco")
         host.wait_text("player2", r"^Player 2: Falco")
+        client.click("ready")  # the host requires the ready check by default (gCoopReadyCheck)
+        host.wait_text("player2", r"^Player 2: Falco, ping \d+ ms, ready$")
         host.wait_item("start", enabled=True)
         host.click("start")
     except Exception:
@@ -5107,7 +5362,9 @@ def sc_bot(args, folder):
         bot = bots[-1]
         thread, result = bot_watch(bot, said, stop, args.level_seconds)
         threads.append(thread)
-        host.wait_text("player2", r"^Player 2: BOT, Falco", 300)
+        # The bot marks itself ready through the join flow, as the client's Ready click in the menu scenarios does;
+        # the host requires it by default (gCoopReadyCheck). On a time-out the failure prints the host's texts.
+        host.wait_text("player2", r"^Player 2: BOT, Falco, ping \d+ ms, ready$", 300)
         host.wait_item("start", enabled=True)
         host.click("start")
         deadline = time.monotonic() + 600
@@ -5136,8 +5393,9 @@ def sc_bot(args, folder):
     if None not in (cpu0, cpu1, host0, host1) and wall1 > wall0:
         cpu = (f"; in the level the bot took {100 * (cpu1 - cpu0) / (wall1 - wall0):.0f}% of a core, the stand-in "
                f"host {100 * (host1 - host0) / (wall1 - wall0):.0f}% ({wall1 - wall0:.0f} s)")
-    return (f"refused without the host's settings ({refused[0][1][:60]}...), then joined from the real window after "
-            f"{bot.tries} try: same hash on {equal} frames, player 2 flew {moved[1]:.0f} across the path, "
+    return (f"refused without the host's settings ({refused[0][1][:60]}...), then joined from the real window and "
+            f"marked itself ready after {bot.tries} try: same hash on {equal} frames, player 2 flew {moved[1]:.0f} "
+            f"across the path, "
             f"{len(pressed)} frames with its buttons{cpu}")
 
 
@@ -5570,13 +5828,12 @@ def lockstep_frames(game):
 
 def resume_run(args, folder, clients=1, frozen=0, freeze_s=33, refuse=False, wait_after=300, timeout_ms=None,
                mute=False):
-    """Decision 0016 part A. A session of 1 + `clients` games in a level; client `frozen` stops dead (SIGSTOP) for
+    """Decision 0016 part A. A session of 1 + `clients` games in a level; client `frozen` stops dead (freeze()) for
     `freeze_s` seconds, which is longer than the transport's time-out of 30 s (the host keeps its slot) and shorter than
     the wait for it, then goes on. It comes back with the session id into the slot it had, and the level goes on where it
     stood: every game's hash log is equal on every frame, to the end, and no level starts again, no session ends and no
     desync is found. With `refuse` the client's game says it cannot go on, with `mute` it never answers the host's
     question: the level starts again for everyone."""
-    expect(IS_LINUX, "needs SIGSTOP")
     folder.mkdir(parents=True, exist_ok=True)
     feed = folder / "feed.txt"
     write_feed(feed, 4 * SHORT_FRAMES, sway)
@@ -5595,9 +5852,9 @@ def resume_run(args, folder, clients=1, frozen=0, freeze_s=33, refuse=False, wai
     try:
         wait_for(list(games), "done", 900, "before the freeze")
         at = lockstep_frames(host)
-        os.kill(gone.proc.pid, signal.SIGSTOP)
+        freeze(gone)
         time.sleep(freeze_s)
-        os.kill(gone.proc.pid, signal.SIGCONT)
+        thaw(gone)
         if refuse:
             survive_wait(games, "again", 1, SURVIVE_AGAIN_SECONDS, "after the thaw: the level did not start again")
             survive_wait(games, "done", 2, 600, "in the level that started again")
@@ -5612,7 +5869,7 @@ def resume_run(args, folder, clients=1, frozen=0, freeze_s=33, refuse=False, wai
         survive_no_end(games)
         time.sleep(2)
     finally:
-        os.kill(gone.proc.pid, signal.SIGCONT)
+        thaw(gone)
         for game in games:
             game.close()
     left = join_test.said(host.report(), "left")
@@ -5674,7 +5931,6 @@ def sc_resume_gone(args, folder):
     """Decision 0016 part A, the wait that ends: three games, the second client is gone for longer than the host waits
     (10 s for the stall check and 30 s after it). The host and the first client start the level again without it, saying
     it did not come back (RECOVER reason 4), and are equal on its first frames."""
-    expect(IS_LINUX, "needs SIGSTOP")
     folder.mkdir(parents=True, exist_ok=True)
     feed = folder / "feed.txt"
     write_feed(feed, 4 * SHORT_FRAMES, sway)
@@ -5683,13 +5939,13 @@ def sc_resume_gone(args, folder):
     host, kept, gone = games
     try:
         wait_for(list(games), "done", 900, "before the freeze")
-        os.kill(gone.proc.pid, signal.SIGSTOP)
+        freeze(gone)
         wait_for([host, kept], "over", 60, "after the freeze: the host did not stop lockstep")
         survive_wait([host, kept], "again", 1, SURVIVE_AGAIN_SECONDS + 60, "the level did not start again without the player")
         survive_wait([host, kept], "done", 2, 600, "in the level that started again")
         survive_no_end([host, kept])
     finally:
-        os.kill(gone.proc.pid, signal.SIGCONT)
+        thaw(gone)
         for game in games:
             game.close()
     recover = join_test.said(host.report(), "recover")
@@ -5755,17 +6011,124 @@ def sc_resume_silent(args, folder):
             f"started again and both hash alike on {frames} frames")
 
 
+if IS_WINDOWS:
+    import ctypes
+    from ctypes import wintypes
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _kernel32.OpenProcess.restype = wintypes.HANDLE
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _kernel32.CloseHandle.restype = wintypes.BOOL
+    _kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    _kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    _kernel32.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _kernel32.OpenThread.restype = wintypes.HANDLE
+    _kernel32.SuspendThread.argtypes = [wintypes.HANDLE]
+    _kernel32.SuspendThread.restype = wintypes.DWORD
+    _kernel32.ResumeThread.argtypes = [wintypes.HANDLE]
+    _kernel32.ResumeThread.restype = wintypes.DWORD
+
+    class THREADENTRY32(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ThreadID", wintypes.DWORD),
+                    ("th32OwnerProcessID", wintypes.DWORD), ("tpBasePri", wintypes.LONG),
+                    ("tpDeltaPri", wintypes.LONG), ("dwFlags", wintypes.DWORD)]
+
+    _kernel32.Thread32First.argtypes = [wintypes.HANDLE, ctypes.POINTER(THREADENTRY32)]
+    _kernel32.Thread32First.restype = wintypes.BOOL
+    _kernel32.Thread32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(THREADENTRY32)]
+    _kernel32.Thread32Next.restype = wintypes.BOOL
+    _ntdll = ctypes.WinDLL("ntdll")
+    _ntdll.NtSuspendProcess.argtypes = [wintypes.HANDLE]
+    _ntdll.NtSuspendProcess.restype = wintypes.LONG
+    _ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
+    _ntdll.NtResumeProcess.restype = wintypes.LONG
+    PROCESS_SUSPEND_RESUME = 0x0800
+    THREAD_SUSPEND_RESUME = 0x0002
+    TH32CS_SNAPTHREAD = 0x00000004
+    INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
+
+
+def freeze(game):
+    """Stops the game's process dead, as a PC that hangs does: SIGSTOP on Linux; NtSuspendProcess on every thread on
+    Windows, which has no SIGSTOP (as wait_bar_test.py does)."""
+    if IS_WINDOWS:
+        handle = _kernel32.OpenProcess(PROCESS_SUSPEND_RESUME, False, game.proc.pid)
+        if not handle:
+            raise OSError(ctypes.get_last_error(), f"OpenProcess({game.proc.pid})")
+        try:
+            status = _ntdll.NtSuspendProcess(handle)
+            if status != 0:
+                raise OSError(f"NtSuspendProcess({game.proc.pid}): status {status:#x}")
+        finally:
+            _kernel32.CloseHandle(handle)
+    else:
+        os.kill(game.proc.pid, signal.SIGSTOP)
+
+
+def thaw(game):
+    """Lets the game's process go on: SIGCONT on Linux, NtResumeProcess on Windows, for a game freeze() stopped and a
+    game that stopped itself (wait_stopped) alike. Nothing for a game that has ended."""
+    if game.proc.poll() is not None:
+        return
+    if IS_WINDOWS:
+        handle = _kernel32.OpenProcess(PROCESS_SUSPEND_RESUME, False, game.proc.pid)
+        if not handle:
+            return  # the game ended as it was thawed
+        try:
+            _ntdll.NtResumeProcess(handle)
+        finally:
+            _kernel32.CloseHandle(handle)
+    else:
+        os.kill(game.proc.pid, signal.SIGCONT)
+
+
+def stopped_dead(pid):
+    """True when the process is stopped dead: state T in /proc/<pid>/stat on Linux; on Windows, when every thread of
+    the process is suspended (each thread's count read with SuspendThread and put back with ResumeThread)."""
+    if IS_WINDOWS:
+        snapshot = _kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
+        if snapshot == INVALID_HANDLE_VALUE:
+            return False
+        threads = []
+        try:
+            entry = THREADENTRY32()
+            entry.dwSize = ctypes.sizeof(THREADENTRY32)
+            more = _kernel32.Thread32First(snapshot, ctypes.byref(entry))
+            while more:
+                if entry.th32OwnerProcessID == pid:
+                    threads.append(entry.th32ThreadID)
+                more = _kernel32.Thread32Next(snapshot, ctypes.byref(entry))
+        finally:
+            _kernel32.CloseHandle(snapshot)
+        if not threads:
+            return False
+        for tid in threads:
+            handle = _kernel32.OpenThread(THREAD_SUSPEND_RESUME, False, tid)
+            if not handle:
+                return False  # the thread ended between the snapshot and now
+            try:
+                count = _kernel32.SuspendThread(handle)
+                _kernel32.ResumeThread(handle)
+            finally:
+                _kernel32.CloseHandle(handle)
+            if count == 0 or count == 0xFFFFFFFF:
+                return False
+        return True
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        return stat.rsplit(")", 1)[1].split()[0] == "T"
+    except (OSError, IndexError):
+        return False
+
+
 def wait_stopped(game, seconds, what):
-    """Until a game has stopped itself (SIGSTOP on itself, CoopTestSwitches_FreezeNow): state T in /proc/<pid>/stat."""
+    """Until a game has stopped itself (CoopTestSwitches_FreezeNow): stopped_dead(game.proc.pid)."""
     deadline = time.monotonic() + seconds
     while True:
         expect(game.proc.poll() is None, f"{game.name} ended with code {game.proc.returncode} {what}")
-        try:
-            stat = Path(f"/proc/{game.proc.pid}/stat").read_text(encoding="utf-8", errors="replace")
-            if stat.rsplit(")", 1)[1].split()[0] == "T":
-                return
-        except (OSError, IndexError):
-            pass
+        if stopped_dead(game.proc.pid):
+            return
         expect(time.monotonic() < deadline, f"{game.name} did not stop after {seconds} s {what}")
         time.sleep(0.2)
 
@@ -5864,18 +6227,18 @@ def resume_repair_run(args, folder, freeze_s, host_held_s=0.0):
         wait_stopped(client, 900, "at the repair offer")
         time.sleep(freeze_s)
         if host_held_s:
-            os.kill(host.proc.pid, signal.SIGSTOP)
-        os.kill(client.proc.pid, signal.SIGCONT)
+            freeze(host)
+        thaw(client)
         if host_held_s:
             time.sleep(host_held_s)
-            os.kill(host.proc.pid, signal.SIGCONT)
+            thaw(host)
         survive_wait(games, "again", 1, SURVIVE_AGAIN_SECONDS + 120, "after the thaw: the level did not start again")
         survive_wait(games, "done", 2, 600, "in the level that started again")
         survive_no_end(games)
         time.sleep(2)
     finally:
-        os.kill(client.proc.pid, signal.SIGCONT)
-        os.kill(host.proc.pid, signal.SIGCONT)
+        thaw(client)
+        thaw(host)
         for game in games:
             game.close()
     ours, theirs = own_lines(host), own_lines(client)
@@ -5905,7 +6268,7 @@ def sc_resume_repair(args, folder):
     `late`: gone for 24 s, past the repair's own limit before the barrier (twice COOP_REPAIR_MS, 20 s) and inside the
     30 s the host waits for a lost player: the repair gives up first, and the level starts again once the client is
     back.
-    `raced`: the client is thawed after 15 s while the host is held (SIGSTOP) from just before that until 21.5 s after
+    `raced`: the client is thawed after 15 s while the host is held (freeze()) from just before that until 21.5 s after
     the offer. The thawed client hears nothing, takes the link for lost 4 s later and is on its way back, with no answer
     from the held host, when its own repair gives up at 20 s. That must be a wait for the host's level start: before the
     fix of #262 the client's session ended there, and the host waited its 30 s for nobody. (`late` took that order by
@@ -5913,7 +6276,6 @@ def sc_resume_repair(args, folder):
     limit is due at the same moment.)
     In all three no repair is completed, both games take level start 2 from the host's state and hash alike on its first
     frames, and no session ends."""
-    expect(IS_LINUX, "needs SIGSTOP")
     only = os.environ.get("RESUME_REPAIR_ONLY")  # a developer's shortcut, as RESYNC_ONLY
     said = [f"bit flipped at {JOIN_FRAME + 300}, the client stopped dead at the host's repair offer."]
     if not only or "back" in only.split(","):
@@ -6258,6 +6620,40 @@ def bars_over_names_342(boxes):
     return [(p, q) for p, q in bars_on_names_342(boxes) if boxes[p][3][0] > boxes[q][3][1]]
 
 
+NAMES_SAFE_TOP_332 = 56.0  # #7: the tag layout keeps boxes below the top HUD band (view.c, COOP_VIEW_TAG_TOP)
+NAMES_RADAR_332 = (244.0, 150.0, 320.0, 216.0)  # #7: and off the radar rectangle (view.c, COOP_VIEW_TAG_RADAR)
+
+
+def bars_on_bars_7(boxes):
+    """#7: the (a, b) pairs of one frame whose bars cover each other on the screen; boxes are the tag boxes off the
+    screen, and a tag wholly off the screen is left there as upstream draws it."""
+    ids = [p for p in sorted(boxes) if area_332(boxes[p][1], SCREEN_332) > 0]
+    return [(a, b) for n, a in enumerate(ids) for b in ids[n + 1:] if area_332(boxes[a][1], boxes[b][1]) > 0]
+
+
+def cut_by_screen_7(boxes):
+    """#7: the boxes of one frame that cross an edge of the screen: a box either stays wholly off the screen or lies
+    wholly inside it (the trace's boxes are (left, top, right, bottom))."""
+    cut = []
+    for p, (name, bar, _, _) in sorted(boxes.items()):
+        for what, box in (("name", name), ("bar", bar)):
+            if area_332(box, SCREEN_332) > 0 and (box[0] < -0.5 or box[1] < -0.5 or box[2] > SCREEN_332[2] + 0.5
+                                                   or box[3] > SCREEN_332[3] + 0.5):
+                cut.append((p, what, tuple(round(v, 1) for v in box)))
+    return cut
+
+
+def on_hud_7(boxes):
+    """#7: the boxes of one frame that touch the top HUD band or the radar rectangle."""
+    band = (0.0, 0.0, SCREEN_332[2], NAMES_SAFE_TOP_332)
+    hits = []
+    for p, (name, bar, _, _) in sorted(boxes.items()):
+        for what, box in (("name", name), ("bar", bar)):
+            if area_332(box, band) > 0 or area_332(box, NAMES_RADAR_332) > 0:
+                hits.append((p, what, tuple(round(v, 1) for v in box)))
+    return hits
+
+
 def sc_names_four(args, folder):
     """#332: see the list at the top."""
     env = {"SF64_COOP_LOCKSTEP_PILOT": "1", "SF64_COOP_LOCKSTEP_END": str(NAMES_FOUR_FRAMES_332),
@@ -6275,11 +6671,12 @@ def sc_names_four(args, folder):
     host, *clients = games
     frames = min(compare(host, client) for client in clients)
     found, covered, hidden = [], [], []
+    over_bars, cut, hud = [], [], []
     lifted_total = lying_total = 0
     for game in games:
         rows = name_boxes_332(game.run / "view-trace.txt")
         expect(rows, f"{game.name}: the view trace has no tagbox (a build before #332)")
-        # #342: every box of the frame, to see where each bar lies on a name and which of the two was drawn later
+        # #342 and #7: every box of the frame, to see where each bar lies on a name or bar and which was drawn later
         every = name_boxes_332(game.run / "view-trace.txt", on_screen_only=False)
         expect(all(box[3] is not None for _, boxes in every for box in boxes.values()),
                f"{game.name}: the view trace has no draw order in its tagbox (a build before #342)")
@@ -6287,6 +6684,9 @@ def sc_names_four(args, folder):
         for frame, boxes in every:
             lying += bool(bars_on_names_342(boxes))
             hidden += [f"{game.name} frame {frame} bar {p} drawn after name {q}" for p, q in bars_over_names_342(boxes)]
+            over_bars += [f"{game.name} frame {frame} bars {a} and {b}" for a, b in bars_on_bars_7(boxes)]
+            cut += [f"{game.name} frame {frame} player {p} {what} {box}" for p, what, box in cut_by_screen_7(boxes)]
+            hud += [f"{game.name} frame {frame} player {p} {what} {box}" for p, what, box in on_hud_7(boxes)]
         lying_total += lying
         together = lifted = 0
         for frame, boxes in rows:
@@ -6305,11 +6705,16 @@ def sc_names_four(args, folder):
     expect(not covered, f"two names cover each other on {len(covered)} frames, first {covered[:3]}; " + "; ".join(found))
     expect(lifted_total > 0, "no two names ever stood in each other's way, so the run tested nothing: " +
            "; ".join(found))
-    # #342: where a bar lies on a name, the name is the one drawn last
+    expect(not over_bars, f"two bars cover each other ({len(over_bars)} times), first {over_bars[:3]}; " + "; ".join(found))
+    expect(not cut, f"a box crosses a screen edge ({len(cut)} times), first {cut[:3]}; " + "; ".join(found))
+    expect(not hud, f"a box lies on the HUD or radar ({len(hud)} times), first {hud[:3]}; " + "; ".join(found))
+    # #342 and #7: a bar never lies on a name; the layout keeps every tag off the others, so this is also no draw order
+    # needed to hide a bar under a name.
     expect(not hidden, f"a bar covers a name ({len(hidden)} times), first {hidden[:3]}; " + "; ".join(found))
-    expect(lying_total > 0, "no bar ever lay on a name, so the run tested no draw order: " + "; ".join(found))
-    return (f"same hash on {frames} frames in the four games; no name covers another, no bar covers a name; " +
-            "; ".join(found))
+    expect(lying_total == 0, f"a bar lies on a name on {lying_total} frames: the tag layout must keep them apart; " +
+           "; ".join(found))
+    return (f"same hash on {frames} frames in the four games; no name or bar covers another, none on a name, bar, "
+            f"screen edge, HUD or radar; " + "; ".join(found))
 
 
 # ---- The session survives (#189 and its sibling): a desync or a lost player starts the level again ----
@@ -6506,7 +6911,9 @@ def sc_survive_three(args, folder):
 
 
 
-SURVIVE_CHECKPOINT_FLAG = 171  # the level start value that says the level starts at a checkpoint (level_start.c)
+# The level start value that says the level starts at a checkpoint: CHECKPOINT_FLAG in level_start.c, the value
+# COOP_LEVEL_START_VALUES (187, level_start.h) less CHECKPOINT_VALUES (10) less 1. The checkpoint's slot follows it.
+SURVIVE_CHECKPOINT_FLAG = 176
 SURVIVE_ITEM_CHECKPOINT = 3  # SF64_COOP_LOCKSTEP_ITEM kind: the ring a rails level saves its checkpoint at
 SURVIVE_FORTUNA = 14  # LEVEL_FORTUNA: its checkpoint is Star Wolf's arrival (src/overlays/ovl_i4/fox_fo.c:300)
 
@@ -7067,9 +7474,150 @@ W14_TURRET_TURN = 300
 W14_TURRET_FRAMES_MANY = 9000
 
 
+# #345: four tanks in ma_turret. The walls at x = +-700 and the scenery bump a tank (a bump moves its world z, which
+# takes it out of every turret's window); so the tanks stay clear of them. The intro lanes keep all four tanks clear of
+# the intro bumps. From JOIN_FRAME all four hold the same stick, so they stay side by side in x and share the path.
+# They keep to the left clamp at -700 where it is clear of the scenery and out of the turrets' reach (no tank is hit
+# there by the trains that pass). Where the structures reach past the clamp they leave it for a lane clear of the
+# scenery and, so far as the trains in range reach, outside the windows (|dx| <= 300): the tank stays within 300 of the
+# car on its left, so the car does not pick it, and no shot knocks it out of the lane into the scenery. The stretch at
+# path 45650..50600 has a lane along the left edge of the clear track (x about -402 there, drifting right to about -170
+# as the structures clear); path 53000..56450 a lane at x about -210 (out of car 8's reach); path 59950..60400 a lane at
+# x about -300; path 68750..74100 a lane at x about -115 (inside the right-hand channel); path 87050..87450 a lane at
+# x about -430. The frame numbers below come from a run of this script: the path advances 11.55 to 15 a frame with the
+# stick, so the lane changes are timed by frame once the run fixes the path at each frame. A soft 13 stick drifts the
+# tanks right along the rising left edge at path 48700..50550.
+FOUR_TANK_TURRET_LANES = (-110, 160, 430, 700)  # the intro lanes for the four-tank turret run (see FOUR_TANK_INTRO)
+FOUR_TANK_TURRET_JOIN = 1700
+# (first frame, end frame, stick) from the join on: the same for all four tanks
+FOUR_TANK_TURRET_STICKS = (
+    (1700, 3386, -60),  # left clamp
+    (3386, 3426, 60),   # out to the left edge of the clear track for path 45650..50600
+    (3426, 3662, 0),
+    (3662, 3783, 13),   # drift with the rising left edge
+    (3783, 3908, -60),  # back to the clamp
+    (3908, 3967, 60),   # out to about -210 for path 53000..56450
+    (3967, 4212, 0),
+    (4212, 4476, -60),  # back to the clamp
+    (4476, 4526, 60),   # out to about -300 for path 59950..60400
+    (4526, 4544, 0),
+    (4544, 5088, -60),  # back to the clamp
+    (5088, 5157, 60),   # out to about -115 for path 68700..74100
+    (5157, 5587, 0),
+    (5587, 6561, -60),  # back to the clamp
+    (6561, 6599, 60),   # out to about -430 for path 87050..87450
+    (6599, 6706, 0),
+    (6706, 9001, -60),  # back to the clamp
+)
+# #345: four tanks steered apart for ma_turret_four, in the lanes planned for the turret checks. The path is the
+# same for all four (player 0 holds the intro lane and its stick sets it); the others follow the path triggers
+# as frames. Each tank is kept clear of the walls and scenery (the corridor of clear lanes along the path), out
+# of the firing windows where it must not be picked, and in the lanes the checks ask for: player 3 alone as
+# car 14's first pick, player 0 nearest to car 10, player 1 alone in car 8's window early (yaw steps, not a pick) and
+# alone in car 4's window for its picks, player 2 alone in car 4's window at its first shot (the hill) and again for
+# the late shots after player 1 leaves, and each of players 1 to 3 the nearest to a car at times. All four share the left clamp at path 80550 onward, before the exit ramp.
+FOUR_TANK_TURRET_TURNS = (
+    (  # player 0: sets the path with its own sticks; first pick of car 10, then the clamp and the rail
+        (1700, 3360, -60),   # left clamp through car 14's salvos
+        (3360, 3399, 60),    # out to about -405 for the structure at path 45650..48700
+        (3399, 3651, 0),
+        (3651, 3671, 60),    # the lane at about -180 through path 48700..50800
+        (3671, 3790, 0),
+        (3790, 3795, 60),    # about -135: apart from player 1, out of car 8's window
+        (3795, 4265, 0),
+        (4265, 4396, -60),   # back to the clamp before the wall closes at path 58500
+        (4396, 4445, 60),    # out to about -300 for path 59950..60400
+        (4445, 4474, 0),
+        (4474, 6544, -60),   # pressed to the left rail, then the clamp
+        (6544, 6586, 60),    # about -380: right of player 2, the nearest to car 4
+        (6586, 9001, 0),
+    ),
+    (  # player 1: alone in car 8's window early, the right rail, then alone in car 4's window and back to the clamp
+        (1700, 3005, -60),   # left clamp through car 14's salvos
+        (3005, 3060, 60),    # about -240: out of car 10's late window
+        (3060, 3380, 0),
+        (3380, 3392, 60),    # about -110 as the left edge rises at path 50550
+        (3392, 3651, 0),
+        (3651, 3658, -60),   # the lane at about -180 through path 48700..50800
+        (3658, 3800, 0),
+        (3800, 3818, -60),   # about -380: left of car 8's window wherever the train stops
+        (3818, 4125, 0),
+        (4125, 4136, -60),   # left to about -475: well inside car 8's window wherever it stops, apart
+        (4136, 4330, 0),
+        (4330, 4396, -60),   # back to the clamp before the wall closes
+        (4396, 4445, 60),    # out to about -300 for path 59950..60400
+        (4445, 4474, 0),
+        (4474, 4481, 60),    # about -225, the right rail: nearest to car 8
+        (4481, 5556, 0),
+        (5556, 5700, -60),   # left clamp
+        (5700, 5745, 60),    # about -345: alone in car 4's window, apart from the clamp
+        (5745, 5900, 0),     # holds -345 through car 4's first shot while player 2 is at the clamp
+        (5900, 6544, -60),   # back to the left clamp, holding -60 like player 0 through the exit ramp
+        (6544, 6586, 60),
+        (6586, 9001, 0),
+    ),
+    (  # player 2: apart at car 10's fire, the right rail and the hill, then alone in car 4's window for its late shots
+        (1700, 2250, -60),   # left clamp
+        (2250, 2309, 60),    # about -200: apart from player 0 at car 10's fire
+        (2309, 3380, 0),
+        (3380, 3389, 60),    # about -110 as the left edge rises at path 50550
+        (3389, 3651, 0),
+        (3651, 3658, -60),   # the lane at about -180 through path 48700..50800
+        (3658, 3790, 0),
+        (3790, 3795, 60),    # about -130: apart from player 1, out of car 8's window
+        (3795, 4265, 0),
+        (4265, 4396, -60),   # back to the clamp before the wall closes
+        (4396, 4445, 60),    # out to about -300 for path 59950..60400
+        (4445, 4474, 0),
+        (4474, 4481, 60),    # about -225, the right rail like player 1: inside the channel
+        (4481, 5540, 0),     # the right rail at about -284
+        (5540, 5725, 60),    # the hill carries it to about -125: alone in car 4's window
+        (5725, 5927, -60),   # back to the left clamp
+        (5927, 5982, 60),    # out to about -240: alone in car 4's window, apart from the clamp
+        (5982, 6130, 0),
+        (6130, 6544, -60),   # back to the left clamp, holding -60 like the others through the exit ramp
+        (6544, 6586, 60),
+        (6586, 9001, 0),
+    ),
+    (  # player 3: alone in car 14's window, apart at car 8's fire, then the nearest to car 8
+        (1700, 1778, -60),   # about -250: alone in car 14's window for its first shot
+        (1778, 1870, 0),
+        (1870, 3005, -60),   # left clamp, away from car 14's later salvos
+        (3005, 3059, 60),    # about -250: out of car 10's late window
+        (3059, 3380, 0),
+        (3380, 3393, 60),    # about -110: the nearest to car 8, apart from player 1
+        (3393, 3651, 0),
+        (3651, 3659, -60),   # the lane at about -180 through path 48700..50800
+        (3659, 3790, 0),
+        (3790, 3796, 60),    # about -125: the nearest to car 8, apart from player 1
+        (3796, 4265, 0),
+        (4265, 4396, -60),   # back to the clamp before the wall closes
+        (4396, 4445, 60),    # out to about -300 for path 59950..60400
+        (4445, 4474, 0),
+        (4474, 6544, -60),   # pressed to the left rail, then the clamp
+        (6544, 6586, 60),    # about -300: the nearest to car 8, apart from player 2 at car 4
+        (6586, 9001, 0),
+    ),
+)
+
 def w14_turret_script_turns(players, period=W14_TURRET_TURN):
-    """For `players` tanks (#345): from JOIN_FRAME the tanks take turns of `period` frames at the left edge of the
-    track, the others at the right edge, player 0 first. Nobody fires or boosts."""
+    """For `players` tanks (#345) in ma_turret: four tanks stay in lanes clear of the walls and the scenery bumps (see
+    the block above); with two or three they take turns of `period` frames at the left edge, the others at the right
+    edge, player 0 first. Nobody fires or boosts."""
+    if players == 4:
+        def script(frame, player):
+            if frame < FOUR_TANK_TURRET_JOIN:
+                if frame >= FOUR_TANK_INTRO:
+                    frames, stick = four_tank_pulse(FOUR_TANK_TURRET_LANES[player] - (0, 250, 500, 700)[player])
+                    if frame < FOUR_TANK_INTRO + frames:
+                        return 0, stick, 0
+                return 0, 0, 0
+            for first, end, stick in FOUR_TANK_TURRET_TURNS[player]:
+                if first <= frame < end:
+                    return 0, stick, 0
+            return 0, 0, 0
+        return script
+
     def script(frame, player):
         if frame < JOIN_FRAME:
             return 0, 0, 0
@@ -7143,6 +7691,13 @@ def sc_ma_turret(args, folder, players=2):
     n = len(same_trace(games, lambda game: [r["line"] for r in w10_turret_rows(traces[game.name])], "turret lines"))
     expect(n > 0, "no turret line in the aim trace (a build without the turret line of aim_trace.h writes none, or no "
                   "turret ran)")
+    if players == 4:
+        # #345: a bump (wall or scenery) adds to one tank's bump offset and moves its world z out of the team's; the
+        # four tanks share the path, so any gap in z is a bump. The checks below would not see it.
+        bumped = next((row["frame"] for row in ours[:n]
+                       if any(abs(row[f"p{k}"][2] - row["p0"][2]) > 1.0 for k in range(1, 4))), None)
+        expect(bumped is None, f"a tank bumped into a wall or the scenery: its world z parts from the team's at frame "
+                               f"{bumped}: {w10_turret_check(w10_turret_story(ours[:n], players), players)}")
     return f"same hash on {frames} frames; {w10_turret_check(w10_turret_story(ours[:n], players), players)}"
 
 
@@ -7257,7 +7812,94 @@ def sc_macbeth_bombs(args, folder, players=2):
     return (f"same hash on {frames} frames; {len(rows)} cases, {lost} lost{missed}; "
             + "; ".join(f"player {target} hit {hits(target)}" for target in range(players - 1, -1, -1))
             + f"; no hazard hit {'the other tank' if players == 2 else 'another tank'}; frames to the hit {first}; "
-            f"last case at frame {rows[-1]['frame']}; {blast}")
+                        f"last case at frame {rows[-1]['frame']}; {blast}")
+
+
+# ---- #346: a Macbeth tank bump moves only the tank that hit the wall ----
+#
+# In co-op four Landmasters fly down Macbeth's track, one steering right into a wall while the other three go
+# straight on. Upstream a bump rewinds the shared path and slows the whole team; #346 gives each tank its own offset:
+# the tank that hit the wall goes back for 12 frames (2 * 12 down to 2 * 1 = 156 units in all, instead of the 15 a
+# frame it would go forward), the other tanks fly on together. The check reads each tank's trueZpos from the view
+# trace: the first frame a tank moves back has one tank moving back and the other three going forward alike, and 12
+# frames later the bumper is 156 + 12 * 15 = 336 units behind the other three.
+MA_BUMP_LEVEL = 11  # LEVEL_MACBETH
+MA_BUMP_FRAMES = 4900  # the first bump is at frame 2259; the run goes on to catch any later bump of another tank
+MA_BUMP_OFFSET = 336.0  # sum of 2 * 12 down to 2 * 1, plus the 15 a frame the others went on for 12 frames
+MA_BUMP_FRAMES_OFF = 12
+MA_BUMP_TOLERANCE = 2.0  # the trace's printed digits
+
+
+MA_BUMP_RIGHT_END = JOIN_FRAME + 20  # player 1 moves near a wall on the right, then drives on straight
+MA_BUMP_LEFT_START = 2240  # and turns left before the wall, so it bumps once and leaves it on the next frames
+
+
+def ma_bump_script(frame, player):
+    """Only player 1 steers: a short way right, straight on to a wall, then left away from it, so one tank hits a wall
+    and bumps by itself; the other three fly straight down the middle together."""
+    if frame < JOIN_FRAME:
+        return 0, 0, 0
+    if player != 1:
+        return 0, 0, 0
+    if frame >= MA_BUMP_LEFT_START:
+        return 0, -60, 0
+    return 0, 60 if frame < MA_BUMP_RIGHT_END else 0, 0
+
+
+def sc_ma_bump(args, folder):
+    """#346: see the block above."""
+    frames = MA_BUMP_FRAMES
+    games = run_short(args, folder, script=ma_bump_script, frames=frames,
+                      host_env={"SF64_COOP_JOIN_LEVEL": str(MA_BUMP_LEVEL)},
+                      both={"SF64_COOP_TRACE_SHIELDS": "255,255,255,255",
+                            "SF64_COOP_VIEW_TRACE": "view-trace.txt"},
+                      seconds=1200, players=4)
+    frames = compare_all(games, frames)
+    rows = view_check.read_trace(0, games[0].run / "view-trace.txt").rows
+    rows = [row for row in rows if row.frame <= frames and len(row.players) >= 4]
+    expect(len(rows) > MA_BUMP_FRAMES_OFF + 1, f"only {len(rows)} view trace rows")
+    backs = []
+    bump = None
+    for prev, row in zip(rows, rows[1:]):
+        if row.frame != prev.frame + 1:
+            continue
+        z = [row.players[i].pos[2] for i in range(4)]
+        before = [prev.players[i].pos[2] for i in range(4)]
+        dz = [z[i] - before[i] for i in range(4)]
+        back = [i for i, v in enumerate(dz) if v > 0.0]
+        if back:
+            backs.append((row.frame, back, dz, before, z))
+            if bump is None:
+                bump = (row.frame, back, dz, before, z)
+    expect(bump is not None, f"no tank moved back in {len(rows)} rows of the four-tank run, so no bump was tested")
+    first, back, dz, before, z = bump
+    expect(len(back) == 1, f"at the first bump (frame {first}) {len(back)} tanks moved back together: changes {dz}")
+    b = back[0]
+    others = [i for i in range(4) if i != b]
+    expect(max(before) - min(before) <= MA_BUMP_TOLERANCE,
+           f"before the first bump (frame {first - 1}) the tanks were not together: {before}")
+    expect(all(dz[i] < 0.0 for i in others), f"at the first bump (frame {first}) a tank that did not hit a wall went "
+                                              f"back too: changes {dz}")
+    expect(max(dz[i] for i in others) - min(dz[i] for i in others) <= MA_BUMP_TOLERANCE,
+           f"at the first bump (frame {first}) the other tanks went different ways: changes {dz}")
+    expect(all(len(one) == 1 and one[0] == b for _, one, _, _, _ in backs),
+           f"a tank other than {b} moved back at some frame: "
+           + ", ".join(f"{frame}:{one}" for frame, one, _, _, _ in backs if not (len(one) == 1 and one[0] == b)))
+    at = {row.frame: row for row in rows}
+    end = at.get(first + MA_BUMP_FRAMES_OFF - 1)
+    expect(end is not None, f"no trace row {MA_BUMP_FRAMES_OFF - 1} frames after the bump at {first}")
+    end_z = [end.players[i].pos[2] for i in range(4)]
+    for i in others:
+        expect(abs(end_z[i] - end_z[others[0]]) <= MA_BUMP_TOLERANCE,
+               f"{MA_BUMP_FRAMES_OFF - 1} frames after the bump at {first} the tanks that did not hit a wall are not "
+               f"together: {end_z}")
+    offset = end_z[b] - sum(end_z[i] for i in others) / len(others)
+    expect(abs(offset - MA_BUMP_OFFSET) <= MA_BUMP_TOLERANCE,
+           f"the tank that bumped at {first} is {offset:.1f} units behind the others after {MA_BUMP_FRAMES_OFF} frames, "
+           f"want {MA_BUMP_OFFSET:.0f}")
+    return (f"same hash on {frames} frames; tank {b} bumped at frame {first}, only it moved back ({len(backs)} frames "
+            f"with a tank moving back); {MA_BUMP_FRAMES_OFF} frames later it is {offset:.1f} units behind the three "
+            f"that went on together")
 
 
 # ---- #282: what each player gets in Andross' escape, and the rule the owner chose for it (2026-11-13, option A) ----
@@ -8095,9 +8737,11 @@ POOL_START_SINGLE = 2  # the original's start, src/engine/fox_play.c (Player_Set
 
 def sc_pool_start(args, folder):
     """Decision 0007 rule 1 (#14): the pool of lives a session starts with is 2 plus 1 for each player after the first.
-    One session each of two, three and four games, a level from its start. The pool is read from every game's view
-    trace (gLifeCount[0], src/port/coop/test/view_trace.c) on the first frame player 0 flies, and every game's own
-    slot once that player has joined; the games' hashes, which hold every gLifeCount slot, are equal on every frame."""
+    One session each of two, three and four games, a level from its start. The host's game has flown alone before it
+    hosts (SF64_COOP_JOIN_HOST_ALONE: gClearPlayerInfo 0, seven lives), as in #343; the level start has to give every
+    game the new-game pool anyway. The pool is read from every game's view trace (gLifeCount[0],
+    src/port/coop/test/view_trace.c) on the first frame player 0 flies, and every game's own slot once that player has
+    joined; the games' hashes, which hold every gLifeCount slot, are equal on every frame."""
     found, wrong = [], []
     for clients in (1, 2, 3):
         players = clients + 1
@@ -8112,7 +8756,8 @@ def sc_pool_start(args, folder):
             if path.exists():
                 path.unlink()
         env = {"SF64_COOP_LOCKSTEP_FEED": str(feed), "SF64_COOP_LOCKSTEP_END": str(POOL_START_FRAMES)}
-        games = session(args, sub, both=env, clients=clients, host_env={"SF64_COOP_VIEW_TRACE": str(traces["host"])},
+        games = session(args, sub, both=env, clients=clients,
+                        host_env={"SF64_COOP_VIEW_TRACE": str(traces["host"]), "SF64_COOP_JOIN_HOST_ALONE": "1"},
                         client_envs=[{"SF64_COOP_VIEW_TRACE": str(traces[f"client{n}"])} for n in range(clients)])
         try:
             wait_for(list(games), "done", 900, f"with {players} players")
@@ -8529,6 +9174,7 @@ SCENARIOS = {
     "eels": sc_eels,
     "player_names": sc_player_names,
     "macbeth_bombs": sc_macbeth_bombs,
+    "ma_bump": sc_ma_bump,
     "ma_turret": sc_ma_turret,
     "shogun_bonus": sc_shogun_bonus,
     "escape_look": sc_escape_look,

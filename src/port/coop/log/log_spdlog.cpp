@@ -158,3 +158,10 @@ extern "C" void CoopLogSpdlog_Drop(void) {
     sQueue.clear();
     sDropped = 0;
 }
+
+extern "C" void CoopLogSpdlog_Flush(void) {
+    auto logger = spdlog::default_logger();
+    if (logger != nullptr) {
+        logger->flush();
+    }
+}

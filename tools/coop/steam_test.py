@@ -189,21 +189,21 @@ def open_result(run, library, env=None):
 
 def sc_flat_no_library(run, args):
     code, text = open_result(run, run.folder / "not-there.so")
-    expect(code != 0 and text.startswith("open: ERROR"), f"opened a library that does not exist: {text}")
+    expect(code != 0 and text.startswith("open: ERROR NO_LIBRARY: "), f"a missing library is not named as one: {text}")
     expect("not-there.so" in text, f"the error does not name the file: {text}")
     return text
 
 
 def sc_flat_old_library(run, args):
     code, text = open_result(run, mock_library(run.exe, old=True))
-    expect(code != 0 and text.startswith("open: ERROR"), f"took a library without SteamAPI_InitFlat: {text}")
+    expect(code != 0 and text.startswith("open: ERROR FAILED: "), f"a library without SteamAPI_InitFlat is not a plain failure: {text}")
     expect("SteamAPI_InitFlat" in text, f"the error does not name what is missing: {text}")
     return text
 
 
 def sc_flat_steam_not_running(run, args):
     code, text = open_result(run, mock_library(run.exe), {"COOP_MOCK_STEAM_INIT": "2"})
-    expect(code != 0 and text.startswith("open: ERROR"), f"started without Steam: {text}")
+    expect(code != 0 and text.startswith("open: ERROR NOT_RUNNING: "), f"Steam not running is not named as such: {text}")
     expect("not running" in text, f"the error does not say why: {text}")
     return text
 

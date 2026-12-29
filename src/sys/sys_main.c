@@ -251,6 +251,7 @@ void Graphics_ThreadUpdate() {
         }
         gSPEndDisplayList(gUnkDisp1++);
         gSPEndDisplayList(gUnkDisp2++);
+        // COOP: the empty end list takes the held-frame wait bar (CoopStatusGame_PushHeldFrame, status_game.c)
         gSPDisplayList(gMasterDisp++, gGfxPool->unkDL2);
         gDPFullSync(gMasterDisp++);
         gSPEndDisplayList(gMasterDisp++);

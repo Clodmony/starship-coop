@@ -25,6 +25,7 @@
 #include "global.h"
 #include "port/coop/game/input.h"
 #include "port/coop/game/players.h"
+#include "port/coop/log/log_spdlog.h"
 #include "port/hooks/Events.h"
 
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -161,6 +162,9 @@ static void CoopReplay_WriteReport(const char* mode, const char* result) {
     if (f == NULL) {
         return;
     }
+    // Before the report is there for the tool to see: the logger is asynchronous, and a Windows game that the tool stops
+    // runs no exit handler, so its log (test switches, no draw, speed) is flushed now or never (tools/coop/replay_test.py).
+    CoopLogSpdlog_Flush();
     CoopReplay_TakeCheckpoint(&now);
     CoopReplay_FormatCheckpoint(got, sizeof(got), &now);
     fprintf(f, "mode=%s\n", mode);

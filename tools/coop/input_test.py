@@ -392,6 +392,9 @@ def scenario_unit(s):
         if not s.check(f"built {target}", code.returncode == 0):
             print(code.stdout[-2000:] + code.stderr[-2000:])
             return
+    if not exe.exists():
+        # Visual Studio puts each configuration in its own folder under the project's build folder.
+        exe = args.build_dir / "coop-input-test" / args.config / exe.name
     if not s.check(f"found {exe.name}", exe.exists()):
         return
     run = subprocess.run([str(exe)], cwd=ROOT, capture_output=True, text=True)

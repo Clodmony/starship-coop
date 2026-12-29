@@ -43,9 +43,30 @@ static bool Is_Present(const CoopLockstep* l, int32_t player) {
     return (player >= 0) && (player < COOP_PLAYERS_MAX) && ((l->config.present & (1u << player)) != 0);
 }
 
-// Who sits at the other end of a link.
-static int32_t Link_Player(const CoopLockstep* l, int link) {
-    return l->config.host ? link + 1 : 0;
+// Follow-up item 1: a spectator link receives every input but may not send any input block.
+static bool Peer_IsSpectator(const CoopLockstep* l, int link) {
+    return l->config.host && (link >= 0) && (link < COOP_NET_MAX_PEERS) && ((l->config.spectatorPeers & (1u << link)) != 0);
+}
+
+// Follow-up item 8: the player slots at this end, and at a link's other end (host side).
+static uint32_t Local_Mask(const CoopLockstep* l) {
+    if (l->config.spectator) {
+        return 0;
+    }
+    return (l->config.localMask != 0) ? l->config.localMask : (1u << l->config.self);
+}
+
+static uint32_t Peer_Mask(const CoopLockstep* l, int link) {
+    if ((link < 0) || (link >= COOP_NET_MAX_PEERS)) {
+        return 0;
+    }
+    if (l->config.peerMask[link] != 0) {
+        return l->config.peerMask[link];
+    }
+    if (l->config.host) {
+        return 1u << (link + 1);
+    }
+    return (l->config.present & ~Local_Mask(l));
 }
 
 void CoopLockstep_Start(CoopLockstep* l, const CoopLockstepConfig* config, uint32_t nowMs) {
@@ -54,10 +75,20 @@ void CoopLockstep_Start(CoopLockstep* l, const CoopLockstepConfig* config, uint3
     memset(l, 0, sizeof(*l));
     l->config = *config;
     l->progressMs = nowMs;
-    // Empty frames, so nobody needs a message from before the level. Only this client's own stream is known yet.
-    l->next[config->self] = config->delay;
+    // Empty frames, so nobody needs a message from before the level. Only this end's own streams are known yet.
+    {
+        uint32_t local = Local_Mask(l);
+        int32_t p;
+
+        for (p = 0; p < COOP_PLAYERS_MAX; p++) {
+            if ((local & (1u << p)) != 0) {
+                l->next[p] = config->delay;
+            }
+        }
+    }
     for (i = 0; i < COOP_NET_MAX_PEERS; i++) {
-        l->links[i].open = config->host ? Is_Present(l, Link_Player(l, i)) : (i == 0);
+        l->links[i].open = config->host ? (Peer_IsSpectator(l, i) || ((Peer_Mask(l, i) & l->config.present) != 0))
+                                        : (i == 0);
         l->links[i].dirty = l->links[i].open;
     }
 }
@@ -88,7 +119,10 @@ void CoopLockstep_Read(const CoopLockstep* l, uint32_t frame, int32_t player, Co
 // Who gets what. A host passes on everyone's input, a client only has its own to give. Nothing goes back to its owner
 // even so: an owner holds every frame of its own, and its messages say that.
 static bool Link_Carries(const CoopLockstep* l, int32_t player) {
-    return l->config.host ? Is_Present(l, player) : (player == l->config.self);
+    if (l->config.spectator) {
+        return false; // follow-up item 1: a spectator sends confirmations only
+    }
+    return l->config.host ? Is_Present(l, player) : ((Local_Mask(l) & (1u << player)) != 0);
 }
 
 static void Link_Send(CoopLockstep* l, int link, uint32_t nowMs) {
@@ -146,20 +180,37 @@ void CoopLockstep_Tick(CoopLockstep* l, uint32_t nowMs) {
     }
 }
 
-void CoopLockstep_Advance(CoopLockstep* l, const CoopInputFrame* local, uint32_t nowMs) {
-    int32_t self = l->config.self;
-    uint8_t* out = l->ring[self][l->next[self] % COOP_LOCKSTEP_RING];
+void CoopLockstep_AdvanceSeats(CoopLockstep* l, const CoopInputFrame* inputs, int32_t count, uint32_t nowMs) {
+    uint32_t local = Local_Mask(l);
+    int32_t k = 0;
+    int32_t p;
     int i;
 
-    Pad_Put(&out[0], &local->hold);
-    Pad_Put(&out[4], &local->press);
-    l->next[self]++;
+    for (p = 0; p < COOP_PLAYERS_MAX; p++) {
+        uint8_t* out;
+
+        if ((local & (1u << p)) == 0) {
+            continue;
+        }
+        if (k >= count) {
+            break;
+        }
+        out = l->ring[p][l->next[p] % COOP_LOCKSTEP_RING];
+        Pad_Put(&out[0], &inputs[k].hold);
+        Pad_Put(&out[4], &inputs[k].press);
+        l->next[p]++;
+        k++;
+    }
     l->frame++;
     l->progressMs = nowMs;
     for (i = 0; i < COOP_NET_MAX_PEERS; i++) {
         l->links[i].dirty = l->links[i].open;
     }
     CoopLockstep_Tick(l, nowMs);
+}
+
+void CoopLockstep_Advance(CoopLockstep* l, const CoopInputFrame* local, uint32_t nowMs) {
+    CoopLockstep_AdvanceSeats(l, local, 1, nowMs);
 }
 
 // Takes the frames of one block that we lack. Frames older than that are repeats. False if they cannot be held.
@@ -215,9 +266,9 @@ bool CoopLockstep_Receive(CoopLockstep* l, int peer, const uint8_t* data, uint16
             ((uint32_t) (end - in) < count * COOP_LOCKSTEP_FRAME_SIZE)) {
             return false;
         }
-        // A client speaks for itself, and only the host speaks for the others.
-        if (!Is_Present(l, player) || (player == l->config.self) ||
-            (l->config.host && (player != Link_Player(l, peer)))) {
+        // A client speaks for its own seats, and only the host speaks for the others. A spectator speaks for none.
+        if (!Is_Present(l, player) || ((Local_Mask(l) & (1u << player)) != 0) ||
+            (l->config.host && (Peer_IsSpectator(l, peer) || ((Peer_Mask(l, peer) & (1u << player)) == 0)))) {
             return false;
         }
         if (!Block_Take(l, player, first, count, in)) {
@@ -254,8 +305,9 @@ void CoopLockstep_Reopen(CoopLockstep* l, int link) {
     }
     to = &l->links[link];
     for (player = 0; player < COOP_PLAYERS_MAX; player++) {
-        // Not the peer's own frames: a host holds all of them by definition, and a client refuses its own input back.
-        if (player != Link_Player(l, link)) {
+        // Not the peer's own seats: it holds all of them by definition, and a client refuses its own input back.
+        // A spectator has no seats, so it gets everything again.
+        if (Peer_IsSpectator(l, link) || ((Peer_Mask(l, link) & (1u << player)) == 0)) {
             to->next[player] = 0;
         }
     }

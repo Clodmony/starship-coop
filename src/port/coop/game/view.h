@@ -69,7 +69,9 @@ void CoopView_DrawHitFlash(void);
 void CoopView_MacbethBlast(int32_t inBlast);
 void CoopView_FillColor(int32_t* red, int32_t* green, int32_t* blue);
 
-// A bar with the shields of every other player, over its Arwing, and above the bar its name (#257, #258, names.h). See
+// A bar with the shields of every other player, over its Arwing, and above the bar its name (#257, #258, names.h),
+// with the player's own picture above the name when it has one (avatar.h) and a speaking mark beside the name when the
+// player's voice is heard now (voice.h, display only). See
 // takes each player while gGfxMatrix holds the camera drawn, Draw comes after that matrix is popped, as
 // Display_ActorMarks does. A client marks every other player that flies in front of its camera, Fox included, never the
 // one it looks through; nothing off screen. Where two names would cover each other, the name of the ship further
@@ -108,12 +110,18 @@ int32_t CoopView_HitFlashAlpha(void);
 // The full screen fill as this client drew it on this frame: red, green, blue, alpha (#303).
 void CoopView_DrawnFill(int32_t* rgba);
 float CoopView_ShieldBar(int32_t index);
-// Nonzero when player `index`'s name was drawn this frame; what it says is CoopNames_Label.
+// Nonzero when player `index`'s tag (its name, picture and speaking mark) was drawn this frame; what it says is
+// CoopNames_Label.
 int32_t CoopView_TagShown(int32_t index);
-// Where player `index`'s name (shadow included) and its shield bar were drawn this frame, on a 320x240 screen (the
-// N64's, which a 4:3 window scales; a wider window adds room at the sides): left, top, right, bottom each. Nonzero when
-// they were drawn (#332). place[0] and place[1]: the places of the bar and of the name among all the bars and names
-// this frame drew, the first being 0, so that of two on one spot the later one is on top (#342).
+// Nonzero when that tag also drew the player's own picture above the name this frame (avatar.h).
+int32_t CoopView_TagPicShown(int32_t index);
+// Nonzero when that tag also drew the speaking mark beside the name this frame (voice.h).
+int32_t CoopView_TagSpeakerShown(int32_t index);
+// Where player `index`'s tag (name, picture, speaking mark and shadow) and its shield bar were drawn this frame, on a
+// 320x240 screen (the N64's, which a 4:3 window scales; a wider window adds room at the sides): left, top, right,
+// bottom each.
+// Nonzero when they were drawn (#332). place[0] and place[1]: the places of the bar and of the tag among all the bars
+// and tags this frame drew, the first being 0, so that of two on one spot the later one is on top (#342).
 int32_t CoopView_TagBox(int32_t index, float* box, float* bar, int32_t* place);
 // How far player `index`'s name went up this frame so as not to cover a nearer ship's name, in pixels of that screen
 // (#332); 0 when it was not drawn.
@@ -125,6 +133,11 @@ int32_t CoopView_HeatAlarmSet(int32_t* shields, int32_t* heightParam);
 // it was drawn since the last call, with what it was drawn with; clears it (#379).
 void CoopView_NoteLockMark(int32_t index, const Vec3f* viewPos, float scale, float turn);
 int32_t CoopView_TakeLockMark(int32_t index, Vec3f* viewPos, float* scale, float* turn);
+// Shared target callout (follow-up item 6): where the actor called out by sender (player slot 0 to 3) sits in the camera
+// drawn, for the mark Display_LockOnIndicator draws in that player's color. Take returns nonzero once after Note, and
+// clears it.
+void CoopView_NoteCalloutMark(int32_t sender, const Vec3f* viewPos);
+int32_t CoopView_TakeCalloutMark(int32_t sender, Vec3f* viewPos);
 // How many billboards were drawn facing this client's own eye in place of player 0's since the last call; billboards:
 // how many were drawn at all.
 int32_t CoopView_TakeTurned(int32_t* billboards);

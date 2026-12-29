@@ -6,7 +6,9 @@
 - Game.wait on a session that ended (#306): a wait stops at the first look after the status went to "Not in a session."
   while the scenario expected the session, and says so with the last lines of that game's own co-op log, instead of
   waiting out its time for a widget that a game in no session does not show. A fake status feed and a fake clock
-  stand in for the game.
+  stand in for the game;
+- host_rom_options: a probe for game_platform gets the host's ROM ids from the host's co-op log identity line, so a PC
+  whose archive is US 1.1 (not the probe's default US 1.0) differs in the build or the platform alone.
 
 No build, no game, no ROM; check.py runs it. Exit code 0 when every check holds.
 """
@@ -69,6 +71,7 @@ def fake_game(folder, name="b"):
     game.offset = 0
     game.items = {}
     game.texts = {}
+    game.focus = None
     game.proc = FakeProc()
     return game
 
@@ -171,6 +174,42 @@ def check_session_waits(check):
               f"a game without a co-op log: {took:.1f} s, {error!r}")
 
 
+def check_host_roms(check):
+    identity = "{when} - - session hosting a session; this game: build 68418ad993b3-dirty, Windows x86-64 MSVC 1944, " \
+               "ROM {rom}, 24 sim CVars\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+
+        # A US 1.1 archive, as on this PC: the probe gets the host's ROM, not its default US 1.0.
+        game = fake_game(folder, "us11")
+        (game.run / "coop-log-20261218-010101-player1.txt").write_text(
+            identity.format(when="2026-12-18 01:01:01.000", rom="US (94F1D5A7)"), encoding="utf-8")
+        check(menu_test.host_rom_options(game) == ["--rom", "94F1D5A7"],
+              "the US 1.1 host's ROM was not given to the probe")
+
+        # Every archive of the host, from its own log; another player's log holds the host line too and does not count.
+        game = fake_game(folder, "two")
+        (game.run / "coop-log-20261218-010101-player3.txt").write_text(
+            identity.format(when="2026-12-18 01:01:01.000", rom="US (11111111)"), encoding="utf-8")
+        (game.run / "coop-log-20261218-010101-player1.txt").write_text(
+            "\n".join([identity.format(when="2026-12-18 01:01:01.000", rom="US 1.0 (76924CA9) + US (94F1D5A7)"),
+                       "2026-12-18 01:01:02.000 - - session joining a host; this game: build x, y, ROM EU (6EE9ADE7), "
+                       "24 sim CVars"]) + "\n", encoding="utf-8")
+        check(menu_test.host_rom_options(game) == ["--rom", "76924CA9", "--rom", "94F1D5A7"],
+              "the host's two ROMs were not both given to the probe")
+
+        # A host with no ROM data in its identity line, and one with no identity line, fail and say what they saw.
+        game = fake_game(folder, "norom")
+        (game.run / "coop-log-20261218-010101-player1.txt").write_text(
+            identity.format(when="2026-12-18 01:01:01.000", rom="none"), encoding="utf-8")
+        error, _ = wait_outcome(game, [], lambda g: menu_test.host_rom_options(g))
+        check(error is not None and "no ROM data" in error, f"a host without ROM data: {error!r}")
+        game = fake_game(folder, "nolog")
+        error, took = wait_outcome(game, [], lambda g: menu_test.host_rom_options(g))
+        check(error is not None and "no identity line" in error and 5 <= took < 6,
+              f"a host without an identity line: {took:.1f} s, {error!r}")
+
+
 def main():
     checks = 0
     failures = []
@@ -186,6 +225,10 @@ def main():
         check_session_waits(check)
     except Exception as e:  # a missing method of the code under test is a failed check, not a crash
         failures.append(f"session waits: {type(e).__name__}: {e}")
+    try:
+        check_host_roms(check)
+    except Exception as e:
+        failures.append(f"host ROM options: {type(e).__name__}: {e}")
 
     if failures:
         print("menu_test_test: FAILED\n  " + "\n  ".join(failures))

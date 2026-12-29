@@ -43,7 +43,7 @@ include(cmake/automate-vcpkg.cmake)
 set(VCPKG_TRIPLET x64-windows-static)
 set(VCPKG_TARGET_TRIPLET x64-windows-static)
 vcpkg_bootstrap()
-vcpkg_install_packages(zlib bzip2 libzip libpng sdl2 glew glfw3 nlohmann-json tinyxml2 spdlog libogg libvorbis)
+vcpkg_install_packages(zlib bzip2 libzip libpng sdl2 glew glfw3 nlohmann-json tinyxml2 spdlog libogg libvorbis curl)
 
 set_property(DIRECTORY ${CMAKE_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT ${PROJECT_NAME})
 set_property(DIRECTORY ${CMAKE_SOURCE_DIR} PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -102,8 +102,9 @@ if(CMAKE_SYSTEM_NAME MATCHES "^(Windows|Linux|Darwin)$")
 else()
     set(USE_NETWORKING OFF)
 endif()
-# COOP: Steam relay transport (WP-26), off by default. It needs no SDK to build: the library is loaded at run time.
-option(USE_STEAM_RELAY "Build the Steam relay transport for co-op (needs USE_NETWORKING)" OFF)
+# COOP: Steam relay transport and the Co-op window's Steam controls (WP-26), on by default with networking. It needs
+# no SDK to build: the player's own Steam library is loaded at run time.
+option(USE_STEAM_RELAY "Build the Steam relay transport and the Steam controls of the co-op menu (needs USE_NETWORKING)" ON)
 set(SKIP_XCODE_VERSION_CHECK ON)
 
 # Add compile definitions for the target
@@ -171,9 +172,16 @@ list(FILTER ALL_FILES EXCLUDE REGEX "src/overlays/ovl_ending/fox_end2_data.c")
 list(FILTER ALL_FILES EXCLUDE REGEX "src/sys/sys_timer.c")
 list(FILTER ALL_FILES EXCLUDE REGEX "src/sys/sys_fault.c")
 list(FILTER ALL_FILES EXCLUDE REGEX "src/mods/object_ram.c")
+# COOP: the in-game updater builds as its own library (coop_update) with the right defines and libraries (#358 follow-up).
+list(FILTER ALL_FILES EXCLUDE REGEX "^src/port/coop/update/")
 # COOP: the recursive glob finds "Resource.rc" in any subfolder, so a second checkout in the private local/ folder
 # (a worktree for a friend's build) gave the link a second VERSION resource (CVT1100). Skip local/.
 list(FILTER ALL_FILES EXCLUDE REGEX "^local/")
+# COOP: the vendored open-net room kit needs sockets; it is only built when co-op networking is on (transport_open_net.c is
+# guarded by USE_NETWORKING like the other transports).
+if(NOT USE_NETWORKING)
+    list(FILTER ALL_FILES EXCLUDE REGEX "^src/port/coop/net/open_net/")
+endif()
 
 if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(IOS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/libultraship/ios)
@@ -284,6 +292,55 @@ include_directories(
 add_subdirectory(libultraship ${CMAKE_CURRENT_BINARY_DIR}/libultraship)
 add_dependencies(${PROJECT_NAME} libultraship)
 target_link_libraries(${PROJECT_NAME} PRIVATE libultraship)
+# COOP: the stb image header for a player's picture (libultraship builds and links the stb library itself).
+# libultraship downloads stb_image.h into the build folder at configure time; offline or after a failed download
+# file(DOWNLOAD) leaves a 0-byte header, avatar.c then compiles with an implicit int declaration of stbi_load_from_memory
+# and the 64-bit pointer it returns is cut in half (crash in Avatar_Fit when a picture is set). Always put the
+# complete header vendored with the Torch tools in its place; a missing one stops the configure.
+set(COOP_STB_IMAGE_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/tools/Torch/lib/n64graphics/stb_image.h")
+if(NOT EXISTS "${COOP_STB_IMAGE_HEADER}")
+  message(FATAL_ERROR "Missing vendored stb_image.h: ${COOP_STB_IMAGE_HEADER}")
+endif()
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_deps/stb")
+configure_file("${COOP_STB_IMAGE_HEADER}" "${CMAKE_BINARY_DIR}/_deps/stb/stb_image.h" COPYONLY)
+target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_BINARY_DIR}/_deps/stb)
+
+# COOP: in-game update center (#358 follow-up). The backend is its own library so the updater test and the game use the
+# same code. It compiles on every platform; Windows and Linux x64 builds with networking get the real updater and the
+# other builds get stubs.
+add_library(coop_update STATIC
+    src/port/coop/update/update.cpp
+    src/port/coop/update/update_archive.cpp
+    src/port/coop/update/update_sha256.cpp
+)
+target_include_directories(coop_update PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+if(MSVC)
+    # Match the static runtime of the game and of the vcpkg static libraries (no DLL runtime import library mix).
+    set_target_properties(coop_update PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+set(COOP_IN_GAME_UPDATE OFF)
+if(USE_NETWORKING AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+        set(COOP_IN_GAME_UPDATE ON)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+        set(COOP_IN_GAME_UPDATE ON)
+    endif()
+endif()
+if(COOP_IN_GAME_UPDATE)
+    target_compile_definitions(coop_update PRIVATE COOP_IN_GAME_UPDATE)
+    find_package(Threads REQUIRED)
+    find_package(ZLIB REQUIRED)
+    find_package(nlohmann_json CONFIG REQUIRED)
+    find_package(libzip CONFIG REQUIRED)
+    if(WIN32)
+        find_package(CURL CONFIG REQUIRED)
+        target_link_libraries(coop_update PUBLIC shell32)
+    else()
+        find_package(CURL REQUIRED)
+    endif()
+    target_link_libraries(coop_update PUBLIC CURL::libcurl libzip::zip ZLIB::ZLIB nlohmann_json::nlohmann_json Threads::Threads)
+endif()
+target_link_libraries(${PROJECT_NAME} PRIVATE coop_update)
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
     target_compile_definitions(${PROJECT_NAME} PRIVATE
@@ -378,14 +435,38 @@ else()
 	)
 endif()
 
-# COOP: build id for the co-op handshake (git commit), rewritten on every build when it changes.
+# COOP: build id for the co-op handshake (git commit), rewritten on every build when it changes. COOP_RELEASE_TAG is
+# empty for local/test builds and holds the release tag (vX.Y.Z-coop...) for a release package (#358).
+set(COOP_RELEASE_TAG "" CACHE STRING "Release tag built into the game (empty for local/test builds)")
 add_custom_target(CoopBuildId
     COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${CMAKE_BINARY_DIR}/coop/coop_build_id.h
-        -P ${CMAKE_SOURCE_DIR}/tools/coop/cmake/coop_build_id.cmake
+        -DRELEASE_TAG=${COOP_RELEASE_TAG} -P ${CMAKE_SOURCE_DIR}/tools/coop/cmake/coop_build_id.cmake
     BYPRODUCTS ${CMAKE_BINARY_DIR}/coop/coop_build_id.h
 )
 add_dependencies(${PROJECT_NAME} CoopBuildId)
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_BINARY_DIR}/coop)
+
+# COOP: RmlUi 6.2 draws the in-game co-op lobby (lobby_rml.cpp) with its own bitmap font engine and an ImGui draw
+# list renderer, so no font files, FreeType, textures or extra runtime DLLs are needed.
+if(USE_NETWORKING)
+    set(RMLUI_FONT_ENGINE none CACHE STRING "" FORCE)
+    set(RMLUI_SAMPLES OFF CACHE BOOL "" FORCE)
+    set(RMLUI_TESTS OFF CACHE BOOL "" FORCE)
+    set(RMLUI_PRECOMPILED_HEADERS OFF CACHE BOOL "" FORCE)
+    set(RMLUI_COMPILER_OPTIONS OFF CACHE BOOL "" FORCE)
+    set(BUILD_SHARED_LIBS OFF)
+    FetchContent_Declare(
+        rmlui
+        GIT_REPOSITORY https://github.com/mikke89/RmlUi.git
+        GIT_TAG 6.2
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(rmlui)
+    if(MSVC)
+        set_target_properties(rmlui_core PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
+    target_link_libraries(${PROJECT_NAME} PRIVATE rmlui_core)
+endif()
 
 if(USE_NETWORKING)
     if(MSVC)
@@ -397,12 +478,18 @@ if(USE_NETWORKING)
     set(COOP_SDL2_NET "$<IF:$<TARGET_EXISTS:SDL2_net::SDL2_net>,SDL2_net::SDL2_net,SDL2_net::SDL2_net-static>")
     target_link_libraries(${PROJECT_NAME} PRIVATE ${COOP_SDL2_NET})
     target_compile_definitions(${PROJECT_NAME} PRIVATE USE_NETWORKING)
+    # COOP: the vendored open-net room kit (src/port/coop/net/open_net/) calls Winsock directly on Windows.
+    if(WIN32)
+        target_link_libraries(${PROJECT_NAME} PRIVATE ws2_32)
+    endif()
     # COOP: test program for the transport, built on demand by tools/coop/net_test.py.
     add_subdirectory(tools/coop/nettest)
     # COOP: test program for the session handshake, built on demand by tools/coop/session_test.py.
     add_subdirectory(tools/coop/sessiontest)
     # COOP: test program for the co-op menu, built on demand by tools/coop/menu_test.py.
     add_subdirectory(tools/coop/menutest)
+    # COOP: test program for the real Open Net transport on loopback, built on demand by tools/coop/open_net_test.py.
+    add_subdirectory(tools/coop/opennettest)
     # COOP: test program for the input sources, built on demand by tools/coop/input_test.py.
     add_subdirectory(tools/coop/inputtest)
     # COOP: test program for lockstep, built on demand by tools/coop/lockstep_test.py.
@@ -410,12 +497,16 @@ if(USE_NETWORKING)
     # COOP: test program for the desync check, built on demand by tools/coop/lockstep_test.py.
     add_subdirectory(tools/coop/desynctest)
     # COOP: test program for the Steam relay transport, built on demand by tools/coop/steam_test.py. It runs on a fake
-    # Steam, so it is there with USE_STEAM_RELAY off too. Nothing in the game calls the transport yet, so only its two
-    # files need the switch; a work package that calls it makes this a target_compile_definitions.
+    # Steam, so it is there with USE_STEAM_RELAY off too.
     add_subdirectory(tools/coop/steamtest)
+    # COOP: test program for the in-game update center, built on demand by tools/coop/update_center_test.py.
+    if(COOP_IN_GAME_UPDATE)
+        add_subdirectory(tools/coop/updatetest)
+    endif()
+    # COOP: the Steam relay transport (transport_steam.c, steam_backend_flat.c) and the Co-op window's Steam controls
+    # (menu_steam.c): the whole game gets the switch, since the window and the menu backend call them.
     if(USE_STEAM_RELAY)
-        set_source_files_properties(src/port/coop/net/transport_steam.c src/port/coop/net/steam_backend_flat.c
-            PROPERTIES COMPILE_DEFINITIONS USE_STEAM_RELAY)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE USE_STEAM_RELAY)
     endif()
 endif()
 
@@ -437,6 +528,11 @@ option(BUILD_MK64 "Build with Mario Kart 64 support" OFF)
 option(BUILD_FZERO "Build with F-Zero X support" OFF)
 add_subdirectory(tools/Torch)
 target_link_libraries(${PROJECT_NAME} PRIVATE torch "${ADDITIONAL_LIBRARY_DEPENDENCIES}")
+
+# COOP: the webcam picture (src/port/coop/game/webcam_capture_win.cpp) uses Media Foundation on Windows.
+if(WIN32)
+    target_link_libraries(${PROJECT_NAME} PRIVATE mf mfplat mfreadwrite mfuuid ole32)
+endif()
 
 if(CMAKE_SYSTEM_NAME MATCHES "NintendoSwitch")
 

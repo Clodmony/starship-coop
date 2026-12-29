@@ -15,6 +15,7 @@
 #include "assets/ast_map.h"
 #include "port/interpolation/FrameInterpolation.h"
 #include "port/mods/PortEnhancements.h"
+#include "port/coop/game/save.h" // COOP: Venom 1 and 2 ending flags count as earned in a session
 
 extern s32 gRankingTeamAlive[][3];
 extern Gfx gMapVenomCloudDL[];
@@ -440,21 +441,29 @@ void Option_Setup(void) {
             gMissionPlanet[gMissionNumber] = PLANET_VENOM;
             if (gLeveLClearStatus[LEVEL_VENOM_ANDROSS] == 1) {
                 gSaveFile.save.data.planet[SAVE_SLOT_VENOM_1].played = 1;
+                CoopSave_NoteEarn(SAVE_SLOT_VENOM_1, COOP_SAVE_EARN_PLAYED, 0); // COOP: earned even if the host had it
                 if (playedExpertMode) {
                     gSaveFile.save.data.planet[SAVE_SLOT_VENOM_1].expertClear = 1;
+                    CoopSave_NoteEarn(SAVE_SLOT_VENOM_1, COOP_SAVE_EARN_CLEAR, 1);
                 } else {
                     gSaveFile.save.data.planet[SAVE_SLOT_VENOM_1].normalClear = 1;
+                    CoopSave_NoteEarn(SAVE_SLOT_VENOM_1, COOP_SAVE_EARN_CLEAR, 0);
                 }
                 Save_Write();
             } else if (gLeveLClearStatus[LEVEL_VENOM_ANDROSS] == 2) {
                 gMissionMedal[gMissionNumber] = 1;
                 gSaveFile.save.data.planet[SAVE_SLOT_VENOM_2].played = 1;
+                CoopSave_NoteEarn(SAVE_SLOT_VENOM_2, COOP_SAVE_EARN_PLAYED, 0);
                 if (playedExpertMode) {
                     gSaveFile.save.data.planet[SAVE_SLOT_VENOM_2].expertClear = 1;
                     gSaveFile.save.data.planet[SAVE_SLOT_VENOM_2].expertMedal = 1;
+                    CoopSave_NoteEarn(SAVE_SLOT_VENOM_2, COOP_SAVE_EARN_CLEAR, 1);
+                    CoopSave_NoteEarn(SAVE_SLOT_VENOM_2, COOP_SAVE_EARN_MEDAL, 1);
                 } else {
                     gSaveFile.save.data.planet[SAVE_SLOT_VENOM_2].normalClear = 1;
                     gSaveFile.save.data.planet[SAVE_SLOT_VENOM_2].normalMedal = 1;
+                    CoopSave_NoteEarn(SAVE_SLOT_VENOM_2, COOP_SAVE_EARN_CLEAR, 0);
+                    CoopSave_NoteEarn(SAVE_SLOT_VENOM_2, COOP_SAVE_EARN_MEDAL, 0);
                 }
                 Save_Write();
             }

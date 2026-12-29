@@ -5,10 +5,14 @@
 #include <vector>
 #include <cstdint>
 
+struct GameRomInfo {
+    std::string name;
+    bool us = false;
+};
+
 class GameExtractor {
 public:
-    static bool GenAssetFile();
-    std::optional<std::string> ValidateChecksum() const;
+    std::optional<GameRomInfo> ValidateChecksum() const;
     bool SelectGameFromUI();
     bool GenerateOTR() const;
 private:

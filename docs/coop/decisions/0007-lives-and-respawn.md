@@ -202,7 +202,7 @@ The owner went through the record item by item. What each answer changed, and wh
 ### The rules
 
 1. **Pool.** `gLifeCount[0]`, start 2 plus 1 for each player after the first: 2 for one player as in the original, 3 for
-   two, 5 for four. Cap 99 as now. Slots 1-3 decide nothing.
+   two, 4 for three, 5 for four. Cap 99 as now. Slots 1-3 decide nothing.
 2. **Lives in.** Anything that adds a life adds it to the pool, whoever collected it.
 3. **Fox goes down.** While the pool holds a life and the level is open for it (rule 12), Fox does not go down. Where
    the game would take player 0 down, one life is spent from the pool and Fox is refilled where he flies: full shields,
@@ -304,6 +304,12 @@ followed by that one at the next level. The cap of 99 is the game's own.
 The owner's answer of 2026-11-14 on a join or a leave between two levels of a route: rule 1 is the start only. The pool counts
 the players of the session once, when the game's life count is set at the first level (and again if that level starts again); a
 player who joins later adds no life and a player who leaves takes none away. Nothing to build for it.
+
+**Update 2026-12-17 (rule 1, host alone; `docs/coop/NOTES.md`, 2026-12-17, #343).** The level-start table now sets
+`gClearPlayerInfo` to 1 for every level started from outside one (`LevelStart_Fill`, `src/port/coop/game/level_start.c`),
+so `Player_Setup` runs its new-game block and writes the start pool (3, 4 or 5) even when the host flew a level alone
+before it hosted and holds its own lives. Scripted with a host that starts its first level with `gClearPlayerInfo` 0
+and seven lives (`SF64_COOP_JOIN_HOST_ALONE`, `lockstep_test.py --only pool_start`).
 
 **Update 2026-11-14 (what the screen shows, #335, #336; `docs/coop/NOTES.md`, 2026-11-14).** Every client's HUD now
 draws the pool as its lives number, also one that looks through player 2 to 4 (`src/engine/fox_hud.c:3706` read that

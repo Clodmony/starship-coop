@@ -12,6 +12,7 @@ foreach(COOP_TARGET ${COOP_SESSION_TEST_TARGETS})
     add_executable(${COOP_TARGET} EXCLUDE_FROM_ALL
         coop_session_test.c
         ${CMAKE_SOURCE_DIR}/src/port/coop/net/net_core.c
+        ${CMAKE_SOURCE_DIR}/src/port/coop/net/relay.c
         ${CMAKE_SOURCE_DIR}/src/port/coop/net/transport_sdlnet.c
         ${CMAKE_SOURCE_DIR}/src/port/coop/session/identity.c
         ${CMAKE_SOURCE_DIR}/src/port/coop/session/session.c

@@ -229,11 +229,46 @@ void CoopStopSignal_AddCrashEnd(void (*end)(void)) {
 
 #else
 
+#if defined(_WIN32)
+#include <stdio.h>
+#include <stdlib.h>
+
+// Windows has no SIGTERM to catch. The test tools stop a game by making the file SF64_COOP_TEST_STOP_FILE
+// (tools/coop/lockstep_test.py, Client.stop): the game then ends its loop and its exit handlers run, as on a stop
+// signal on Linux, so the co-op log gets its closing line (#71).
+static int CoopStopSignal_StopFile(void) {
+    static int sChecked = 0;
+    static const char* sPath = NULL;
+    FILE* f;
+
+    if (!sChecked) {
+        sChecked = 1;
+        sPath = getenv("SF64_COOP_TEST_STOP_FILE");
+        if ((sPath != NULL) && (sPath[0] == 0)) {
+            sPath = NULL;
+        }
+    }
+    if (sPath == NULL) {
+        return 0;
+    }
+    f = fopen(sPath, "rb");
+    if (f == NULL) {
+        return 0;
+    }
+    fclose(f);
+    return 1;
+}
+#endif
+
 void CoopStopSignal_Init(void) {
 }
 
 int CoopStopSignal_Requested(void) {
+#if defined(_WIN32)
+    return CoopStopSignal_StopFile();
+#else
     return 0;
+#endif
 }
 
 void CoopStopSignal_AddCrashEnd(void (*end)(void)) {

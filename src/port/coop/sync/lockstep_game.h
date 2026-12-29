@@ -47,6 +47,9 @@ typedef struct {
     void (*notice)(const char* text);
     // Host: the connection of this player was lost and its slot is kept (CoopSession_IsAway). May be NULL.
     bool (*away)(int32_t player);
+    // Follow-up item 8: the transport peer of session player `player` (CoopSession_PlayerPeer), -1 if none. May be
+    // NULL: player p then belongs to peer p - 1, as before pairs.
+    int (*peerOfPlayer)(int32_t player);
 } CoopSyncLink;
 
 // Reasons of CoopSyncLink.recover.
@@ -62,6 +65,17 @@ void CoopSyncGame_Init(void);
 // start's number in its session (CoopLevelStart.run): every sync message carries it in front, and one of another run
 // is dropped, so nothing of the level before a restart is taken for the level after it.
 void CoopSyncGame_Begin(const CoopSyncLink* link, const uint8_t* roster, int32_t self, bool host, uint8_t run);
+// Follow-up item 8: the same for a client whose local split-screen pair owns the slots in localMask (bit p: player p is
+// on this PC), with the host's peerMask[peer] giving the player slots at each transport peer. peerMask may be NULL
+// (old peer + 1 rule). Follow-up item 1: on the host, spectatorPeers has a bit for each peer that only watches.
+void CoopSyncGame_BeginSeats(const CoopSyncLink* link, const uint8_t* roster, int32_t self, uint32_t localMask,
+                             const uint32_t* peerMask, uint32_t spectatorPeers, bool host, uint8_t run);
+// Follow-up item 1: the same for a live spectator client: no seat, no input, receives every player's input; no desync
+// check or repair runs here.
+void CoopSyncGame_BeginSpectator(const CoopSyncLink* link, const uint8_t* roster, uint8_t run);
+// Follow-up item 10: tell the session recorder (CVar gCoopRecord) what the level starts from. Called by the menu when
+// the session starts a level and when the host enters one by itself. Does nothing when recording is off.
+void CoopSyncGame_RecordStart(const CoopLevelStart* start);
 
 // Decision 0016 part A. True unless SF64_COOP_TEST_NO_RESUME is set: the owner turns CoopSession_SetResume on with it and
 // keeps the lockstep going when this game's connection to the host is lost, so that the game can go on where it was.

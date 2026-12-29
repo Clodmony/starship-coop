@@ -300,6 +300,62 @@ static void TestRumble(void) {
     }
 }
 
+// Follow-up item 8: two local controller ports (0 and 1) drive two chosen session player slots, and each port has its
+// own captured frame and press edge.
+static void TestSeats(void) {
+    OSContPad zero;
+    OSContPad pad0;
+    OSContPad pad1;
+    OSContPad pad0b;
+    OSContPad pad1b;
+    int seats[2];
+
+    memset(&zero, 0, sizeof(zero));
+    memset(&pad0, 0, sizeof(pad0));
+    memset(&pad1, 0, sizeof(pad1));
+    memset(&pad0b, 0, sizeof(pad0b));
+    memset(&pad1b, 0, sizeof(pad1b));
+    pad0.button = BUTTON_A;
+    pad0.stick_x = 50;
+    pad0.stick_y = -30;
+    pad1.button = BUTTON_R;
+    pad1.stick_x = -50;
+    pad1.stick_y = 30;
+    seats[0] = 2;
+    seats[1] = 0;
+
+    Reset();
+    sNext[0] = pad0;
+    sNext[1] = pad1;
+    UpdateInput();
+    CoopInput_RouteSeats(3, seats, 2, sHold, sPress);
+    Check(SamePad(&sHold[2], &pad0), "port 0 drives the first local seat", 2, 3, 0);
+    Check(SamePad(&sHold[0], &pad1), "port 1 drives the second local seat", 0, 3, 0);
+    Check(SamePad(&sHold[1], &zero), "a player nobody drives is idle", 1, 3, 0);
+    Check(sPress[2].button == 0 && sPress[0].button == 0, "the first routed frame has no press edge", 0, 3, 0);
+    Check(SamePad(&CoopInput_ControllerAt(0)->hold, &pad0), "port 0 frame holds port 0", 0, 3, 0);
+    Check(SamePad(&CoopInput_ControllerAt(1)->hold, &pad1), "port 1 frame holds port 1", 1, 3, 0);
+
+    pad0b.stick_x = -40;
+    pad1b = pad1;
+    pad1b.button = BUTTON_R | BUTTON_A;
+    sNext[0] = pad0b;
+    sNext[1] = pad1b;
+    UpdateInput();
+    CoopInput_RouteSeats(3, seats, 2, sHold, sPress);
+    Check(SamePad(&sHold[2], &pad0b) && sPress[2].button == 0, "port 0 release reaches the first seat", 2, 3, 1);
+    Check(SamePad(&sHold[0], &pad1b) && sPress[0].button == BUTTON_A,
+          "port 1 new press reaches the second seat", 0, 3, 1);
+    Check(CoopInput_ControllerAt(0)->press.button == 0 && CoopInput_ControllerAt(1)->press.button == BUTTON_A,
+          "each port has its own press edge", 1, 3, 1);
+
+    CoopInput_RouteSeats(3, NULL, 0, sHold, sPress);
+    Check(SamePad(&sHold[0], &zero) && SamePad(&sHold[1], &zero) && SamePad(&sHold[2], &zero),
+          "no local seats leaves every player idle", 0, 3, 2);
+    Check(CoopInput_ControllerAt(-1) == CoopInput_Controller() && CoopInput_ControllerAt(99) == CoopInput_Controller(),
+          "a bad controller port falls back to port 0", 0, 3, 2);
+}
+
 int main(void) {
     int local;
     int count;
@@ -312,6 +368,7 @@ int main(void) {
     TestPressNotRepeatedOrLost(0);
     TestPressNotRepeatedOrLost(1);
     TestSourcesAndIdle();
+    TestSeats();
     TestRest();
     TestRumble();
     printf("%d of %d checks passed\n", sChecks - sFailed, sChecks);

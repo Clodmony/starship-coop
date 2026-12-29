@@ -8,6 +8,9 @@
 #include "assets/ast_bolse.h"
 #include "port/coop/game/effects.h" // COOP: enemy effects against the other players (#100)
 #include "port/coop/game/hits.h"    // COOP: the base's beam against the other players (#136)
+#include "port/coop/game/players.h" // COOP: cannon targets among the humans (#220)
+#include "port/coop/game/balance.h" // COOP: co-op balance enemy fire cadence (follow-up item 8)
+#include "port/coop/game/team.h"    // COOP: which human flies a wingman slot (#220)
 #include "prevent_bss_reordering.h"
 
 extern s32 dummy200;
@@ -471,6 +474,7 @@ s32 Bolse_8018CC60(Actor* this) {
 s32 Bolse_8018CCE8(BoLaserCannon* this) {
     s32 i;
     s32 actorIndex;
+    s32 playerIndex;
     f32 temp_fs0;
     f32 temp_fv0;
     f32 x;
@@ -481,13 +485,28 @@ s32 Bolse_8018CCE8(BoLaserCannon* this) {
 
     actorIndex = 0;
 
-    for (i = 0; i < 4; i += 2) {
-        if (i != 0) {
-            x = gActors[i].obj.pos.x;
-            z = gActors[i].obj.pos.z;
-        } else {
+    // Player 0, then actors 1 to 3 in the order upstream tests them: the same non-Euclidean compare and tie to the
+    // later candidate. In co-op a wingman slot flown by a human is that human (a parked or down human is skipped, not
+    // its old body actor); every other slot stays the game's actor (#220).
+    for (i = 0; i < 4; i++) {
+        if (i == 0) {
             x = gPlayer[0].pos.x;
             z = gPlayer[0].pos.z;
+        } else if (CoopPlayers_IsCoop()) {
+            playerIndex = CoopTeam_Player(i);
+            if (playerIndex >= 0) {
+                if (CoopPlayers_IsParked(playerIndex) || (gTeamShields[i] <= 0)) {
+                    continue;
+                }
+                x = gPlayer[playerIndex].pos.x;
+                z = gPlayer[playerIndex].pos.z;
+            } else {
+                x = gActors[i].obj.pos.x;
+                z = gActors[i].obj.pos.z;
+            }
+        } else {
+            x = gActors[i].obj.pos.x;
+            z = gActors[i].obj.pos.z;
         }
 
         temp_fs0 = fabsf(x - this->obj.pos.x);
@@ -497,32 +516,18 @@ s32 Bolse_8018CCE8(BoLaserCannon* this) {
             var_fv1 = temp_fs0;
             var_fa0 = temp_fv0;
             actorIndex = i;
-            //! FAKE:
-            if (gPlayer) {}
-        }
-
-        if (i != -1) {
-            x = gActors[i + 1].obj.pos.x;
-            z = gActors[i + 1].obj.pos.z;
-        } else {
-            x = gPlayer[0].pos.x;
-            z = gPlayer[0].pos.z;
-        }
-
-        temp_fs0 = fabsf(x - this->obj.pos.x);
-        temp_fv0 = fabsf(z - this->obj.pos.z);
-
-        if (!((var_fv1 < temp_fs0) || (var_fa0 < temp_fv0))) {
-            var_fv1 = temp_fs0;
-            var_fa0 = temp_fv0;
-            actorIndex = i + 1;
         }
     }
 
+    playerIndex = (actorIndex == 0) ? 0 : (CoopPlayers_IsCoop() ? CoopTeam_Player(actorIndex) : -1);
     if (actorIndex == 0) {
         x = gPlayer[0].pos.x;
         y = gPlayer[0].pos.y;
         z = gPlayer[0].pos.z;
+    } else if (playerIndex >= 0) {
+        x = gPlayer[playerIndex].pos.x;
+        y = gPlayer[playerIndex].pos.y;
+        z = gPlayer[playerIndex].pos.z;
     } else {
         x = gActors[actorIndex].obj.pos.x;
         y = gActors[actorIndex].obj.pos.y;
@@ -593,7 +598,7 @@ bool Bolse_8018D008(BoLaserCannon* this) {
         return false;
     }
 
-    this->timer_0BC = (s32) RAND_FLOAT(20.0f) + 10;
+    this->timer_0BC = CoopBalance_EnemyFireTimer((s32) RAND_FLOAT(20.0f) + 10);
 
     return true;
 }

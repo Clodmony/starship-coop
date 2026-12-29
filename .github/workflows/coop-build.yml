@@ -19,6 +19,10 @@ on:
       - 'tools/Torch'
       - 'tools/coop/build.py'
       - 'tools/coop/package.py'
+      - 'tools/coop/update.py'
+      - 'tools/coop/update_center_test.py'
+      - 'tools/coop/updatetest/**'
+      - 'tools/coop/release_bundle.py'
       - 'tools/coop/net_test.py'
       - 'tools/coop/nettest/**'
       - 'tools/coop/session_test.py'
@@ -45,6 +49,10 @@ on:
       - 'tools/Torch'
       - 'tools/coop/build.py'
       - 'tools/coop/package.py'
+      - 'tools/coop/update.py'
+      - 'tools/coop/update_center_test.py'
+      - 'tools/coop/updatetest/**'
+      - 'tools/coop/release_bundle.py'
       - 'tools/coop/net_test.py'
       - 'tools/coop/nettest/**'
       - 'tools/coop/session_test.py'
@@ -59,7 +67,7 @@ on:
   workflow_call:
     inputs:
       release_tag:
-        description: 'The tag of a release; the package README then says it is that release, not a test build'
+        description: 'The tag of a release; the game shows it, and the package README and notes say it is that release'
         type: string
         required: false
         default: ''
@@ -87,18 +95,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc g++ git cmake ninja-build lsb-release libsdl2-dev libpng-dev libsdl2-net-dev \
             libzip-dev zipcmp zipmerge ziptool nlohmann-json3-dev libtinyxml2-dev libspdlog-dev \
-            libopengl-dev libglew-dev libogg-dev libvorbis-dev
+            libopengl-dev libglew-dev libogg-dev libvorbis-dev libcurl4-openssl-dev zlib1g-dev
       - uses: hendrikmuhs/ccache-action@5ebbd400eff9e74630f759d94ddd7b6c26299639 # v1.2
         with:
           key: coop-linux
       - name: Build
-        run: python3 tools/coop/build.py --config Release --no-check --quiet
+        run: python3 tools/coop/build.py --config Release --no-check --quiet ${{ inputs.release_tag && format('--release-tag {0}', inputs.release_tag) || '' }}
       - name: Transport tests
         run: python3 tools/coop/net_test.py --config Release
       - name: Transport tests under AddressSanitizer and UBSan
         run: python3 tools/coop/net_test.py --config Release --asan
       - name: Session tests
         run: python3 tools/coop/session_test.py --config Release
+      - name: Update center tests
+        run: python3 tools/coop/update_center_test.py --config Release
       - name: Session tests under AddressSanitizer and UBSan
         run: python3 tools/coop/session_test.py --config Release --asan
       # Upload only what passed the tests of this build; the name holds the id the game shows (#26).
@@ -123,11 +133,13 @@ jobs:
         with:
           submodules: recursive
       - name: Build
-        run: python tools/coop/build.py --config Release --no-check --quiet
+        run: python tools/coop/build.py --config Release --no-check --quiet ${{ inputs.release_tag && format('--release-tag {0}', inputs.release_tag) || '' }}
       - name: Transport tests
         run: python tools/coop/net_test.py --config Release
       - name: Session tests
         run: python tools/coop/session_test.py --config Release
+      - name: Update center tests
+        run: python tools/coop/update_center_test.py --config Release
       # Upload only what passed the tests of this build; the name holds the id the game shows (#26).
       - name: Package
         id: package

@@ -7,6 +7,7 @@
 #include "port/coop/game/players.h" // COOP: a shot answers to the pad of its owner (WP-14), who fired (#86)
 #include "port/hooks/Events.h"      // COOP: shot update events (#16)
 #include "port/coop/game/score.h"   // COOP: the Saucerer takes every human's shots (#210)
+#include "port/coop/game/rules.h"   // COOP: friendly fire switch
 
 Vec3f sShotViewPos;
 
@@ -836,8 +837,16 @@ void PlayerShot_CollisionCheck(PlayerShot* shot) {
                 }
             }
         }
-        if (gLevelMode == LEVELMODE_ALL_RANGE) {
-            for (i = 0, player = gPlayer; i < gCamCount; i++, player++) {
+        // COOP: player-hit shots in all-range levels, and on rails too when friendly fire is on for a human's shot.
+        if ((gLevelMode == LEVELMODE_ALL_RANGE) ||
+            (!gVersusMode && CoopPlayers_IsCoop() && CoopRules_FriendlyFire() && CoopScore_HumanShot(shot->sourceId))) {
+            s32 hitPlayers = gCamCount;
+
+            // COOP: friendly fire lets a human's shot hit the other humans too (players 1-4 stay outside gCamCount).
+            if (!gVersusMode && CoopPlayers_IsCoop() && CoopRules_FriendlyFire()) {
+                hitPlayers = CoopPlayers_Count();
+            }
+            for (i = 0, player = gPlayer; i < hitPlayers; i++, player++) {
                 test.x = 50.0f;
                 if (gVersusMode && (shot->sourceId < 4) &&
                     ((gLaserStrength[shot->sourceId] != LASERS_SINGLE) || (shot->obj.id == PLAYERSHOT_LOCK_ON))) {
@@ -855,6 +864,10 @@ void PlayerShot_CollisionCheck(PlayerShot* shot) {
                     test.y = test.x;
                 }
                 test.z = test.x;
+                if ((i != shot->sourceId) && !gVersusMode && CoopPlayers_IsCoop() && CoopScore_HumanShot(shot->sourceId) &&
+                    !CoopRules_FriendlyFire()) {
+                    continue; // COOP: friendly fire is off, a wingman's shot passes through the others
+                }
                 if ((i != shot->sourceId) &&
                     ((player->state == PLAYERSTATE_ACTIVE) || (player->state == PLAYERSTATE_DOWN)) &&
                     (fabsf(player->trueZpos - shot->obj.pos.z) < test.z) &&
@@ -881,9 +894,9 @@ void PlayerShot_CollisionCheck(PlayerShot* shot) {
                         PlayerShot_Impact(shot);
                         if (player->hitTimer == 0) {
                             if (gPlayer[0].form == FORM_ON_FOOT) {
-                                Player_ApplyDamage(player, 0, 60);
+                                Player_ApplyDamage(player, 0, CoopRules_FriendlyDamage(60)); // COOP: friendly fire strength
                             } else {
-                                Player_ApplyDamage(player, 0, 20);
+                                Player_ApplyDamage(player, 0, CoopRules_FriendlyDamage(20)); // COOP: friendly fire strength
                             }
                             player->unk_284 = 1;
                             if (gCamCount != 1) {
@@ -2027,9 +2040,11 @@ void PlayerShot_ApplyExplosionDamage(PlayerShot* shot, s32 damage) {
         }
     }
 
-    if (gVersusMode) {
+    if (gVersusMode || (CoopPlayers_IsCoop() && CoopRules_FriendlyFire() && CoopScore_HumanShot(shot->sourceId))) {
+        s32 hitPlayers = gVersusMode ? gCamCount : CoopPlayers_Count();
+
         player = gPlayer;
-        for (i = 0; i < gCamCount; i++, player++) {
+        for (i = 0; i < hitPlayers; i++, player++) {
             if ((i != shot->sourceId) && (player->state == PLAYERSTATE_ACTIVE) && (player->hitTimer == 0)) {
                 dx = player->pos.x - shot->obj.pos.x;
                 dy = player->pos.y - shot->obj.pos.y;
@@ -2038,13 +2053,13 @@ void PlayerShot_ApplyExplosionDamage(PlayerShot* shot, s32 damage) {
                     player->attacker = shot->sourceId + 1;
                     switch (player->form) {
                         case FORM_ARWING:
-                            Player_ApplyDamage(player, 0, 80);
+                            Player_ApplyDamage(player, 0, CoopRules_FriendlyDamage(80)); // COOP: friendly fire strength
                             break;
                         case FORM_LANDMASTER:
-                            Player_ApplyDamage(player, 0, 60);
+                            Player_ApplyDamage(player, 0, CoopRules_FriendlyDamage(60)); // COOP: friendly fire strength
                             break;
                         case FORM_ON_FOOT:
-                            Player_ApplyDamage(player, 0, 180);
+                            Player_ApplyDamage(player, 0, CoopRules_FriendlyDamage(180)); // COOP: friendly fire strength
                             break;
                     }
                 }

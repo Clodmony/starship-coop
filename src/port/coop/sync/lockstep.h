@@ -40,10 +40,17 @@ typedef struct {
     // One SYNC_INPUT to a peer. Lost or refused is the same to this code: the next send repeats it.
     bool (*send)(void* user, int peer, const void* data, uint16_t size);
     void* user;
-    int32_t self;     // our player index
+    int32_t self;     // our first player index (the primary seat)
     bool host;        // player n is then the client at transport peer n - 1; a client has the host at peer 0
     uint32_t present; // bit i: player i is in the level
     uint32_t delay;   // COOP_LOCKSTEP_INPUT_DELAY, unless a test asks for another one
+    uint32_t localMask; // follow-up item 8: player slots at this end (0: 1 << self)
+    uint32_t peerMask[COOP_NET_MAX_PEERS]; // follow-up item 8: host, player slots at each peer (0: old peer + 1)
+    uint32_t spectatorPeers; // follow-up item 1: host, bits of transport links that are spectators (receive all, send none)
+    bool spectator; // follow-up item 1: this end only watches: it has no seats, sends no input, and receives all
+    // Follow-up item 8: a local split-screen pair owns two player slots, not always peer + 1. localMask holds this end's
+    // slots (0: just 1 << self). peerMask[i] holds the slots of the peer at transport link i on the host (0: 1 << (i + 1),
+    // the old one-player-per-peer rule; a client has the host at link 0).
 } CoopLockstepConfig;
 
 typedef struct {
@@ -74,6 +81,9 @@ void CoopLockstep_Read(const CoopLockstep* l, uint32_t frame, int32_t player, Co
 // The current frame has run, with `local` read from the local controller on it: that becomes our input for the frame
 // `delay` ahead. Goes out at once.
 void CoopLockstep_Advance(CoopLockstep* l, const CoopInputFrame* local, uint32_t nowMs);
+// Follow-up item 8: the same for a local split-screen pair. inputs[k] belongs to the k-th set bit of localMask, in
+// ascending player order, and count must be the number of those bits.
+void CoopLockstep_AdvanceSeats(CoopLockstep* l, const CoopInputFrame* inputs, int32_t count, uint32_t nowMs);
 
 // A SYNC_INPUT from `peer`. False if it could not be read or is not this peer's to send: the session ends on that.
 bool CoopLockstep_Receive(CoopLockstep* l, int peer, const uint8_t* data, uint16_t size, uint32_t nowMs);

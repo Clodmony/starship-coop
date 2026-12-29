@@ -11,6 +11,7 @@ typedef enum {
 } SF64Version;
 
 #ifdef __cplusplus
+#include <string>
 #include <vector>
 #include <SDL2/SDL.h>
 #include <Fast3D/interpreter.h>
@@ -31,7 +32,8 @@ class GameEngine {
 
     GameEngine();
     void StartFrame() const;
-    static bool GenAssetFile(bool exitOnFail = true);
+    static bool GenAssetFile(bool baseGameOnly = false);
+    static std::string GetGameFolder();
     static void Create();
     static void HandleAudioThread();
     static void StartAudioFrame();

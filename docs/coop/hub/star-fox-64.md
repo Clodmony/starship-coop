@@ -213,7 +213,7 @@ There is no release and no download. Each player needs their own Star Fox 64 ROM
 both) and the same build of this project, built from a clean checkout of the same commit:
 `python tools/coop/build.py --config Release --assets`
 ([BUILDING.md](https://github.com/Clodmony/starship-coop/blob/coop/docs/BUILDING.md); only US 1.0 has been tested). In the
-game press F1 and open **Co-op**; type a name in **Your name** if you want one shown over your ship; the host clicks **Host a game** (UDP port 46464 by default, which must be reachable: the
+game press F1 and open **Co-op**; on the **Settings** tab type a name in **Your name** if you want one shown over your ship; on the **Play** tab the host clicks **Host a game** (UDP port 46464 by default, which must be reachable: the
 same network, a forwarded port, or both on a VPN); the other player types the host's address, clicks **Join a game**
 and picks a wingman (the host flies Fox); then the host clicks **Start the level**. Both players must see the same
 `Co-op <build id>` text in the menu bar. The host steers: route splits, the map and the pause menu's choices are the
@@ -231,7 +231,7 @@ What a player will notice, as of 2026-11-11:
   level again for everyone from the host's state (from the host's last checkpoint, if it had one). The level that parted
   is lost. A lost player has 15 seconds to come back by itself. With nobody else left, after two such restarts within 300
   frames of the level start, or with a different build, the session still ends. Tested by scripts only.
-- What a session earns: the planet clears and medals are kept in each PC's own save when the session ends (decision 0017, K2); rankings and the ending-seen byte are not. Planets the host had cleared before the session are earned by nobody.
+- What a session earns: the planet clears and medals are kept in each PC's own save when the session ends (decision 0017, K2); rankings and the ending-seen byte are not. Planets the host had cleared before the session are earned by every player who plays them: save hooks note the play, clear and medal events of the session (2026-12-19).
 - Macbeth's train end still goes after the host only (it is an actor; the sites are listed, not changed). The other
   bosses that aim or chase now go after the nearest human, Sector X's Spyborg and Titania's Goras included; scripts have
   tested each of those changes, Solar's Vulkain too, and nobody has played it by hand yet.

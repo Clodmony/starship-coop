@@ -7,6 +7,7 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include <imgui.h>
 #include <libultraship/libultraship.h>
+#include "SpaceTheme.h"
 
 namespace UIWidgets {
 
@@ -122,29 +123,29 @@ namespace UIWidgets {
         Right,
     };
 
-    void PushStyleMenu(const ImVec4& color = Colors::Indigo);
+    void PushStyleMenu(const ImVec4& color = SpaceTheme::ArwingBlue);
     void PopStyleMenu();
-    bool BeginMenu(const char* label, const ImVec4& color = Colors::Indigo);
+    bool BeginMenu(const char* label, const ImVec4& color = SpaceTheme::ArwingBlue);
 
-    void PushStyleMenuItem(const ImVec4& color = Colors::Indigo);
+    void PushStyleMenuItem(const ImVec4& color = SpaceTheme::ArwingBlue);
     void PopStyleMenuItem();
-    bool MenuItem(const char* label, const char* shortcut = NULL, const ImVec4& color = Colors::Indigo);
+    bool MenuItem(const char* label, const char* shortcut = NULL, const ImVec4& color = SpaceTheme::ArwingBlue);
 
     struct ButtonOptions {
-        const ImVec4 color = Colors::Gray;
+        const ImVec4 color = SpaceTheme::Button;
         const ImVec2 size = Sizes::Fill;
         const char* tooltip = "";
         bool disabled = false;
         const char* disabledTooltip = "";
     };
 
-    void PushStyleButton(const ImVec4& color = Colors::Gray);
+    void PushStyleButton(const ImVec4& color = SpaceTheme::Button);
     void PopStyleButton();
     bool Button(const char* label, const ButtonOptions& options = {});
     bool WindowButton(const char* label, const char* cvarName, std::shared_ptr<Ship::GuiWindow> windowPtr, const ButtonOptions& options = {});
 
     struct CheckboxOptions {
-        const ImVec4 color = Colors::Indigo;
+        const ImVec4 color = SpaceTheme::ArwingBlue;
         const char* tooltip = "";
         bool disabled = false;
         const char* disabledTooltip = "";
@@ -153,13 +154,13 @@ namespace UIWidgets {
         LabelPosition labelPosition = LabelPosition::Near;
     };
 
-    void PushStyleCheckbox(const ImVec4& color = Colors::Indigo);
+    void PushStyleCheckbox(const ImVec4& color = SpaceTheme::ArwingBlue);
     void PopStyleCheckbox();
     bool Checkbox(const char* label, bool* v, const CheckboxOptions& options = {});
     bool CVarCheckbox(const char* label, const char* cvarName, const CheckboxOptions& options = {});
 
     struct ComboboxOptions {
-        const ImVec4 color = Colors::Indigo;
+        const ImVec4 color = SpaceTheme::ArwingBlue;
         const char* tooltip = "";
         bool disabled = false;
         const char* disabledTooltip = "";
@@ -169,13 +170,13 @@ namespace UIWidgets {
         ImGuiComboFlags flags = 0;
     };
 
-    void PushStyleCombobox(const ImVec4& color = Colors::Indigo);
+    void PushStyleCombobox(const ImVec4& color = SpaceTheme::ArwingBlue);
     void PopStyleCombobox();
     bool Combobox(const char* label, uint8_t* value, std::span<const char*, std::dynamic_extent> comboArray, const ComboboxOptions& options = {});
     bool CVarCombobox(const char* label, const char* cvarName, std::span<const char*, std::dynamic_extent> comboArray, const ComboboxOptions& options = {});
 
     struct IntSliderOptions {
-        const ImVec4 color = Colors::Gray;
+        const ImVec4 color = SpaceTheme::Button;
         const char* tooltip = "";
         bool disabled = false;
         const char* disabledTooltip = "";
@@ -188,7 +189,7 @@ namespace UIWidgets {
     };
 
     struct FloatSliderOptions {
-        const ImVec4 color = Colors::Gray;
+        const ImVec4 color = SpaceTheme::Button;
         const char* tooltip = "";
         bool disabled = false;
         const char* disabledTooltip = "";
@@ -201,7 +202,7 @@ namespace UIWidgets {
         LabelPosition labelPosition = LabelPosition::Above;
     };
 
-    void PushStyleSlider(const ImVec4& color = Colors::Indigo);
+    void PushStyleSlider(const ImVec4& color = SpaceTheme::ArwingBlue);
     void PopStyleSlider();
     bool SliderInt(const char* label, int32_t* value, int32_t min, int32_t max, const IntSliderOptions& options = {});
     bool CVarSliderInt(const char* label, const char* cvarName, int32_t min, int32_t max, const int32_t defaultValue, const IntSliderOptions& options = {});

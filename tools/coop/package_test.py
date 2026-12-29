@@ -27,7 +27,7 @@ DECOYS = ["sf64.o2r", "starship.o2r", "baserom.z64", "mods/pack.otr"]  # a build
 ARCHIVE = "starship.o2r"
 
 
-def fake_build(name, header=True):
+def fake_build(name, header=True, release_tag="", build_id=BUILD_ID):
     build = WORK / name
     exe = build / "Release" / "Starship.exe" if SYSTEM == "windows" else build / "Starship"
     exe.parent.mkdir(parents=True)
@@ -38,8 +38,15 @@ def fake_build(name, header=True):
         (build / decoy).write_bytes(b"decoy")
     if header:
         (build / "coop").mkdir()
-        (build / "coop" / "coop_build_id.h").write_text(f'#define COOP_BUILD_ID "{BUILD_ID}"\n', encoding="utf-8")
+        (build / "coop" / "coop_build_id.h").write_text(
+            f'#define COOP_BUILD_ID "{build_id}"\n#define COOP_RELEASE_TAG "{release_tag}"\n', encoding="utf-8")
     return build
+
+
+def notes_file(name="notes.md"):
+    path = WORK / name
+    path.write_text("# Starship Co-op test notes\n\nTest notes for package.py.\n", encoding="utf-8")
+    return path
 
 
 def run_package(build, outputs=None, extra=()):
@@ -86,11 +93,24 @@ def clean():
         return f"step outputs wrong: {outputs.read_text(encoding='utf-8')}"
     if any(Path(n).name in {Path(d).name for d in DECOYS} - {ARCHIVE} for n in names):
         return f"a decoy went in: {names}"
-    missing = {"config.yml", "README.txt", "gamecontrollerdb.txt", ARCHIVE} - set(names)
+    missing = {"config.yml", "README.txt", "gamecontrollerdb.txt", "relay-server.py", "open-net-server.py",
+               "update.py", "version.txt", ARCHIVE} - set(names)
     if missing or not any(n.startswith("assets/") for n in names):
         return f"missing from the package: {sorted(missing)}, {len(names)} files"
     if (folder / ARCHIVE).read_bytes() == b"decoy":
         return "the build folder's starship.o2r went in"
+    if (folder / "open-net-server.py").read_bytes() != (ROOT / "tools" / "coop" / "open_net_server.py").read_bytes():
+        return "open-net-server.py is not the helper from tools/coop"
+    if "RELEASE-NOTES.txt" in names:
+        return "a test build must not get RELEASE-NOTES.txt"
+    if (folder / "version.txt").read_text(encoding="utf-8") != f"build_id={BUILD_ID}\nrelease_tag=\nplatform={SYSTEM}-x64\n":
+        return f"version.txt wrong: {(folder / 'version.txt').read_text(encoding='utf-8')!r}"
+    readme = (folder / "README.txt").read_text(encoding="utf-8")
+    if ("update.py" not in readme or "https://github.com/Clodmony/starship-coop/releases" not in readme
+            or "Close the game" not in readme or "--force" not in readme or "Check for updates" not in readme
+            or "Co-op window" not in readme or "open-net-server.py" not in readme or "36100" not in readme):
+        return ("the README has no update instructions, in-game update instructions, close-game note, --force note, "
+                "releases link or Open Net server helper note")
     return None
 
 
@@ -99,8 +119,8 @@ def no_id():
     return None if result.returncode != 0 and "coop_build_id.h" in result.stdout + result.stderr else "ran without an id"
 
 
-def readme_of(extra):
-    build = fake_build(f"build-{len(list(WORK.iterdir()))}")
+def readme_of(extra, release_tag=""):
+    build = fake_build(f"build-{len(list(WORK.iterdir()))}", release_tag=release_tag)
     result = run_package(build, extra=extra)
     if result.returncode != 0:
         return None, result.stdout + result.stderr
@@ -110,16 +130,84 @@ def readme_of(extra):
 
 def release_readme():
     """--release-tag (#358): the README says which release it is, and that it is no test build; without it, the old text."""
-    text, error = readme_of(["--release-tag", "v0.1.0-coop-alpha1"])
+    tag = "v0.1.0-coop-alpha1"
+    text, error = readme_of(["--release-tag", tag, "--release-notes", str(notes_file())], release_tag=tag)
     if text is None:
         return f"package failed with --release-tag: {error}"
-    if "Release v0.1.0-coop-alpha1" not in text or "not a release" in text or "test build" in text:
+    if f"Release {tag}" not in text or "not a release" in text or "test build" in text:
         return "the README of a release does not say it is that release"
     if BUILD_ID not in text or "46464" not in text:
         return "the README lacks the build id or the port"
     text, error = readme_of([])
     if text is None or "A test build" not in text or "Release v" in text:
         return f"without --release-tag the README must stay the test build's: {error or text[:80]!r}"
+    return None
+
+
+def release_package():
+    """A release package holds the notes with LF line ends, version.txt with the tag, update.py and a clean scan."""
+    tag = "v0.1.0-coop-alpha1"
+    notes = WORK / "release-notes.md"
+    notes.write_bytes(b"# Starship Co-op test notes\r\n\r\nCRLF notes.\r\n")
+    build = fake_build("release", release_tag=tag)
+    result = run_package(build, extra=["--release-tag", tag, "--release-notes", str(notes)])
+    if result.returncode != 0:
+        return f"release package failed: {result.stdout}{result.stderr}"
+    folder = build / "package" / f"starship-coop-{BUILD_ID}-{SYSTEM}-x64"
+    if (folder / "RELEASE-NOTES.txt").read_bytes() != b"# Starship Co-op test notes\n\nCRLF notes.\n":
+        return f"RELEASE-NOTES.txt is not the LF-normalized notes: {(folder / 'RELEASE-NOTES.txt').read_bytes()!r}"
+    if (folder / "version.txt").read_text(encoding="utf-8") != f"build_id={BUILD_ID}\nrelease_tag={tag}\nplatform={SYSTEM}-x64\n":
+        return f"version.txt wrong: {(folder / 'version.txt').read_text(encoding='utf-8')!r}"
+    if not (folder / "update.py").is_file():
+        return "update.py missing"
+    problems = package_tool.scan(folder)
+    return f"release package scan failed: {problems}" if problems else None
+
+
+def release_tag_header():
+    """coop_build_id.cmake writes the tag and rejects a bad one; the same 6-digit limit as the tools."""
+    cmake = shutil.which("cmake")
+    if cmake is None:
+        return None
+    folder = WORK / "tag-header"
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / "coop_build_id.h"
+    script = str(ROOT / "tools" / "coop" / "cmake" / "coop_build_id.cmake")
+    good = subprocess.run([cmake, f"-DSRC={ROOT}", f"-DOUT={out}", "-DRELEASE_TAG=v0.1.0-coop-alpha1", "-P", script],
+                          capture_output=True, text=True)
+    if good.returncode != 0:
+        return f"valid release tag refused: {good.stdout}{good.stderr}"
+    text = out.read_text(encoding="utf-8")
+    if '#define COOP_RELEASE_TAG "v0.1.0-coop-alpha1"' not in text or '#define COOP_BUILD_ID "' not in text:
+        return f"header lacks the tag or build id: {text!r}"
+    for bad_tag in ("v0.1-coop", "v1234567.0.0-coop"):
+        bad = subprocess.run([cmake, f"-DSRC={ROOT}", f"-DOUT={out}", f"-DRELEASE_TAG={bad_tag}", "-P", script],
+                             capture_output=True, text=True)
+        if bad.returncode == 0:
+            return f"cmake accepted a bad tag {bad_tag}"
+    return None
+
+
+def release_checks():
+    """A release package needs a matching clean build and existing notes; a tagged build needs --release-tag."""
+    tag = "v0.1.0-coop-alpha1"
+    notes = notes_file("checks-notes.md")
+    cases = []
+    build = fake_build("wrong-tag", release_tag="v0.2.0-coop")
+    cases.append(("header-mismatch", run_package(build, extra=["--release-tag", tag, "--release-notes", str(notes)]),
+                  "has release tag"))
+    build = fake_build("dirty", release_tag=tag, build_id=BUILD_ID + "-dirty")
+    cases.append(("dirty", run_package(build, extra=["--release-tag", tag, "--release-notes", str(notes)]), "clean build"))
+    build = fake_build("tagged-no-arg", release_tag=tag)
+    cases.append(("no-tag-arg", run_package(build), "pass --release-tag"))
+    build = fake_build("no-notes", release_tag=tag)
+    cases.append(("no-notes", run_package(build, extra=["--release-tag", tag, "--release-notes", str(WORK / "absent.md")]),
+                  "release notes not found"))
+    build = fake_build("bad-tag")
+    cases.append(("bad-tag", run_package(build, extra=["--release-tag", "v0.1-coop"]), "invalid --release-tag"))
+    for name, result, expected in cases:
+        if result.returncode == 0 or expected not in result.stdout + result.stderr:
+            return f"{name}: wanted failure with {expected!r}, got rc {result.returncode}: {result.stdout}{result.stderr}"
     return None
 
 
@@ -206,6 +294,9 @@ SCENARIOS = {
     "clean": clean,
     "no-id": no_id,
     "release-readme": release_readme,
+    "release-package": release_package,
+    "release-tag-header": release_tag_header,
+    "release-checks": release_checks,
     "scan-clean": scan_clean,
     "archive-holds-port": archive_holds_port,
     "archive-repeats": archive_repeats,
@@ -213,7 +304,8 @@ SCENARIOS = {
     # A different .o2r, under any name or place but the one.
     "other-o2r-with-good-bytes": lambda: caught("other.o2r", good_archive(), "by name"),
     "good-bytes-wrong-folder": lambda: caught("assets/starship.o2r", good_archive(), "by name"),
-    "good-bytes-wrong-case": lambda: caught("STARSHIP.O2R", good_archive(), "by name"),
+    "good-bytes-wrong-case": lambda: caught("STARSHIP.O2R", zip_bytes() if SYSTEM == "windows" else good_archive(),
+                                             "not the archive" if SYSTEM == "windows" else "by name"),
     "different-archive": lambda: caught(ARCHIVE, zip_bytes(), "not the archive"),
     "archive-not-a-zip": lambda: caught(ARCHIVE, b"made up", "not the archive"),
     "archive-empty": lambda: caught(ARCHIVE, b"", "not the archive"),

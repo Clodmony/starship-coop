@@ -1,4 +1,5 @@
 #include "global.h"
+#include "port/coop/game/balance.h" // COOP: co-op balance scaling (follow-up item 10)
 #include "port/coop/game/fixes.h" // COOP: a line is cleared when it is taken, in a session (#262)
 #include "assets/ast_arwing.h"
 #include "assets/ast_training.h"
@@ -1162,7 +1163,7 @@ void ActorEvent_ProcessScript(ActorEvent* this) {
                 this->info.drawType = 2;
             }
 
-            this->health = actorScript[this->aiIndex] & 0x1FF;
+            this->health = (s16) CoopBalance_EnemyHealth(actorScript[this->aiIndex] & 0x1FF); // COOP: balance scaling
             this->aiIndex += 2;
 
             if ((this->eventType >= EVID_200) && (this->eventType < EVID_300)) {
@@ -3188,7 +3189,7 @@ void ActorEvent_Update(ActorEvent* this) {
                 Math_SmoothStepToAngle(&this->obj.rot.y, spE0, 0.2f, this->fwork[24], 0.001f);
                 Math_SmoothStepToAngle(&this->fwork[15], spE4, 0.2f, this->fwork[24], 0.001f);
 
-                if (((this->timer_0BC % 32) == 0) && (spFC == 0)) {
+                if (((this->timer_0BC % CoopBalance_EnemyFireTimer(32)) == 0) && (spFC == 0)) {
                     Matrix_RotateY(gCalcMatrix, this->vwork[29].y * M_DTOR, MTXF_NEW);
                     Matrix_RotateX(gCalcMatrix, this->vwork[29].x * M_DTOR, MTXF_APPLY);
                     Matrix_RotateZ(gCalcMatrix, (this->vwork[29].z + this->rot_0F4.z) * M_DTOR, MTXF_APPLY);

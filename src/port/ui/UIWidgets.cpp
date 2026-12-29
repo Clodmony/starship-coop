@@ -3,6 +3,7 @@
 
 #include "libultraship/src/Context.h"
 
+#include <cmath>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <libultraship/libultraship.h>
@@ -595,17 +596,18 @@ namespace UIWidgets {
     // V2
 
     void PushStyleMenu(const ImVec4& color) {
-        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(color.x, color.y, color.z, 0.5f));
-        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(color.x, color.y, color.z, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, UIWidgets::Colors::DarkGray);
-        ImGui::PushStyleColor(ImGuiCol_Border, UIWidgets::Colors::DarkGray);
+        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(color.x, color.y, color.z, 0.55f));
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(color.x, color.y, color.z, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(SpaceTheme::CorneriaGold.x, SpaceTheme::CorneriaGold.y, SpaceTheme::CorneriaGold.z, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, SpaceTheme::PanelNavy);
+        ImGui::PushStyleColor(ImGuiCol_Border, SpaceTheme::Border);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 15.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 3.0f);
     }
 
     void PopStyleMenu() {
         ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor(4);
+        ImGui::PopStyleColor(5);
     }
 
     bool BeginMenu(const char* label, const ImVec4& color) {
@@ -639,10 +641,11 @@ namespace UIWidgets {
     }
 
     void PushStyleButton(const ImVec4& color) {
+        const ImVec4 hovered(fminf(color.x + 0.10f, 1.0f), fminf(color.y + 0.14f, 1.0f), fminf(color.z + 0.18f, 1.0f), 1.0f);
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(color.x, color.y, color.z, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(color.x, color.y, color.z, 0.8f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(color.x, color.y, color.z, 0.6f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.3f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hovered);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, SpaceTheme::ButtonActive);
+        ImGui::PushStyleColor(ImGuiCol_Border, SpaceTheme::FrameBorder);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 8.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 5.0f);
@@ -688,8 +691,8 @@ namespace UIWidgets {
         ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(color.x, color.y, color.z, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(color.x, color.y, color.z, 0.8f));
         ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(color.x, color.y, color.z, 0.6f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.3f));
-        ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(1.0f, 1.0f, 1.0f, 0.7f));
+        ImGui::PushStyleColor(ImGuiCol_Border, SpaceTheme::FrameBorder);
+        ImGui::PushStyleColor(ImGuiCol_CheckMark, SpaceTheme::CorneriaGold);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 6.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 5.0f);
@@ -871,9 +874,9 @@ namespace UIWidgets {
         ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(color.x, color.y, color.z, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(color.x, color.y, color.z, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(color.x, color.y, color.z, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(color.x, color.y, color.z, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(1.0, 1.0, 1.0, 0.4f));
-        ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ImVec4(1.0, 1.0, 1.0, 0.5f));
+        ImGui::PushStyleColor(ImGuiCol_Border, SpaceTheme::FrameBorder);
+        ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(0.90f, 0.95f, 1.0f, 0.85f));
+        ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, SpaceTheme::CorneriaGold);
         ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, 3.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 8.0f));

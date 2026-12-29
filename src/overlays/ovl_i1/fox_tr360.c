@@ -6,6 +6,8 @@
 
 #include "global.h"
 #include "assets/ast_training.h"
+#include "port/coop/game/modes.h" // COOP: Endless survival has no tutorial radio or R call
+#include "port/coop/game/balance.h" // COOP: balance scaling
 
 void Training_Setup360(void) {
     Scenery360* scenery360;
@@ -216,7 +218,7 @@ void Training_SpawnEnemies(void) {
 
                 enemy->rot_0F4.y = gGameFrameCount * 6.0f;
                 enemy->aiType = i + AI360_ENEMY;
-                enemy->health = 24;
+                enemy->health = (s16) CoopBalance_EnemyHealth(24); // COOP: balance scaling
                 enemy->drawShadow = enemy->iwork[11] = 1;
                 enemy->timer_0C2 = 30;
 
@@ -226,7 +228,7 @@ void Training_SpawnEnemies(void) {
 
                 if ((i + 10) == 10) {
                     enemy->aiIndex = AI360_FOX;
-                    enemy->health = 50;
+                    enemy->health = (s16) CoopBalance_EnemyHealth(50); // COOP: balance scaling
                 } else {
                     enemy->aiIndex = -1;
                     enemy->info.action = (ObjectFunc) Training_Enemy_Update;
@@ -236,28 +238,30 @@ void Training_SpawnEnemies(void) {
         }
     }
 
-    if (gTraining360MsgTimer != 0) {
-        gTraining360MsgTimer--;
-    }
-
-    if (gTraining360MsgTimer == 0) {
-        if (sTrainingMessages[gTraining360MsgIndex].msg == NULL) {
-            gTraining360MsgIndex = 1;
+    if (!CoopModes_IsEndless()) { // COOP: Endless survival starts the arena directly: no tutorial radio, no R call
+        if (gTraining360MsgTimer != 0) {
+            gTraining360MsgTimer--;
         }
-        if (sTrainingMessages[gTraining360MsgIndex].msgTimer != 0) {
-            Radio_PlayMessage(sTrainingMessages[gTraining360MsgIndex].msg, RCID_TR);
-            gTraining360MsgTimer = sTrainingMessages[gTraining360MsgIndex].msgTimer;
-        } else {
-            gCallTimer = 80;
-            gTraining360MsgTimer = 320;
-        }
-        gTraining360MsgIndex++;
-    }
 
-    if ((gCallTimer != 0) && (gControllerPress[gMainController].button & R_CBUTTONS)) {
-        Audio_SetUnkVoiceParam(0);
-        gCallVoiceParam = 0;
-        gCallTimer = 0;
-        Radio_PlayMessage(gMsg_ID_20329, RCID_ROB64);
+        if (gTraining360MsgTimer == 0) {
+            if (sTrainingMessages[gTraining360MsgIndex].msg == NULL) {
+                gTraining360MsgIndex = 1;
+            }
+            if (sTrainingMessages[gTraining360MsgIndex].msgTimer != 0) {
+                Radio_PlayMessage(sTrainingMessages[gTraining360MsgIndex].msg, RCID_TR);
+                gTraining360MsgTimer = sTrainingMessages[gTraining360MsgIndex].msgTimer;
+            } else {
+                gCallTimer = 80;
+                gTraining360MsgTimer = 320;
+            }
+            gTraining360MsgIndex++;
+        }
+
+        if ((gCallTimer != 0) && (gControllerPress[gMainController].button & R_CBUTTONS)) {
+            Audio_SetUnkVoiceParam(0);
+            gCallVoiceParam = 0;
+            gCallTimer = 0;
+            Radio_PlayMessage(gMsg_ID_20329, RCID_ROB64);
+        }
     }
 }

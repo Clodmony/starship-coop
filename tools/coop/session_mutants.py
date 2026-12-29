@@ -33,6 +33,8 @@ Left out, because no test can tell them from the original (a test for one would 
 - CoopSession_SetRestart: dropping `s->isHost` or `s->started`. A client never starts a level again, and
   CoopSession_StartLevel writes the restart point over whatever was set before it.
 - The event queue's bound (Host_OweEvent): no path of the tests owes more than QUEUE_SIZE events in one poll.
+- CoopSession_HostPickSeat: dropping `s->started`. Starting needs every wingman seat filled, and a late player is
+  given a free wingman or refused, so a started session has no seat left unpicked to pick.
 """
 import sys
 from pathlib import Path
@@ -58,7 +60,8 @@ HELLO_REFUSES = "if (diff & COOP_ID_DIFF_REFUSE) {"
 HOST_GAME_GATE = "if (p->state == PEER_JOINED && net.msgId >= COOP_MSG_SESSION_END) {"
 HOST_MESSAGE = ("Event_Init(ev, COOP_SESSION_EV_MESSAGE, net.peer);\n                    ev->msgId = net.msgId;\n"
                 "                    ev->size = net.size;\n                    ev->data = net.data;")
-WELCOME_PLAYER = "if (net->size < WELCOME_HEAD || net->data[0] < 1 || net->data[0] > COOP_NET_MAX_PEERS ||"
+WELCOME_PLAYER = "if (net->size < WELCOME_HEAD || (s->spectator ? (net->data[0] != 0 || net->data[9] != 0)\n" \
+                 "                                                       : (net->data[0] < 1 || net->data[0] > COOP_NET_MAX_PEERS)) ||"
 WELCOME_READ = "!Identity_ReadAll(host, net->data + WELCOME_HEAD, (uint16_t) (net->size - WELCOME_HEAD))) {"
 REFUSE_READ = "if (net->size < 4 || !Identity_ReadAll(host, net->data + 4, (uint16_t) (net->size - 4))) {"
 REASONS = ("ev->diff = (uint32_t) net->data[0] | ((uint32_t) net->data[1] << 8) | ((uint32_t) net->data[2] << 16) |\n"
@@ -72,17 +75,19 @@ CLIENT_GAME_GATE = "if (s->client == CLIENT_ACTIVE && net.msgId >= COOP_MSG_SESS
 CLIENT_MESSAGE = ("Event_Init(ev, COOP_SESSION_EV_MESSAGE, 0);\n                    ev->msgId = net.msgId;\n"
                   "                    ev->size = net.size;\n                    ev->data = net.data;")
 PICK_GUARD = ("if (s->client != CLIENT_ACTIVE || s->started || character <= COOP_CHARACTER_FOX ||\n"
-              "        character >= COOP_CHARACTER_COUNT) {")
-PICK_SEND = "return s->t->ops->send(s->t, 0, COOP_MSG_SESSION_PICK, &wire, 1, COOP_NET_RELIABLE);"
+              "        character >= COOP_CHARACTER_COUNT || !CoopSession_IsSelf(s, player)) {")
+PICK_SEND = "return s->t->ops->send(s->t, 0, COOP_MSG_SESSION_PICK, wire, 2, COOP_NET_RELIABLE);"
 START_GUARD = "if (!s->isHost || s->started) {"
 START_LEVEL = "if (!CoopSession_CanStart(s) || start->level >= COOP_LEVEL_START_LEVELS) {"
-START_WAIT = ("if (s->peers[i].state == PEER_WAIT_HELLO || s->roster.character[i + 1] == "
-              "COOP_CHARACTER_UNPICKED) {")
-START_LOOP = "for (i = 0; i < COOP_NET_MAX_PEERS; i++) {\n        " + START_WAIT
+START_WAIT = ("for (i = 0; i < COOP_NET_MAX_PEERS; i++) {\n        if (s->peers[i].state == PEER_WAIT_HELLO) {\n"
+              "            return false;\n        }\n    }\n    for (i = 1; i < COOP_SESSION_PLAYERS; i++) {\n"
+              "        if (s->roster.character[i] == COOP_CHARACTER_UNPICKED) {\n            return false;\n        }\n    }")
+START_LOOP = ("for (i = 1; i < COOP_SESSION_PLAYERS; i++) {\n"
+              "        if (s->roster.character[i] == COOP_CHARACTER_UNPICKED) {\n            return false;\n        }\n    }")
 LEVEL_SEND = ("if (s->t->ops->send(s->t, i, COOP_MSG_SESSION_LEVEL_START, s->buffer, LEVEL_START_SIZE,\n"
               "                                COOP_NET_RELIABLE)) {")
 LEVEL_HEAD = ("if (size != LEVEL_START_SIZE || data[0] >= COOP_LEVEL_START_LEVELS || data[2] == 0 ||\n"
-              "        !Roster_Valid(roster, COOP_SESSION_PLAYERS, self)) {")
+              "        !Roster_Valid(roster, COOP_SESSION_PLAYERS, selfMask, spectator)) {")
 LEVEL_UNPICKED = ("for (i = 1; i < COOP_SESSION_PLAYERS; i++) {\n        if (roster[i] == COOP_CHARACTER_UNPICKED) {")
 LEVEL_GATE = "if (s->client == CLIENT_ACTIVE && Client_LevelOpen(s) && net.msgId == COOP_MSG_SESSION_LEVEL_START) {"
 SAVE_GATE = ("if (s->client == CLIENT_ACTIVE && Client_LevelOpen(s) && !s->saveHeld &&\n"
@@ -105,12 +110,13 @@ OWED_ROSTER = ("if (p->rosterDue && s->t->ops->send(s->t, i, COOP_MSG_SESSION_RO
 HOST_PICK_GATE = "if (p->state == PEER_JOINED && !s->started && net.msgId == COOP_MSG_SESSION_PICK) {"
 BAD_PICK = ("s->t->ops->disconnect(s->t, peer);\n        p->state = PEER_FREE;\n"
             "        Host_Left(s, peer, COOP_SESSION_END_BAD_MESSAGE, ev);\n        return true;")
-TAKEN_LOOP = "for (i = 0; i < COOP_SESSION_PLAYERS; i++) {\n        if (s->roster.character[i] == net->data[0]) {"
+TAKEN_LOOP = ("for (i = 0; i < COOP_SESSION_PLAYERS; i++) {\n"
+              "        if (s->roster.character[i] == character) {\n"
+              "            p->refusedPick = character;")
 PICK_TAKEN = "Host_RosterChanged(s);\n    return Host_RosterEvent(s, ev);"
-OWN_PICK = "if (s->roster.character[peer + 1] == net->data[0]) {\n        return false;\n    }\n"
+OWN_PICK = "if (s->roster.character[slot] == character) {\n        return false;\n    }\n"
 CLIENT_BROKEN = "s->t->ops->disconnect(s->t, 0);\n    Client_End(s, COOP_SESSION_END_BAD_MESSAGE, ev);\n}"
-ROSTER_HEAD = ("if (size != COOP_SESSION_PLAYERS || data[0] != COOP_CHARACTER_FOX || "
-               "data[self] == COOP_CHARACTER_NO_PLAYER) {")
+ROSTER_HEAD = "if (size != COOP_SESSION_PLAYERS || data[0] != COOP_CHARACTER_FOX || (!spectator && selfMask == 0) ||\n        (spectator && selfMask != 0)) {"
 ROSTER_VALUE = "if (data[i] == COOP_CHARACTER_FOX || data[i] >= COOP_CHARACTER_COUNT) {"
 ROSTER_TWICE = "if (data[i] > COOP_CHARACTER_FOX && data[i] == data[j]) {"
 ROSTER_GATE = "if (s->client == CLIENT_ACTIVE && net.msgId == COOP_MSG_SESSION_ROSTER) {"
@@ -190,27 +196,32 @@ BREAKS = [
      "sizeof(s->text));\n    }\n}\n\n// True if the identity the peer", SIM),
 
     # Host: the hello and the welcome.
-    ("hello_not_read", "if (!Identity_ReadAll(&p->identity, net->data, net->size)) {",
-     "Identity_ReadAll(&p->identity, net->data, net->size);\n    if (0) {", SIM),
+    ("hello_not_read", "if ((flags & ~3u) != 0 || ((flags & 3u) == 3u) || !JoinCode_FromWire(net->data + 1, code) ||\n"
+     "        !Identity_ReadAll(&p->identity, net->data + HELLO_HEAD, (uint16_t) (net->size - HELLO_HEAD))) {",
+     "if ((flags & ~3u) != 0 || ((flags & 3u) == 3u)) {", SIM),
     ("hello_not_compared", HELLO_REFUSES, "if (0) {", ["sim", "build"]),
+    ("join_code_not_checked", "if ((s->joinCode[0] != '\\0') && (strcmp(code, s->joinCode) != 0)) {", "if (0) {", SIM),
+    ("join_code_lax_wire", "if (ended || !(((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9')))) {", "if (ended) {", ["sim"]),
     # A different platform only warns (decision 0010). This is the rule before it, from decision 0002: a refusal.
     ("platform_refuses", HELLO_REFUSES, "if (diff & COOP_ID_DIFF_ALL) {", ["sim", "platform"]),
     # A refusal names the platform too, when it differs as well.
     ("refusal_drops_platform", "Host_Refuse(s, peer, diff, nowMs, ev);",
      "Host_Refuse(s, peer, diff & ~COOP_ID_DIFF_PLATFORM, nowMs, ev);", ["sim", "platform_build"]),
-    ("welcome_same_slot", "s->buffer[0] = (uint8_t) (peer + 1);", "s->buffer[0] = 1;", SIM),
+    ("welcome_same_slot", "Host_SendWelcome(s, peer, freeSeats[0], (want == 2) ? freeSeats[1] : 0)",
+     "Host_SendWelcome(s, peer, 1, (want == 2) ? freeSeats[1] : 0)", SIM),
     ("welcome_unreliable", "(uint16_t) (size + WELCOME_HEAD), COOP_NET_RELIABLE);",
      "(uint16_t) (size + WELCOME_HEAD), COOP_NET_UNRELIABLE);", SIM),
     ("welcome_failure_ignored",
      "Host_Refuse(s, peer, 0, nowMs, ev);\n        return;\n    }\n    p->state = PEER_JOINED;",
      "}\n    p->state = PEER_JOINED;", SIM),
-    ("host_not_joined", "p->state = PEER_JOINED;\n", "", SIM),
-    ("joined_event_wrong_peer", "Event_Init(ev, COOP_SESSION_EV_JOINED, peer);",
-     "Event_Init(ev, COOP_SESSION_EV_JOINED, 0);", SIM),
-    ("joined_event_same_slot", "ev->playerIndex = (uint8_t) (peer + 1);", "ev->playerIndex = 1;", SIM),
-    ("joined_event_no_warning", "ev->diff = diff;\n", "", ["sim", "platform"]),
-    ("joined_text_sides_swapped", "CoopIdentity_Describe(diff, &s->local, &p->identity, s->text, sizeof(s->text));",
-     "CoopIdentity_Describe(diff, &p->identity, &s->local, s->text, sizeof(s->text));", ["sim", "platform"]),
+    ("host_not_joined", "p->state = PEER_JOINED;\n    p->seatCount = (uint8_t) want;", "p->seatCount = (uint8_t) want;", SIM),
+    ("joined_event_wrong_peer", "Event_Init(ev, COOP_SESSION_EV_JOINED, peer);\n    ev->playerIndex = freeSeats[0];",
+     "Event_Init(ev, COOP_SESSION_EV_JOINED, 0);\n    ev->playerIndex = freeSeats[0];", SIM),
+    ("joined_event_same_slot", "ev->playerIndex = freeSeats[0];", "ev->playerIndex = 1;", SIM),
+    ("joined_event_no_warning", "ev->seatCount = (uint8_t) want;\n    ev->diff = diff;\n",
+     "ev->seatCount = (uint8_t) want;\n", ["sim", "platform"]),
+    ("joined_text_sides_swapped", "CoopIdentity_Describe(diff, &s->local, &p->identity, s->text, sizeof(s->text));\n    ev->text = s->text;\n}",
+     "CoopIdentity_Describe(diff, &p->identity, &s->local, s->text, sizeof(s->text));\n    ev->text = s->text;\n}", ["sim", "platform"]),
     ("joined_no_text", "sizeof(s->text));\n    ev->text = s->text;\n}\n\n// Time-outs",
      "sizeof(s->text));\n}\n\n// Time-outs", ["sim", "platform"]),
 
@@ -240,10 +251,11 @@ BREAKS = [
     ("left_for_anyone", PEER_JOINED_FLAG, "bool joined = true;", SIM),
     ("left_never", PEER_JOINED_FLAG, "bool joined = false;", SIM),
     ("left_keeps_state", "p->state = PEER_FREE;\n                if (joined) {", "if (joined) {", SIM),
-    ("left_wrong_peer", "Event_Init(ev, COOP_SESSION_EV_LEFT, peer);", "Event_Init(ev, COOP_SESSION_EV_LEFT, 0);", SIM),
+    ("left_wrong_peer", "Event_Init(ev, COOP_SESSION_EV_LEFT, peer);\n    ev->end = end;\n    ev->away = away;",
+     "Event_Init(ev, COOP_SESSION_EV_LEFT, 0);\n    ev->end = end;\n    ev->away = away;", SIM),
     ("left_wrong_end", "Host_Left(s, net.peer, End_FromNet(net.end), ev);",
      "Host_Left(s, net.peer, COOP_SESSION_END_CLOSED, ev);", SIM),
-    ("left_no_text", "ev->text = CoopSession_EndText(ev->end);\n", "", SIM),
+    ("left_no_text", "ev->away = away;\n    ev->text = CoopSession_EndText(ev->end);\n}", "ev->away = away;\n}", SIM),
     ("second_hello_taken", HOST_HELLO_GATE, "if (net.msgId == COOP_MSG_SESSION_HELLO) {", SIM),
     ("any_message_is_hello", HOST_HELLO_GATE, "if (p->state == PEER_WAIT_HELLO) {", SIM),
     ("host_hold_back_off", HOST_GAME_GATE, "if (net.msgId >= COOP_MSG_SESSION_END) {", ["sim", "cvar"]),
@@ -269,18 +281,25 @@ BREAKS = [
     ("welcome_not_read", WELCOME_READ, WELCOME_READ.replace("!Identity", "(Identity").replace("))) {", ")), 0)) {"),
      SIM),
     ("bad_welcome_stays",
-     "s->t->ops->disconnect(s->t, 0);\n            Client_End(s, COOP_SESSION_END_BAD_MESSAGE, ev);\n"
-     "            return;", "Client_End(s, COOP_SESSION_END_BAD_MESSAGE, ev);\n            return;", SIM),
+     "if (net->size < WELCOME_HEAD || (s->spectator ? (net->data[0] != 0 || net->data[9] != 0)\n"
+     "                                                       : (net->data[0] < 1 || net->data[0] > COOP_NET_MAX_PEERS)) ||\n"
+     "            !Identity_ReadAll(host, net->data + WELCOME_HEAD, (uint16_t) (net->size - WELCOME_HEAD))) {\n"
+     "            s->t->ops->disconnect(s->t, 0);\n"
+     "            Client_End(s, COOP_SESSION_END_BAD_MESSAGE, ev);\n"
+     "            return;",
+     "if (net->size < WELCOME_HEAD) {\n"
+     "            Client_End(s, COOP_SESSION_END_BAD_MESSAGE, ev);\n"
+     "            return;", SIM),
     ("client_not_active", "s->client = CLIENT_ACTIVE;\n", "", SIM),
-    ("client_event_same_slot", "ev->playerIndex = net->data[0];", "ev->playerIndex = 1;", SIM),
+    ("client_event_same_slot", "ev->playerIndex = seat0;", "ev->playerIndex = 1;", SIM),
     ("client_not_compared", "ev->diff = CoopIdentity_Compare(host, &s->local);", "ev->diff = 0;",
      ["sim", "platform"]),
     ("client_warning_sides_swapped",
      "CoopIdentity_Describe(ev->diff, host, &s->local, s->text, sizeof(s->text));\n        ev->text = s->text;\n",
      "CoopIdentity_Describe(ev->diff, &s->local, host, s->text, sizeof(s->text));\n        ev->text = s->text;\n",
      ["sim", "platform"]),
-    ("client_warning_no_text", "sizeof(s->text));\n        ev->text = s->text;\n        return;",
-     "sizeof(s->text));\n        return;", ["sim", "platform"]),
+    ("client_warning_no_text", "        CoopIdentity_Describe(ev->diff, host, &s->local, s->text, sizeof(s->text));\n        ev->text = s->text;\n        return;",
+     "        CoopIdentity_Describe(ev->diff, host, &s->local, s->text, sizeof(s->text));\n        return;", ["sim", "platform"]),
     ("refused_client_stays", "// SESSION_REFUSE. We leave at once: the host waits for our goodbye or for the ack.\n"
      "    s->t->ops->disconnect(s->t, 0);\n", "", SIM),
     ("refuse_size_unchecked", REFUSE_READ, REFUSE_READ.replace("net->size < 4 || ", ""), SIM),
@@ -350,8 +369,13 @@ BREAKS = [
     ("host_is_not_fox", "s->roster.character[0] = COOP_CHARACTER_FOX;",
      "s->roster.character[0] = COOP_CHARACTER_FALCO;", SIM),
     ("host_null_unchecked", "if (s != NULL) {\n        s->roster.character[0] = COOP_CHARACTER_FOX;\n"
-     "        CoopLog_Begin(true, 0);\n        Log_Identity(\"hosting a session; this game\", identity);\n    }",
-     "s->roster.character[0] = COOP_CHARACTER_FOX;\n        CoopLog_Begin(true, 0);\n"
+     "        s->selfSeats[0] = 0;\n        s->selfCount = 1;\n"
+     "        s->ready[0] = 1;\n        s->ownReady = 1;\n"
+     "        s->maxPlayers = COOP_SESSION_PLAYERS;\n        CoopLog_Begin(true, 0);\n"
+     "        Log_Identity(\"hosting a session; this game\", identity);\n    }",
+     "s->roster.character[0] = COOP_CHARACTER_FOX;\n        s->selfSeats[0] = 0;\n        s->selfCount = 1;\n"
+     "        s->ready[0] = 1;\n        s->ownReady = 1;\n"
+     "        s->maxPlayers = COOP_SESSION_PLAYERS;\n        CoopLog_Begin(true, 0);\n"
      "        Log_Identity(\"hosting a session; this game\", identity);", SIM),
     ("pick_before_welcome", PICK_GUARD, PICK_GUARD.replace("s->client != CLIENT_ACTIVE || ", ""), SIM),
     ("pick_fox", PICK_GUARD, PICK_GUARD.replace("character <= COOP", "character < COOP"), SIM),
@@ -402,7 +426,8 @@ BREAKS = [
     ("change_no_event", "s->rosterEvent = true;\n", "", SIM),
     ("roster_event_repeats", "s->rosterEvent = false;\n", "", SIM),
     ("owed_not_sent", "Host_SendOwed(s);\n    if (", "if (", SIM),
-    ("owed_any_state", "if (p->state != PEER_JOINED) {\n            continue;\n        }\n", "", SIM),
+    ("owed_any_state", "Peer* p = &s->peers[i];\n\n        if (p->state != PEER_JOINED) {\n            continue;\n        }\n        if (p->refusedPick != 0 &&",
+     "Peer* p = &s->peers[i];\n\n        if (p->refusedPick != 0 &&", SIM),
     ("owed_refusal_repeats", OWED_REFUSAL, OWED_REFUSAL.replace("p->refusedPick = 0;\n", "\n"), SIM),
     ("owed_refusal_lost", OWED_REFUSAL,
      "if (p->refusedPick != 0) {\n            s->t->ops->send(s->t, i, COOP_MSG_SESSION_PICK_REFUSE, "
@@ -416,18 +441,18 @@ BREAKS = [
     ("owed_roster_unreliable", OWED_ROSTER, OWED_ROSTER.replace("COOP_NET_RELIABLE", "COOP_NET_UNRELIABLE"), SIM),
     ("owed_roster_wrong_peer", OWED_ROSTER, OWED_ROSTER.replace("(s->t, i,", "(s->t, 0,"), SIM),
     ("owed_roster_cut", OWED_ROSTER, OWED_ROSTER.replace("sizeof(s->roster.character),", "3,"), SIM),
-    ("left_keeps_character", "s->roster.character[peer + 1] = COOP_CHARACTER_NO_PLAYER;\n", "", SIM),
-    ("left_wrong_slot", "s->roster.character[peer + 1] = COOP_CHARACTER_NO_PLAYER;",
-     "s->roster.character[peer] = COOP_CHARACTER_NO_PLAYER;", SIM),
-    ("left_no_roster", "        Host_RosterChanged(s);\n    }\n    if (s->started) {\n        if (away && s->resume) {",
-     "    }\n    if (s->started) {\n        if (away && s->resume) {", SIM),
-    ("joined_not_in_roster", "s->roster.character[peer + 1] = COOP_CHARACTER_UNPICKED;\n", "", SIM),
-    ("joined_wrong_slot", "s->roster.character[peer + 1] = COOP_CHARACTER_UNPICKED;",
-     "s->roster.character[peer] = COOP_CHARACTER_UNPICKED;", SIM),
-    ("joined_holds_a_wingman", "s->roster.character[peer + 1] = COOP_CHARACTER_UNPICKED;",
-     "s->roster.character[peer + 1] = COOP_CHARACTER_FALCO;", ["sim", "characters"]),
-    ("joined_no_roster", "Host_RosterChanged(s);\n    Event_Init(ev, COOP_SESSION_EV_JOINED, peer);",
-     "Event_Init(ev, COOP_SESSION_EV_JOINED, peer);", SIM),
+    ("left_keeps_character", "    } else {\n        for (i = 0; i < seatCount; i++) {\n            Host_ClearSeat(s, seats[i]);\n        }\n    }\n    if (s->started) {\n        if (away && s->resume) {",
+     "    } else {\n    }\n    if (s->started) {\n        if (away && s->resume) {", SIM),
+    ("left_wrong_slot", "    } else {\n        for (i = 0; i < seatCount; i++) {\n            Host_ClearSeat(s, seats[i]);\n        }\n    }\n    if (s->started) {\n        if (away && s->resume) {",
+     "    } else {\n        for (i = 0; i < seatCount; i++) {\n            Host_ClearSeat(s, (seats[i] == 1) ? 2 : 1);\n        }\n    }\n    if (s->started) {\n        if (away && s->resume) {", SIM),
+    ("left_no_roster", "    Host_ShipClear(s, seat);\n    Host_RoomChanged(s);\n    Host_RosterChanged(s);\n}",
+     "    Host_ShipClear(s, seat);\n    Host_RoomChanged(s);\n}", SIM),
+    ("joined_not_in_roster", "    for (k = 0; k < want; k++) {\n        s->roster.character[freeSeats[k]] = late ? freeChars[k] : COOP_CHARACTER_UNPICKED;\n    }\n", "", SIM),
+    ("joined_wrong_slot", "s->roster.character[freeSeats[k]] = late ? freeChars[k] : COOP_CHARACTER_UNPICKED;",
+     "s->roster.character[freeSeats[0]] = late ? freeChars[k] : COOP_CHARACTER_UNPICKED;", SIM),
+    ("joined_holds_a_wingman", "late ? freeChars[k] : COOP_CHARACTER_UNPICKED;", "COOP_CHARACTER_FALCO;",
+     ["sim", "characters"]),
+    ("joined_no_roster", "Host_RosterChanged(s);\n    if (late) {", "if (late) {", SIM),
     ("connected_keeps_owed", "memset(p, 0, sizeof(*p));\n                p->state = PEER_WAIT_HELLO;",
      "p->state = PEER_WAIT_HELLO;", SIM),
 
@@ -436,42 +461,43 @@ BREAKS = [
     ("host_pick_off", HOST_PICK_GATE, "if (0) {", SIM),
     ("host_pick_event_lost", "if (Host_Pick(s, net.peer, &net, ev)) {\n                        return true;\n"
      "                    }\n", "Host_Pick(s, net.peer, &net, ev);\n", SIM),
-    ("bad_pick_taken_for_a_pick", "if (!Character_Read(net)) {\n        s->t->ops->disconnect(s->t, peer);",
-     "if (0) {\n        s->t->ops->disconnect(s->t, peer);", SIM),
+    ("bad_pick_taken_for_a_pick", "if (net->size != 2 || net->data[1] < COOP_CHARACTER_FOX || net->data[1] >= COOP_CHARACTER_COUNT ||\n        !Host_PeerOwnsSeat(s, peer, net->data[0])) {",
+     "if (0) {", SIM),
     ("bad_pick_stays", BAD_PICK, BAD_PICK.replace("s->t->ops->disconnect(s->t, peer);\n        ", ""), SIM),
     ("bad_pick_keeps_state", BAD_PICK, BAD_PICK.replace("p->state = PEER_FREE;\n        ", ""), SIM),
     ("bad_pick_wrong_end", BAD_PICK, BAD_PICK.replace("COOP_SESSION_END_BAD_MESSAGE", "COOP_SESSION_END_CLOSED"), SIM),
     ("bad_pick_event_lost", BAD_PICK, BAD_PICK.replace("return true;", "return false;"), SIM),
     ("own_pick_refused", OWN_PICK, "", SIM),
     ("own_pick_told", OWN_PICK,
-     "if (s->roster.character[peer + 1] == net->data[0]) {\n        Host_RosterChanged(s);\n"
+     "if (s->roster.character[slot] == character) {\n        Host_RosterChanged(s);\n"
      "        return Host_RosterEvent(s, ev);\n    }\n", SIM),
-    ("taken_not_checked", "if (s->roster.character[i] == net->data[0]) {", "if (0) {",
-     ["sim", "taken", "taken_bad_wifi"]),
+    ("taken_not_checked", "if (s->roster.character[i] == character) {\n            p->refusedPick = character;",
+     "if (0) {\n            p->refusedPick = character;", ["sim", "taken", "taken_bad_wifi"]),
     ("taken_skips_fox", TAKEN_LOOP, TAKEN_LOOP.replace("i = 0", "i = 1"), SIM),
     ("taken_skips_last", TAKEN_LOOP, TAKEN_LOOP.replace("i < COOP_SESSION_PLAYERS", "i < COOP_SESSION_PLAYERS - 1"),
      SIM),
-    ("taken_not_told", "p->refusedPick = net->data[0];\n", "", SIM),
-    ("taken_event_lost", "Event_PickRefused(s, peer, net->data[0], ev);\n            return true;",
-     "Event_PickRefused(s, peer, net->data[0], ev);\n            return false;", SIM),
-    ("taken_ends_client", "p->refusedPick = net->data[0];\n            Event_PickRefused(s, peer, net->data[0], ev);",
+    ("taken_not_told", "p->refusedPick = character;\n", "", SIM),
+    ("taken_event_lost", "Event_PickRefused(s, peer, character, ev);\n            return true;",
+     "Event_PickRefused(s, peer, character, ev);\n            return false;", SIM),
+    ("taken_ends_client", "p->refusedPick = character;\n            Event_PickRefused(s, peer, character, ev);",
      "s->t->ops->disconnect(s->t, peer);\n            p->state = PEER_FREE;\n"
      "            Host_Left(s, peer, COOP_SESSION_END_CLOSED, ev);", SIM),
-    ("taken_pick_goes_through", "Event_PickRefused(s, peer, net->data[0], ev);\n            return true;",
-     "s->roster.character[peer + 1] = net->data[0];\n            Event_PickRefused(s, peer, net->data[0], ev);\n"
+    ("taken_pick_goes_through", "Event_PickRefused(s, peer, character, ev);\n            return true;",
+     "s->roster.character[slot] = character;\n            Event_PickRefused(s, peer, character, ev);\n"
      "            return true;", SIM),
-    ("pick_not_held", "s->roster.character[peer + 1] = net->data[0];\n    Host_RosterChanged(s);",
+    ("pick_not_held", "s->roster.character[slot] = character;\n    Host_RosterChanged(s);",
      "Host_RosterChanged(s);", SIM),
-    ("pick_wrong_slot", "s->roster.character[peer + 1] = net->data[0];\n    Host_RosterChanged(s);",
-     "s->roster.character[peer] = net->data[0];\n    Host_RosterChanged(s);", SIM),
+    ("pick_wrong_slot", "s->roster.character[slot] = character;\n    Host_RosterChanged(s);",
+     "s->roster.character[0] = character;\n    Host_RosterChanged(s);", SIM),
     ("pick_no_roster", PICK_TAKEN, "return false;", SIM),
     ("pick_no_event", PICK_TAKEN, "Host_RosterChanged(s);\n    return false;", SIM),
 
     # Characters: what a client takes from the host.
-    ("client_slot_unset", "s->player = net->data[0];\n", "", SIM),
+    ("client_slot_unset", "s->player = seat0;\n", "", SIM),
     ("roster_trailing_accepted", ROSTER_HEAD, ROSTER_HEAD.replace("size != COOP", "size < COOP"), SIM),
     ("roster_no_fox", ROSTER_HEAD, ROSTER_HEAD.replace("data[0] != COOP_CHARACTER_FOX || ", ""), SIM),
-    ("roster_without_us", ROSTER_HEAD, ROSTER_HEAD.replace(" || data[self] == COOP_CHARACTER_NO_PLAYER", ""), SIM),
+    ("roster_without_us", "if ((selfMask & (1u << i)) && (data[i] == COOP_CHARACTER_NO_PLAYER)) {",
+     "if (0) {", SIM),
     ("roster_second_fox", ROSTER_VALUE, ROSTER_VALUE.replace("data[i] == COOP_CHARACTER_FOX || ", ""), SIM),
     ("roster_no_high_bound", ROSTER_VALUE, ROSTER_VALUE.replace(" || data[i] >= COOP_CHARACTER_COUNT", ""), SIM),
     ("roster_high_off_by_one", ROSTER_VALUE, ROSTER_VALUE.replace("data[i] >= COOP", "data[i] > COOP"), SIM),
@@ -481,7 +507,7 @@ BREAKS = [
     ("roster_unpicked_twice", ROSTER_TWICE, ROSTER_TWICE.replace("data[i] > COOP_CHARACTER_FOX && ", ""), SIM),
     ("roster_twice_from_second", "for (j = 1; j < i; j++) {", "for (j = 2; j < i; j++) {", SIM),
     ("roster_twice_not_next", "for (j = 1; j < i; j++) {", "for (j = 1; j < i - 1; j++) {", SIM),
-    ("roster_not_read", "if (!Roster_Valid(net->data, net->size, s->player)) {", "if (0) {", SIM),
+    ("roster_not_read", "if (!Roster_Valid(net->data, net->size, Client_SelfMask(s), s->spectator)) {", "if (0) {", SIM),
     ("roster_not_kept", "memcpy(s->roster.character, net->data, sizeof(s->roster.character));\n", "", SIM),
     ("roster_wrong_event", "Event_Init(ev, COOP_SESSION_EV_ROSTER, 0);\n}",
      "Event_Init(ev, COOP_SESSION_EV_LEFT, 0);\n}", SIM),
@@ -505,13 +531,15 @@ BREAKS = [
     ("start_any_level", START_LEVEL, START_LEVEL.replace(" || start->level >= COOP_LEVEL_START_LEVELS", ""), SIM),
     ("start_level_off_by_one", START_LEVEL, START_LEVEL.replace("start->level >= COOP", "start->level > COOP"), SIM),
     ("start_level_too_low", START_LEVEL, START_LEVEL.replace("LEVELS)", "LEVELS - 1)"), SIM),
-    ("start_past_the_handshake", START_WAIT,
-     "if (s->roster.character[i + 1] == COOP_CHARACTER_UNPICKED) {", SIM),
-    ("start_past_the_unpicked", START_WAIT, "if (s->peers[i].state == PEER_WAIT_HELLO) {",
+    ("start_past_the_handshake", START_WAIT, START_LOOP, SIM),
+    ("start_past_the_unpicked", START_WAIT,
+     "for (i = 0; i < COOP_NET_MAX_PEERS; i++) {\n        if (s->peers[i].state == PEER_WAIT_HELLO) {\n"
+     "            return false;\n        }\n    }\n    for (i = 1; i < COOP_SESSION_PLAYERS; i++) {\n    }",
      ["sim", "unpicked_holds_start"]),
-    ("start_wrong_slot", START_WAIT, START_WAIT.replace("character[i + 1]", "character[i]"), SIM),
-    ("start_skips_first", START_LOOP, START_LOOP.replace("i = 0", "i = 1"), SIM),
-    ("start_skips_last", START_LOOP, START_LOOP.replace("i < COOP_NET_MAX_PEERS", "i < COOP_NET_MAX_PEERS - 1"), SIM),
+    ("start_wrong_slot", START_WAIT, START_WAIT.replace("s->roster.character[i]", "s->roster.character[i - 1]"), SIM),
+    ("start_skips_first", START_LOOP, START_LOOP.replace("i = 1", "i = 2"), SIM),
+    ("start_skips_last", START_LOOP, START_LOOP.replace("i < COOP_SESSION_PLAYERS", "i < COOP_SESSION_PLAYERS - 1"),
+     SIM),
     ("start_not_kept", "s->level = *start;\n", "", ["sim", "level_start"]),
     ("start_roster_not_taken", "memcpy(s->level.roster, s->roster.character, sizeof(s->level.roster));\n", "", SIM),
     ("start_stays_open", "s->started = true;\n    s->levelEvent = true;", "s->levelEvent = true;", SIM),
@@ -562,7 +590,8 @@ BREAKS = [
     ("level_event_off", "Host_RosterEvent(s, ev) || Host_LevelEvent(s, ev) || Host_Tick(s, nowMs, ev) ||",
      "Host_RosterEvent(s, ev) || Host_Tick(s, nowMs, ev) ||", SIM),
     ("level_event_no_start", "ev->levelStart = &s->level;\n", "", SIM),
-    ("late_client_let_in", "if (s->started) {\n        Host_Refuse(s, peer, COOP_SESSION_REFUSE_STARTED, nowMs, ev);\n"
+    ("late_client_let_in", "if (s->started && !s->lateJoin) {\n"
+     "        Host_Refuse(s, peer, COOP_SESSION_REFUSE_STARTED, nowMs, ev);\n"
      "        return;\n    }\n", "", ["sim", "late_client"]),
     ("late_client_no_reason", "Host_Refuse(s, peer, COOP_SESSION_REFUSE_STARTED, nowMs, ev);",
      "Host_Refuse(s, peer, 0, nowMs, ev);", ["sim", "late_client"]),
@@ -577,10 +606,10 @@ BREAKS = [
     ("client_level_off", LEVEL_GATE, "if (0) {", ["sim", "level_start"]),
     ("client_level_lost", "Client_LevelStart(s, &net, ev);\n                    return true;",
      "Client_LevelStart(s, &net, ev);\n                    break;", SIM),
-    ("client_level_not_read", "if (!s->saveHeld || !LevelStart_Valid(net->data, net->size, s->player) ||",
+    ("client_level_not_read", "if (!s->saveHeld || !LevelStart_Valid(net->data, net->size, Client_SelfMask(s), s->spectator) ||",
      "if (!s->saveHeld ||", SIM),
-    ("client_level_without_save", "if (!s->saveHeld || !LevelStart_Valid(net->data, net->size, s->player) ||",
-     "if (!LevelStart_Valid(net->data, net->size, s->player) ||", SIM),
+    ("client_level_without_save", "if (!s->saveHeld || !LevelStart_Valid(net->data, net->size, Client_SelfMask(s), s->spectator) ||",
+     "if (!LevelStart_Valid(net->data, net->size, Client_SelfMask(s), s->spectator) ||", SIM),
     ("client_level_stays_open", "LevelStart_Read(&s->level, net->data);\n    s->started = true;",
      "LevelStart_Read(&s->level, net->data);", SIM),
     ("client_level_no_values", "LevelStart_Read(&s->level, net->data);\n", "", SIM),
@@ -589,7 +618,7 @@ BREAKS = [
     ("level_any_level", LEVEL_HEAD, LEVEL_HEAD.replace(" || data[0] >= COOP_LEVEL_START_LEVELS", ""), SIM),
     ("level_level_off_by_one", LEVEL_HEAD, LEVEL_HEAD.replace("data[0] >= COOP", "data[0] > COOP"), SIM),
     ("level_level_too_low", LEVEL_HEAD, LEVEL_HEAD.replace("LEVELS ||", "LEVELS - 1 ||"), SIM),
-    ("level_any_roster", LEVEL_HEAD, LEVEL_HEAD.replace(" ||\n        !Roster_Valid(roster, COOP_SESSION_PLAYERS, self)",
+    ("level_any_roster", LEVEL_HEAD,      LEVEL_HEAD.replace(" ||\n        !Roster_Valid(roster, COOP_SESSION_PLAYERS, selfMask, spectator)",
                                                        ""), SIM),
     ("level_wrong_roster_bytes", "const uint8_t* roster = data + LEVEL_START_HEAD;",
      "const uint8_t* roster = data + LEVEL_START_HEAD - 1;", SIM),
@@ -620,23 +649,35 @@ BREAKS = [
      SIM),
     ("names_258_read_trailing", "    return at == size;\n}", "    return at <= size;\n}", SIM),
     ("names_258_never_shared", "        s->peers[i].namesDue = true;\n", "", SIM),
-    ("names_258_new_client_none", "p->namesDue = PlayerNames_Any(&s->names);", "p->namesDue = false;", SIM),
-    ("names_258_new_client_empty_list", "p->namesDue = PlayerNames_Any(&s->names);", "p->namesDue = true;", SIM),
-    ("names_258_left_keeps_name", "            s->names.name[peer + 1][0] = '\\0';\n            Host_PlayerNamesChanged(s);\n",
-     "            Host_PlayerNamesChanged(s);\n", SIM),
-    ("names_258_kick_keeps_name", "            s->names.name[slot][0] = '\\0';\n            Host_PlayerNamesChanged(s);\n",
-     "            Host_PlayerNamesChanged(s);\n", SIM),
-    ("names_258_kick_clears_kept_slot", "    if (away) {\n        s->away[slot].on = true;\n        s->away[slot].since = nowMs;\n    } else {",
-     "    s->names.name[slot][0] = '\\0';\n    if (away) {\n        s->away[slot].on = true;\n        s->away[slot].since = nowMs;\n    } else {", SIM),
-    ("names_258_rejoin_names_stay", "        memcpy(s->names.name[target], s->names.name[slot], sizeof(swap));\n", "", SIM),
+    ("names_258_new_client_none", "p->namesDue = PlayerNames_Any(&s->names); // a new client starts from no names at all (#258)",
+     "p->namesDue = false; // a new client starts from no names at all (#258)", SIM),
+    ("names_258_new_client_empty_list", "p->namesDue = PlayerNames_Any(&s->names); // a new client starts from no names at all (#258)",
+     "p->namesDue = true; // a new client starts from no names at all (#258)", SIM),
+    ("names_258_left_keeps_name", "if (s->names.name[seat][0] != '\\0') { // its name goes with it (#258)\n"
+     "        s->names.name[seat][0] = '\\0';\n        Host_PlayerNamesChanged(s);\n    }",
+     "if (s->names.name[seat][0] != '\\0') { // its name goes with it (#258)\n"
+     "        Host_PlayerNamesChanged(s);\n    }", SIM),
+    ("names_258_kick_keeps_name", "if (s->names.name[seat][0] != '\\0') { // its name goes with it (#258)\n"
+     "        s->names.name[seat][0] = '\\0';\n        Host_PlayerNamesChanged(s);\n    }",
+     "if (s->names.name[seat][0] != '\\0') { // its name goes with it (#258)\n"
+     "        Host_PlayerNamesChanged(s);\n    }", SIM),
+    ("names_258_kick_clears_kept_slot", "    if (away) {\n        for (i = 0; i < seatCount; i++) {\n            int seat = seats[i];\n\n"
+     "            s->away[seat].on = true;\n            s->away[seat].since = nowMs;",
+     "    if (away) {\n        s->names.name[seats[0]][0] = '\\0';\n        for (i = 0; i < seatCount; i++) {\n            int seat = seats[i];\n\n"
+     "            s->away[seat].on = true;\n            s->away[seat].since = nowMs;", SIM),
+    ("names_258_rejoin_names_stay", "    Host_PlayerNamesChanged(s); // the new connection starts from no names at all (#258)\n",
+     "    memset(&s->names, 0, sizeof(s->names));\n    Host_PlayerNamesChanged(s); // the new connection starts from no names at all (#258)\n", SIM),
     ("names_258_rejoin_not_owed", "    Host_PlayerNamesChanged(s); // the new connection starts from no names at all (#258)\n", "", SIM),
-    ("names_258_host_any_slot", "PlayerNames_Read(net->data, net->size, peer + 1, 1, &got)",
-     "PlayerNames_Read(net->data, net->size, net->size > 1 ? net->data[1] : 0, 1, &got)", SIM),
-    ("names_258_client_never_sends", "if (s->client != CLIENT_ACTIVE || strcmp(s->ownName, s->sentName) == 0) {",
-     "if (1) {", SIM),
-    ("names_258_client_before_welcome", "if (s->client != CLIENT_ACTIVE || strcmp(s->ownName, s->sentName) == 0) {",
-     "if (strcmp(s->ownName, s->sentName) == 0) {", SIM),
-    ("names_258_client_resends", "        snprintf(s->sentName, sizeof(s->sentName), \"%s\", s->ownName);\n", "", SIM),
+    ("names_258_host_any_slot", "PlayerNames_Read(net->data, net->size, net->data[1], 1, &got)",
+     "PlayerNames_Read(net->data, net->size, 0, 1, &got)", SIM),
+    ("names_258_client_never_sends", "static void Client_SendPlayerName(CoopSession* s) {\n"
+     "    CoopSessionNames own;\n    uint16_t size;\n    int local;\n\n"
+     "    for (local = 0; local < (int) s->selfCount; local++) {",
+     "static void Client_SendPlayerName(CoopSession* s) {\n"
+     "    CoopSessionNames own;\n    uint16_t size;\n    int local;\n\n"
+     "    for (local = 0; local < 0; local++) {", SIM),
+    ("names_258_client_resends",
+     "        snprintf(s->sentName[local], sizeof(s->sentName[local]), \"%s\", s->ownName[local]);\n", "", SIM),
     ("names_258_client_keeps_old_list", "    s->names = got;\n", "", SIM),
     # ---- The session survives: the session id, a player who comes back, the recovery (session.h, "Recovery") ----
     ("welcome_no_id", "s->buffer[1 + i] = (uint8_t) (s->id >> (8 * i));", "s->buffer[1 + i] = 0;", SIM),
@@ -654,17 +695,20 @@ BREAKS = [
     ("rejoin_before_level", REJOIN_ID, "} else if (s->id == 0 || SessionId_Read(net->data) != s->id) {", SIM),
     ("rejoin_without_id", REJOIN_ID, "} else if (!s->started || SessionId_Read(net->data) != s->id) {", SIM),
     ("rejoin_identity_unchecked", "} else if (!Host_IdentityFits(s, peer, nowMs, ev, &q.diff)) {", "} else if (0) {", SIM),
-    ("rejoin_nobody_refused", "if (slot == 0 || !s->away[slot].on) {", "if (0) {", SIM),
-    ("rejoin_stale_kept", "s->t->ops->disconnect(s->t, slot - 1);\n            s->peers[slot - 1].state = PEER_FREE;",
-     "s->peers[slot - 1].state = PEER_FREE;", SIM),
-    ("rejoin_stale_still_peer", "s->t->ops->disconnect(s->t, slot - 1);\n            s->peers[slot - 1].state = PEER_FREE;",
-     "s->t->ops->disconnect(s->t, slot - 1);", SIM),
+    ("rejoin_nobody_refused", "if ((seats[0] == 0) || (seatCount == 2 && ((seats[1] == 0) || (seats[1] == seats[0])))) {",
+     "if (0) {", SIM),
+    ("rejoin_stale_kept", "s->t->ops->disconnect(s->t, oldPeer);\n            s->peers[oldPeer].state = PEER_FREE;",
+     "s->peers[oldPeer].state = PEER_FREE;", SIM),
+    ("rejoin_stale_still_peer", "s->t->ops->disconnect(s->t, oldPeer);\n            s->peers[oldPeer].state = PEER_FREE;",
+     "s->t->ops->disconnect(s->t, oldPeer);", SIM),
     ("rejoin_stale_unsaid", "Host_OweEvent(s, &left);\n            if (!s->resume) {",
      "if (!s->resume) {", SIM),
-    ("rejoin_slot_not_moved", "s->roster.character[target] = character;\n        s->roster.character[slot] = other;",
-     "s->roster.character[target] = character;", SIM),
-    ("rejoin_away_not_moved", "s->away[slot] = kept;\n", "", SIM),
-    ("rejoin_away_stays", "s->away[target].on = false;\n", "", SIM),
+    ("rejoin_slot_not_moved", "seats[0] = (uint8_t) Host_AwaySeatOf(s, net->data[8]);",
+     "seats[0] = (uint8_t) Host_AwaySeatOf(s, character2);", SIM),
+    ("rejoin_away_not_moved", "    for (i = 0; i < seatCount; i++) {\n        s->away[seats[i]].on = false;\n    }",
+     "    for (i = 0; i < 1; i++) {\n        s->away[seats[i]].on = false;\n    }", SIM),
+    ("rejoin_away_stays", "    for (i = 0; i < seatCount; i++) {\n        s->away[seats[i]].on = false;\n    }",
+     "    for (i = 0; i < seatCount; i++) {\n    }", SIM),
     ("rejoin_not_joined", "s->peers[peer].state = PEER_JOINED;\n", "", SIM),
     ("rejoin_event_not_flagged", "ev->rejoined = true;\n", "", SIM),
     ("rejoin_gate_any_state", "if (p->state == PEER_WAIT_HELLO && net.msgId == COOP_MSG_SESSION_REJOIN) {",
@@ -675,29 +719,43 @@ BREAKS = [
     ("away_before_level", AWAY, AWAY.replace("s->started && ", ""), SIM),
     ("away_without_id", AWAY, AWAY.replace(" && s->id != 0", ""), SIM),
     ("away_on_goodbye", AWAY, AWAY.replace("end == COOP_SESSION_END_TIMEOUT && ", ""), SIM),
-    ("away_since_unset", "s->away[peer + 1].since = s->nowMs;\n", "", SIM),
+    ("away_since_unset", "s->away[seat].since = s->nowMs;\n", "", SIM),
     ("away_flag_lost", "ev->away = away;\n", "", SIM),
     ("away_wait_off_by_one", AWAY_OVER, AWAY_OVER.replace(">=", ">"), SIM),
     ("away_wait_clock_wrap", AWAY_OVER,
      "if (s->away[i].on && nowMs >= s->away[i].since + Session_RejoinMs(s)) {", SIM),
     ("away_wait_forever", AWAY_OVER, "if (0) {", SIM),
-    ("away_over_keeps_character", "s->away[i].on = false;\n            s->roster.character[i] = COOP_CHARACTER_NO_PLAYER;",
-     "s->away[i].on = false;", SIM),
+    ("away_over_keeps_character", "                s->away[seats[k]].on = false;\n                Host_ClearSeat(s, seats[k]);\n"
+     "            }\n        }\n        if (Host_JoinedCount(s) > 0 || Host_AnyAway(s)) {\n"
+     "            Host_RecoverBegin(s, COOP_RECOVER_GONE",
+     "                s->away[seats[k]].on = false;\n"
+     "            }\n        }\n        if (Host_JoinedCount(s) > 0 || Host_AnyAway(s)) {\n"
+     "            Host_RecoverBegin(s, COOP_RECOVER_GONE", SIM),
     ("away_over_still_recovering", "s->recovering = Host_JoinedCount(s) > 0 || Host_AnyAway(s);", "s->recovering = true;", SIM),
-    ("away_over_wrong_peer", "            Event_Init(ev, COOP_SESSION_EV_LEFT, i - 1);", "            Event_Init(ev, COOP_SESSION_EV_LEFT, i);",
-     SIM),
-    ("away_handshake_not_waited", "if (s->peers[i].state == PEER_WAIT_HELLO) {\n            return false;",
-     "if (0) {\n            return false;", SIM),
+    ("away_over_wrong_peer", "            Host_RecoverBegin(s, COOP_RECOVER_GONE, (uint8_t) i);\n        }\n"
+     "        Event_Init(ev, COOP_SESSION_EV_LEFT, (s->away[i].peer >= 0) ? s->away[i].peer : (i - 1));\n"
+     "        ev->end",
+     "            Host_RecoverBegin(s, COOP_RECOVER_GONE, (uint8_t) i);\n        }\n"
+     "        Event_Init(ev, COOP_SESSION_EV_LEFT, i);\n        ev->end", SIM),
+    ("away_handshake_not_waited", "    if (!s->recovering) {\n        return false;\n    }\n"
+     "    for (i = 0; i < COOP_NET_MAX_PEERS; i++) {\n        if (s->peers[i].state == PEER_WAIT_HELLO) {\n"
+     "            return false;\n        }\n    }",
+     "    if (!s->recovering) {\n        return false;\n    }\n"
+     "    for (i = 0; i < COOP_NET_MAX_PEERS; i++) {\n        if (0) {\n            return false;\n        }\n    }", SIM),
     ("recover_alone", "        } else if (Host_JoinedCount(s) > 0 || Host_AnyAway(s)) {", "        } else if (1) {", SIM),
     ("recover_never_on_left", "        } else if (Host_JoinedCount(s) > 0 || Host_AnyAway(s)) {", "        } else if (0) {", SIM),
-    ("recover_reason_always_left", "Host_RecoverBegin(s, away ? COOP_RECOVER_LOST : COOP_RECOVER_LEFT, (uint8_t) (peer + 1));",
-     "Host_RecoverBegin(s, COOP_RECOVER_LEFT, (uint8_t) (peer + 1));", SIM),
-    ("recover_wrong_player", "Host_RecoverBegin(s, away ? COOP_RECOVER_LOST : COOP_RECOVER_LEFT, (uint8_t) (peer + 1));",
-     "Host_RecoverBegin(s, away ? COOP_RECOVER_LOST : COOP_RECOVER_LEFT, (uint8_t) peer);", SIM),
+    ("recover_reason_always_left", "        } else if (Host_JoinedCount(s) > 0 || Host_AnyAway(s)) {\n"
+     "            Host_RecoverBegin(s, away ? COOP_RECOVER_LOST : COOP_RECOVER_LEFT, seats[0]);",
+     "        } else if (Host_JoinedCount(s) > 0 || Host_AnyAway(s)) {\n"
+     "            Host_RecoverBegin(s, COOP_RECOVER_LEFT, seats[0]);", SIM),
+    ("recover_wrong_player", "        } else if (Host_JoinedCount(s) > 0 || Host_AnyAway(s)) {\n"
+     "            Host_RecoverBegin(s, away ? COOP_RECOVER_LOST : COOP_RECOVER_LEFT, seats[0]);",
+     "        } else if (Host_JoinedCount(s) > 0 || Host_AnyAway(s)) {\n"
+     "            Host_RecoverBegin(s, away ? COOP_RECOVER_LOST : COOP_RECOVER_LEFT, (uint8_t) peer);", SIM),
     ("recover_nobody_told", "s->peers[i].recoverDue = s->peers[i].state == PEER_JOINED;",
      "s->peers[i].recoverDue = false;", SIM),
-    ("recover_owner_not_told", "    Host_OweEvent(s, &q);\n}\n\n// A client that joined is gone.", "}\n\n// A client that joined is gone.",
-     SIM),
+    ("recover_owner_not_told", "    Host_OweEvent(s, &q);\n}\n\n// A player slot is free for good:",
+     "}\n\n// A player slot is free for good:", SIM),
     ("recover_flag_unset", "    s->recovering = true;\n    s->recoverReason = reason;", "    s->recoverReason = reason;", SIM),
     ("recover_sent_twice", "COOP_NET_RELIABLE)) {\n                p->recoverDue = false;", "COOP_NET_RELIABLE)) {", SIM),
     ("recover_unreliable", "COOP_MSG_SESSION_RECOVER, recover, sizeof(recover), COOP_NET_RELIABLE)",
@@ -721,15 +779,22 @@ BREAKS = [
      SIM),
     ("kick_alone_without_id", "(s->id == 0 && Host_JoinedCount(s) < 2 && !Host_AnyAway(s))) {", "(0)) {", SIM),
     ("kick_before_level", "if (!s->isHost || !s->started || peer < 0 ||", "if (!s->isHost || peer < 0 ||", SIM),
-    ("kick_no_goodbye", "slot = peer + 1;\n    s->t->ops->disconnect(s->t, peer);", "slot = peer + 1;", SIM),
-    ("kick_still_peer", "s->t->ops->disconnect(s->t, peer);\n    s->peers[peer].state = PEER_FREE;\n    if (away) {",
+    ("kick_no_goodbye", "    seats[1] = (seatCount > 1) ? p->seats[1] : 0;\n    s->t->ops->disconnect(s->t, peer);",
+     "    seats[1] = (seatCount > 1) ? p->seats[1] : 0;", SIM),
+    ("kick_still_peer", "s->t->ops->disconnect(s->t, peer);\n    p->state = PEER_FREE;\n    if (away) {",
      "s->t->ops->disconnect(s->t, peer);\n    if (away) {", SIM),
     ("kick_never_away", "    away = s->id != 0;", "    away = false;", SIM),
-    ("kick_since_unset", "    if (away) {\n        s->away[slot].on = true;\n        s->away[slot].since = nowMs;",
-     "    if (away) {\n        s->away[slot].on = true;", SIM),
-    ("kick_keeps_character", "s->roster.character[slot] = COOP_CHARACTER_NO_PLAYER;\n", "", SIM),
+    ("kick_since_unset", "    if (away) {\n        for (i = 0; i < seatCount; i++) {\n            int seat = seats[i];\n\n"
+     "            s->away[seat].on = true;\n            s->away[seat].since = nowMs;",
+     "    if (away) {\n        for (i = 0; i < seatCount; i++) {\n            int seat = seats[i];\n\n"
+     "            s->away[seat].on = true;", SIM),
+    ("kick_keeps_character", "    } else {\n        for (i = 0; i < seatCount; i++) {\n            Host_ClearSeat(s, seats[i]);\n"
+     "        }\n    }\n    left.away = away;",
+     "    } else {\n    }\n    left.away = away;", SIM),
     ("kick_unsaid", "left.away = away;\n    Host_OweEvent(s, &left);", "left.away = away;", SIM),
-    ("kick_no_recovery", "Host_RecoverBegin(s, away ? COOP_RECOVER_LOST : COOP_RECOVER_LEFT, (uint8_t) slot);\n", "", SIM),
+    ("kick_no_recovery", "    if (!(away && s->resume)) { // a session that resumes waits for the player instead (Host_Left)\n"
+     "        Host_RecoverBegin(s, away ? COOP_RECOVER_LOST : COOP_RECOVER_LEFT, seats[0]);\n    }",
+     "    if (!(away && s->resume)) { // a session that resumes waits for the player instead (Host_Left)\n    }", SIM),
     ("recover_call_before_level", RECOVER_CALL, RECOVER_CALL.replace("!(s->started || s->rejoin) || ", ""), SIM),
     ("recover_call_rejoined_out", RECOVER_CALL, RECOVER_CALL.replace("(s->started || s->rejoin)", "s->started"), SIM),
     ("recover_call_reason_0", RECOVER_CALL, RECOVER_CALL.replace("reason < COOP_RECOVER_LOST || ", ""), SIM),
@@ -815,16 +880,499 @@ BREAKS = [
      "return s->client == CLIENT_CONNECTING;", SIM),
     ("recover_coming_back_after_its_end", "return s->client == CLIENT_CONNECTING || s->client == CLIENT_WAIT_ANSWER;",
      "return s->client != CLIENT_ACTIVE;", SIM),
-    ("resume_gone_keeps_roster", "        s->away[i].on = false;\n        s->roster.character[i] = COOP_CHARACTER_NO_PLAYER;\n        Host_RosterChanged(s);\n        if (Host_JoinedCount(s) > 0 || Host_AnyAway(s)) {\n            Host_RecoverBegin(s, COOP_RECOVER_GONE",
-     "        s->away[i].on = false;\n        Host_RosterChanged(s);\n        if (Host_JoinedCount(s) > 0 || Host_AnyAway(s)) {\n            Host_RecoverBegin(s, COOP_RECOVER_GONE", SIM),
-    ("resume_gone_wrong_peer", "        Event_Init(ev, COOP_SESSION_EV_LEFT, i - 1);\n        ev->end", "        Event_Init(ev, COOP_SESSION_EV_LEFT, i);\n        ev->end", SIM),
-    ("resume_other_slot_resumes", "q.resume = s->resume && !s->recovering && (slot == target);", "q.resume = s->resume && !s->recovering;", SIM),
-    ("resume_other_slot_no_recover", "    if (s->resume && !s->recovering && !q.resume) {", "    if (false) {", SIM),
-    ("resume_old_connection_recovers", "            if (!s->resume) {\n                Host_RecoverBegin(s, COOP_RECOVER_LOST, (uint8_t) slot);\n            }",
-     "            Host_RecoverBegin(s, COOP_RECOVER_LOST, (uint8_t) slot);", SIM),
+    ("resume_gone_keeps_roster", "                s->away[seats[k]].on = false;\n                Host_ClearSeat(s, seats[k]);\n"
+     "            }\n        }\n        if (Host_JoinedCount(s) > 0 || Host_AnyAway(s)) {\n"
+     "            Host_RecoverBegin(s, COOP_RECOVER_GONE",
+     "                s->away[seats[k]].on = false;\n                Host_AvatarClear(s, seats[k]);\n                Host_ShipClear(s, seats[k]);\n"
+     "            }\n        }\n        if (Host_JoinedCount(s) > 0 || Host_AnyAway(s)) {\n"
+     "            Host_RecoverBegin(s, COOP_RECOVER_GONE", SIM),
+    ("resume_gone_wrong_peer", "            Host_RecoverBegin(s, COOP_RECOVER_GONE, (uint8_t) i);\n        }\n"
+     "        Event_Init(ev, COOP_SESSION_EV_LEFT, (s->away[i].peer >= 0) ? s->away[i].peer : (i - 1));\n"
+     "        ev->end",
+     "            Host_RecoverBegin(s, COOP_RECOVER_GONE, (uint8_t) i);\n        }\n"
+     "        Event_Init(ev, COOP_SESSION_EV_LEFT, i);\n        ev->end", SIM),
+    ("resume_during_recovery_resumes", "q.resume = s->resume && !s->recovering;", "q.resume = s->resume;", SIM),
+    ("resume_old_connection_recovers", "            if (!s->resume) {\n                Host_RecoverBegin(s, COOP_RECOVER_LOST, oldSeats[0]);\n            }",
+     "            Host_RecoverBegin(s, COOP_RECOVER_LOST, oldSeats[0]);", SIM),
     ("resume_not_away", "&& s->away[player].on;", "&& false;", SIM),
     ("resume_flag_stale", "            ev->resume = q->resume;\n", "            ev->resume = true;\n", SIM),
     ("recover_gone_text", "\"Player %d did not come back. Starting the level again together.\"", "\"The games parted. Starting the level again together.\"", SIM),
+
+    # Follow-up item 9: ready check and room state (protocol version 19).
+    ("room_host_ready_init", """        s->selfSeats[0] = 0;
+        s->selfCount = 1;
+        s->ready[0] = 1;
+        s->ownReady = 1;
+""", """        s->selfSeats[0] = 0;
+        s->selfCount = 1;
+        s->ready[0] = 0;
+        s->ownReady = 1;
+""", SIM),
+    ("room_host_ready_cleared", """    if (s->isHost) {
+        s->ready[0] = 1;
+        return true;
+    }
+""", """    if (s->isHost) {
+        s->ready[0] = 0;
+        return true;
+    }
+""", SIM),
+    ("room_ready_after_start", """    if (s->started) {
+        return false;
+    }
+    s->ownReady = ready ? 1u : 0u;
+""", """    s->ownReady = ready ? 1u : 0u;
+""", SIM),
+    ("room_ready_not_bounded", """    if ((s == NULL) || (player < 0) || (player >= COOP_SESSION_PLAYERS)) {
+        return false;
+    }
+    return s->ready[player] != 0;
+""", """    if (s == NULL) {
+        return false;
+    }
+    return s->ready[player] != 0;
+""", SIM),
+    ("room_ready_pair_first_only", """        for (local = 0; local < (int) s->selfCount; local++) {
+            int seat = CoopSession_SelfSeat(s, local);
+
+            if (seat >= 0) {
+                s->ready[seat] = s->ownReady;
+            }
+        }
+""", """        for (local = 0; local < 1; local++) {
+            int seat = CoopSession_SelfSeat(s, local);
+
+            if (seat >= 0) {
+                s->ready[seat] = s->ownReady;
+            }
+        }
+""", SIM),
+    ("room_ready_check_on_client", """bool CoopSession_SetReadyCheck(CoopSession* s, bool on) {
+    if ((s == NULL) || !s->isHost) {
+        return false;
+    }
+""", """bool CoopSession_SetReadyCheck(CoopSession* s, bool on) {
+    if (s == NULL) {
+        return false;
+    }
+""", SIM),
+    ("room_ready_check_not_shared", """    if (s->readyCheck != on) {
+        s->readyCheck = on;
+        Host_RoomChanged(s);
+    }
+""", """    if (s->readyCheck != on) {
+        s->readyCheck = on;
+    }
+""", SIM),
+    ("room_ready_check_always_false", """bool CoopSession_ReadyCheck(const CoopSession* s) {
+    return (s != NULL) && s->readyCheck;
+}
+""", """bool CoopSession_ReadyCheck(const CoopSession* s) {
+    return false;
+}
+""", SIM),
+    ("room_ready_size_loose", """    if (net->size != COOP_SESSION_PLAYERS) {
+        goto bad;
+    }
+    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        if (net->data[i] > 1) {
+""", """    if (net->size < COOP_SESSION_PLAYERS) {
+        goto bad;
+    }
+    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        if (net->data[i] > 1) {
+""", SIM),
+    ("room_ready_any_value", """    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        if (net->data[i] > 1) {
+            goto bad;
+        }
+""", """    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        if (0) {
+            goto bad;
+        }
+""", SIM),
+    ("room_ready_pair_mismatch", """            if ((value >= 0) && (value != net->data[i])) {
+                goto bad;
+            }
+""", """            if (0) {
+                goto bad;
+            }
+""", SIM),
+    ("room_ready_unowned_flag", """        } else if (net->data[i] != 0) {
+            goto bad;
+        }
+""", """        } else if (0) {
+            goto bad;
+        }
+""", SIM),
+    ("room_ready_flag_not_kept", """        if (s->ready[seat] != (uint8_t) value) {
+            s->ready[seat] = (uint8_t) value;
+            changed = true;
+        }
+""", """        if (s->ready[seat] != (uint8_t) value) {
+            changed = true;
+        }
+""", SIM),
+    ("room_ready_change_not_shared", """    if (changed) {
+        Host_RoomChanged(s);
+    }
+    return false;
+bad:
+""", """    if (changed) {
+    }
+    return false;
+bad:
+""", SIM),
+    ("room_bad_ready_kept", """bad:
+    s->t->ops->disconnect(s->t, peer);
+    s->peers[peer].state = PEER_FREE;
+    Host_Left(s, peer, COOP_SESSION_END_BAD_MESSAGE, ev);
+    return true;
+}
+""", """bad:
+    return false;
+}
+""", SIM),
+    ("room_never_sent", """        if (p->readyDue) {
+            int k;
+""", """        if (0) {
+            int k;
+""", SIM),
+    ("room_wanted_ignores_partner", """            for (k = 1; k < COOP_SESSION_PLAYERS; k++) {
+                if (s->ready[k] || (CoopSession_Partner(s, k) >= 0)) {
+                    wanted = true;
+                }
+            }
+""", """            for (k = 1; k < COOP_SESSION_PLAYERS; k++) {
+                if (s->ready[k]) {
+                    wanted = true;
+                }
+            }
+""", SIM),
+    ("room_wanted_ignores_check", """            bool wanted = s->readyCheck;
+""", """            bool wanted = false;
+""", SIM),
+    ("room_clear_not_sent", """            needed = wanted || p->roomShared;
+""", """            needed = wanted;
+""", SIM),
+    ("room_ready_byte_lost", """                    s->buffer[k] = s->ready[k] ? 1u : 0u;
+""", """                    s->buffer[k] = 0;
+""", SIM),
+    ("room_partner_byte_lost", """                    s->buffer[COOP_SESSION_PLAYERS + k] = (partner >= 0) ? (uint8_t) partner : 0xFFu;
+""", """                    s->buffer[COOP_SESSION_PLAYERS + k] = 0xFFu;
+""", SIM),
+    ("room_flags_byte_lost", """                s->buffer[COOP_SESSION_PLAYERS * 2] = s->readyCheck ? 1u : 0u;
+""", """                s->buffer[COOP_SESSION_PLAYERS * 2] = 0;
+""", SIM),
+    ("room_sent_forever", """                if (s->t->ops->send(s->t, i, COOP_MSG_SESSION_READY, s->buffer, COOP_SESSION_PLAYERS * 2 + 1,
+                                    COOP_NET_RELIABLE)) {
+                    p->readyDue = false;
+                    p->roomShared = wanted;
+                }
+""", """                if (s->t->ops->send(s->t, i, COOP_MSG_SESSION_READY, s->buffer, COOP_SESSION_PLAYERS * 2 + 1,
+                                    COOP_NET_RELIABLE)) {
+                    p->roomShared = wanted;
+                }
+""", SIM),
+    ("room_ready_sent_never_marked", """                if (s->t->ops->send(s->t, i, COOP_MSG_SESSION_READY, s->buffer, COOP_SESSION_PLAYERS * 2 + 1,
+                                    COOP_NET_RELIABLE)) {
+                    p->readyDue = false;
+                    p->roomShared = wanted;
+                }
+""", """                if (s->t->ops->send(s->t, i, COOP_MSG_SESSION_READY, s->buffer, COOP_SESSION_PLAYERS * 2 + 1,
+                                    COOP_NET_RELIABLE)) {
+                    p->readyDue = false;
+                    p->roomShared = false;
+                }
+""", SIM),
+    ("room_unreliable", """COOP_MSG_SESSION_READY, s->buffer, COOP_SESSION_PLAYERS * 2 + 1,
+                                    COOP_NET_RELIABLE)""", """COOP_MSG_SESSION_READY, s->buffer, COOP_SESSION_PLAYERS * 2 + 1,
+                                    COOP_NET_UNRELIABLE)""", SIM),
+
+    # Follow-up item 9: room state on a client (protocol version 19).
+    ("client_room_any_state", """                if (s->client == CLIENT_ACTIVE && net.msgId == COOP_MSG_SESSION_READY) {
+""", """                if (net.msgId == COOP_MSG_SESSION_READY) {
+""", SIM),
+    ("client_room_off", """                if (s->client == CLIENT_ACTIVE && net.msgId == COOP_MSG_SESSION_READY) {
+""", """                if (0) {
+""", SIM),
+    ("client_room_lost", """                if (s->client == CLIENT_ACTIVE && net.msgId == COOP_MSG_SESSION_READY) {
+                    if (Client_SessionRoom(s, &net, ev)) {
+                        return true;
+                    }
+                    break;
+                }
+""", """                if (s->client == CLIENT_ACTIVE && net.msgId == COOP_MSG_SESSION_READY) {
+                    if (Client_SessionRoom(s, &net, ev)) {
+                        break;
+                    }
+                    break;
+                }
+""", SIM),
+    ("client_room_size_loose", """    if ((net->size != COOP_SESSION_PLAYERS * 2 + 1) || (net->data[COOP_SESSION_PLAYERS * 2] > 1) ||
+        (net->data[0] != 1)) {
+""", """    if ((net->size < COOP_SESSION_PLAYERS * 2 + 1) || (net->data[COOP_SESSION_PLAYERS * 2] > 1) ||
+        (net->data[0] != 1)) {
+""", SIM),
+    ("client_room_flags_unchecked", """    if ((net->size != COOP_SESSION_PLAYERS * 2 + 1) || (net->data[COOP_SESSION_PLAYERS * 2] > 1) ||
+        (net->data[0] != 1)) {
+""", """    if ((net->size != COOP_SESSION_PLAYERS * 2 + 1) || (net->data[0] != 1)) {
+""", SIM),
+    ("client_room_host_not_ready", """    if ((net->size != COOP_SESSION_PLAYERS * 2 + 1) || (net->data[COOP_SESSION_PLAYERS * 2] > 1) ||
+        (net->data[0] != 1)) {
+""", """    if ((net->size != COOP_SESSION_PLAYERS * 2 + 1) || (net->data[COOP_SESSION_PLAYERS * 2] > 1)) {
+""", SIM),
+    ("client_room_ready_any_value", """        if ((net->data[i] > 1) ||
+            ((partner != 0xFF) &&
+             ((partner == 0) || (partner >= COOP_SESSION_PLAYERS) || (partner == i) ||
+              (net->data[COOP_SESSION_PLAYERS + partner] != i)))) {
+""", """        if ((partner != 0xFF) &&
+            ((partner == 0) || (partner >= COOP_SESSION_PLAYERS) || (partner == i) ||
+             (net->data[COOP_SESSION_PLAYERS + partner] != i))) {
+""", SIM),
+    ("client_room_partner_any", """        if ((net->data[i] > 1) ||
+            ((partner != 0xFF) &&
+             ((partner == 0) || (partner >= COOP_SESSION_PLAYERS) || (partner == i) ||
+              (net->data[COOP_SESSION_PLAYERS + partner] != i)))) {
+""", """        if (net->data[i] > 1) {
+""", SIM),
+    ("client_room_partner_host_zero", """        if ((net->data[i] > 1) ||
+            ((partner != 0xFF) &&
+             ((partner == 0) || (partner >= COOP_SESSION_PLAYERS) || (partner == i) ||
+              (net->data[COOP_SESSION_PLAYERS + partner] != i)))) {
+""", """        if ((net->data[i] > 1) ||
+            ((partner != 0xFF) &&
+             ((partner >= COOP_SESSION_PLAYERS) || (partner == i) ||
+              (net->data[COOP_SESSION_PLAYERS + partner] != i)))) {
+""", SIM),
+    ("client_room_partner_not_symmetric", """        if ((net->data[i] > 1) ||
+            ((partner != 0xFF) &&
+             ((partner == 0) || (partner >= COOP_SESSION_PLAYERS) || (partner == i) ||
+              (net->data[COOP_SESSION_PLAYERS + partner] != i)))) {
+""", """        if ((net->data[i] > 1) ||
+            ((partner != 0xFF) &&
+             ((partner == 0) || (partner >= COOP_SESSION_PLAYERS) || (partner == i)))) {
+""", SIM),
+    ("client_room_ready_not_kept", """        s->ready[i] = net->data[i];
+        s->partner[i] = (net->data[COOP_SESSION_PLAYERS + i] == 0xFF) ? -1
+""", """        s->partner[i] = (net->data[COOP_SESSION_PLAYERS + i] == 0xFF) ? -1
+""", SIM),
+    ("client_room_partner_not_kept", """        s->partner[i] = (net->data[COOP_SESSION_PLAYERS + i] == 0xFF) ? -1
+                                                                       : (int8_t) net->data[COOP_SESSION_PLAYERS + i];
+""", """        s->partner[i] = -1;
+""", SIM),
+    ("client_room_flags_not_kept", """    s->readyCheck = net->data[COOP_SESSION_PLAYERS * 2] != 0;
+""", """    s->readyCheck = false;
+""", SIM),
+    ("client_room_resends", """    if (s->t->ops->send(s->t, 0, COOP_MSG_SESSION_READY, s->buffer, COOP_SESSION_PLAYERS, COOP_NET_RELIABLE)) {
+        s->sentReady = s->ownReady;
+    }
+""", """    if (s->t->ops->send(s->t, 0, COOP_MSG_SESSION_READY, s->buffer, COOP_SESSION_PLAYERS, COOP_NET_RELIABLE)) {
+    }
+""", SIM),
+    ("client_room_counts_failed", """    if (s->t->ops->send(s->t, 0, COOP_MSG_SESSION_READY, s->buffer, COOP_SESSION_PLAYERS, COOP_NET_RELIABLE)) {
+        s->sentReady = s->ownReady;
+    }
+""", """    s->t->ops->send(s->t, 0, COOP_MSG_SESSION_READY, s->buffer, COOP_SESSION_PLAYERS, COOP_NET_RELIABLE);
+    s->sentReady = s->ownReady;
+""", SIM),
+    ("client_room_unreliable", """COOP_MSG_SESSION_READY, s->buffer, COOP_SESSION_PLAYERS, COOP_NET_RELIABLE)""", """COOP_MSG_SESSION_READY, s->buffer, COOP_SESSION_PLAYERS, COOP_NET_UNRELIABLE)""", SIM),
+    ("client_room_first_seat_only", """    memset(s->buffer, 0, COOP_SESSION_PLAYERS);
+    for (local = 0; local < (int) s->selfCount; local++) {
+""", """    memset(s->buffer, 0, COOP_SESSION_PLAYERS);
+    for (local = 0; local < 1; local++) {
+""", SIM),
+    ("welcome_pair_partner_missing", """        if (gotPair) {
+            s->partner[seat0] = (int8_t) seat1;
+            s->partner[seat1] = (int8_t) seat0;
+        }
+""", """        if (gotPair) {
+            s->partner[seat0] = (int8_t) seat1;
+        }
+""", SIM),
+    ("welcome_ready_not_set", """            s->ready[seat] = s->ownReady;
+            s->ships.scheme[seat] = s->ownShip[i];
+""", """            s->ready[seat] = 0;
+            s->ships.scheme[seat] = s->ownShip[i];
+""", SIM),
+    ("welcome_ready_not_resent", """        s->sentReady = 0;
+""", """        s->sentReady = s->ownReady;
+""", SIM),
+    ("host_partner_any_peer", """        if ((p->state == PEER_JOINED) && (p->seatCount == 2)) {
+""", """        if (p->state == PEER_JOINED) {
+""", SIM),
+    ("away_partner_missing", """        if (s->away[k].on && (s->away[k].seatCount == 2)) {
+""", """        if (0) {
+""", SIM),
+    ("client_partner_none", """        return (partner >= 0 && partner < COOP_SESSION_PLAYERS && partner != player) ? partner : -1;
+""", """        return -1;
+""", SIM),
+
+    # Follow-up item 6: per-seat identity (protocol version 19).
+    ("seat_name_host_second_local", """void CoopSession_SetSeatName(CoopSession* s, int local, const char* name) {
+    char clean[COOP_NAME_MAX + 1];
+
+    if ((s == NULL) || (local < 0) || (local >= 2) || (s->isHost && (local != 0))) {
+""", """void CoopSession_SetSeatName(CoopSession* s, int local, const char* name) {
+    char clean[COOP_NAME_MAX + 1];
+
+    if ((s == NULL) || (local < 0) || (local >= 2)) {
+""", SIM),
+    ("seat_name_second_refused", """void CoopSession_SetSeatName(CoopSession* s, int local, const char* name) {
+    char clean[COOP_NAME_MAX + 1];
+
+    if ((s == NULL) || (local < 0) || (local >= 2) || (s->isHost && (local != 0))) {
+""", """void CoopSession_SetSeatName(CoopSession* s, int local, const char* name) {
+    char clean[COOP_NAME_MAX + 1];
+
+    if ((s == NULL) || (local < 0) || (local >= 1) || (s->isHost && (local != 0))) {
+""", SIM),
+    ("seat_name_not_kept", """    snprintf(s->ownName[local], sizeof(s->ownName[local]), "%s", clean);
+""", """""", SIM),
+    ("seat_name_host_slot_1", """    seat = net->data[1];
+    if (strcmp(s->names.name[seat], got.name[seat]) != 0) {
+        memcpy(s->names.name[seat], got.name[seat], sizeof(s->names.name[seat]));
+""", """    seat = net->data[1];
+    if (strcmp(s->names.name[seat], got.name[seat]) != 0) {
+        memcpy(s->names.name[1], got.name[seat], sizeof(s->names.name[1]));
+""", SIM),
+    ("seat_name_unowned_taken", """    if ((net->size < 3) || (net->data[0] != 1) || (net->data[1] >= COOP_SESSION_PLAYERS) ||
+        !Host_PeerOwnsSeat(s, peer, net->data[1]) ||
+        !PlayerNames_Read(net->data, net->size, net->data[1], 1, &got)) {
+""", """    if ((net->size < 3) || (net->data[0] != 1) || (net->data[1] >= COOP_SESSION_PLAYERS) ||
+        !PlayerNames_Read(net->data, net->size, net->data[1], 1, &got)) {
+""", SIM),
+    ("seat_avatar_second_refused", """void CoopSession_SetSeatAvatar(CoopSession* s, int local, const uint8_t* rgb) {
+    if ((s == NULL) || (local < 0) || (local >= 2) || (s->isHost && (local != 0))) {
+""", """void CoopSession_SetSeatAvatar(CoopSession* s, int local, const uint8_t* rgb) {
+    if ((s == NULL) || (local < 0) || (local >= 1) || (s->isHost && (local != 0))) {
+""", SIM),
+    ("seat_avatar_unowned_taken", """    if ((net->size < 3) || (net->data[0] >= COOP_SESSION_PLAYERS) || !Host_PeerOwnsSeat(s, peer, net->data[0]) ||
+        !Avatar_ChunkRead(net->data, net->size, net->data[0], &chunk, &count, &payload, &payloadSize) ||
+""", """    if ((net->size < 3) || (net->data[0] >= COOP_SESSION_PLAYERS) ||
+        !Avatar_ChunkRead(net->data, net->size, net->data[0], &chunk, &count, &payload, &payloadSize) ||
+""", SIM),
+    ("seat_avatar_owner_echo", """        if ((p->state == PEER_JOINED) && !Host_PeerOwnsSeat(s, i, player)) {
+            p->avatarDue[player] = true;
+        }
+""", """        if (p->state == PEER_JOINED) {
+            p->avatarDue[player] = true;
+        }
+""", SIM),
+    ("seat_avatar_client_wrong_seat", """    if (s->client == CLIENT_ACTIVE) {
+        int seat = CoopSession_SelfSeat(s, local);
+
+        if (seat < 0) {
+            return;
+        }
+        s->avatarRecvChunk[seat] = 0;
+""", """    if (s->client == CLIENT_ACTIVE) {
+        int seat = local;
+
+        if (seat < 0) {
+            return;
+        }
+        s->avatarRecvChunk[seat] = 0;
+""", SIM),
+    ("seat_name_client_wrong_slot", """        size = PlayerNames_Write(&own, seat, 1, s->buffer);
+""", """        size = PlayerNames_Write(&own, 1, 1, s->buffer);
+""", SIM),
+    ("seat_name_client_first_seat_only", """    for (local = 0; local < (int) s->selfCount; local++) {
+        int seat = CoopSession_SelfSeat(s, local);
+
+        if ((seat < 0) || (strcmp(s->ownName[local], s->sentName[local]) == 0)) {
+""", """    for (local = 0; local < 1; local++) {
+        int seat = CoopSession_SelfSeat(s, local);
+
+        if ((seat < 0) || (strcmp(s->ownName[local], s->sentName[local]) == 0)) {
+""", SIM),
+    ("seat_avatar_client_first_seat_only", """    for (local = 0; local < (int) s->selfCount; local++) {
+        int seat = CoopSession_SelfSeat(s, local);
+        uint8_t chunk;
+""", """    for (local = 0; local < 1; local++) {
+        int seat = CoopSession_SelfSeat(s, local);
+        uint8_t chunk;
+""", SIM),
+    ("welcome_own_avatar_first_seat_only", """        for (i = 0; i < (int) s->selfCount; i++) {
+            int seat = s->selfSeats[i];
+
+            if (s->hasOwnAvatar[i]) {
+""", """        for (i = 0; i < 1; i++) {
+            int seat = s->selfSeats[i];
+
+            if (s->hasOwnAvatar[i]) {
+""", SIM),
+
+    # Ship models (protocol 26): the model id in SESSION_SHIP.
+    ("host_model_not_held", """    if (s->isHost) {
+        if (s->ships.model[0] != model) {
+            s->ships.model[0] = model;
+            Host_ShipsChanged(s);
+        }
+        return;
+    }
+""", """    if (s->isHost) {
+        if (s->ships.model[0] != model) {
+            Host_ShipsChanged(s);
+        }
+        return;
+    }
+""", SIM),
+    ("ship_list_model_missing", """            memcpy(at, s->ships.model, COOP_SESSION_PLAYERS);
+            at += COOP_SESSION_PLAYERS;
+""", """""", SIM),
+    ("bad_ship_model_taken", """        net->data[1] >= COOP_SHIP_SCHEME_COUNT || net->data[2] >= COOP_SHIP_ACCENT_COUNT ||
+        net->data[3] >= COOP_SHIP_MODEL_COUNT) {
+""", """        net->data[1] >= COOP_SHIP_SCHEME_COUNT || net->data[2] >= COOP_SHIP_ACCENT_COUNT) {
+""", SIM),
+    ("client_bad_ship_model_list_taken", """        if ((net->data[i] >= COOP_SHIP_SCHEME_COUNT) || (net->data[COOP_SESSION_PLAYERS + i] >= COOP_SHIP_ACCENT_COUNT) ||
+            (net->data[COOP_SESSION_PLAYERS * 2 + i] >= COOP_SHIP_MODEL_COUNT)) {
+""", """        if ((net->data[i] >= COOP_SHIP_SCHEME_COUNT) || (net->data[COOP_SESSION_PLAYERS + i] >= COOP_SHIP_ACCENT_COUNT)) {
+""", SIM),
+    ("left_keeps_ship_model", """    if ((s->ships.scheme[player] != COOP_SHIP_SCHEME_DEFAULT) ||
+        (s->ships.accent[player] != COOP_SHIP_ACCENT_MATCH) || (s->ships.model[player] != COOP_SHIP_MODEL_ARWING) ||
+        AnyRgb(s->ships.custom[player]) || AnyRgb(s->ships.accentCustom[player])) {
+""", """    if ((s->ships.scheme[player] != COOP_SHIP_SCHEME_DEFAULT) ||
+        (s->ships.accent[player] != COOP_SHIP_ACCENT_MATCH) ||
+        AnyRgb(s->ships.custom[player]) || AnyRgb(s->ships.accentCustom[player])) {
+""", SIM),
+    ("ship_any_ignores_model", """        if ((ships->scheme[i] != COOP_SHIP_SCHEME_DEFAULT) || (ships->accent[i] != COOP_SHIP_ACCENT_MATCH) ||
+            (ships->model[i] != COOP_SHIP_MODEL_ARWING) || AnyRgb(ships->custom[i]) || AnyRgb(ships->accentCustom[i])) {
+""", """        if ((ships->scheme[i] != COOP_SHIP_SCHEME_DEFAULT) || (ships->accent[i] != COOP_SHIP_ACCENT_MATCH) ||
+            AnyRgb(ships->custom[i]) || AnyRgb(ships->accentCustom[i])) {
+""", SIM),
+    ("client_ship_model_not_sent", """        data[3] = s->ownModel[local];
+""", """        data[3] = COOP_SHIP_MODEL_ARWING;
+""", SIM),
+
+    # Follow-up item 9: host random pick.
+    ("host_pick_taken_not_checked", """    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        if (s->roster.character[i] == character) {
+            return false;
+        }
+    }
+    s->roster.character[player] = character;
+""", """    for (i = 0; i < COOP_SESSION_PLAYERS; i++) {
+        if (0) {
+            return false;
+        }
+    }
+    s->roster.character[player] = character;
+""", SIM),
+    ("host_pick_wrong_seat", """    s->roster.character[player] = character;
+    Host_RosterChanged(s);
+    return true;
+""", """    s->roster.character[1] = character;
+    Host_RosterChanged(s);
+    return true;
+""", SIM),
+    ("host_pick_on_client", """    if ((s == NULL) || !s->isHost || s->started || (player < 1) || (player >= COOP_SESSION_PLAYERS) ||
+        character <= COOP_CHARACTER_FOX || character >= COOP_CHARACTER_COUNT ||
+        s->roster.character[player] != COOP_CHARACTER_UNPICKED) {
+""", """    if ((s == NULL) || s->started || (player < 1) || (player >= COOP_SESSION_PLAYERS) ||
+        character <= COOP_CHARACTER_FOX || character >= COOP_CHARACTER_COUNT ||
+        s->roster.character[player] != COOP_CHARACTER_UNPICKED) {
+""", SIM),
 ]
 
 # Texts the sanitizer breaks use more than once.

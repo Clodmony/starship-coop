@@ -47,11 +47,46 @@ void CoopTeam_OnPlayerDown(int32_t index);
 // Nonzero when `teamId` (TEAM_ID_FALCO to TEAM_ID_PEPPY) is flown by a human in this co-op level.
 int32_t CoopTeam_IsHuman(int32_t teamId);
 
+// The player index that flies `teamId` (TEAM_ID_FALCO to TEAM_ID_PEPPY), or -1 when no human flies it. Outside
+// co-op always -1: player 0 is Fox and the wingmen are the game's.
+int32_t CoopTeam_Player(int32_t teamId);
+
+// The team id of the character behind radio portrait `radioId` (RCID_FOX to TEAM_ID_PEPPY, with the second animation
+// frame +1, the red-alert variants +1, and RCID_FOX_EXPERT with +1), or -1 for any other speaker. Display only.
+int32_t CoopTeam_RadioTeam(int32_t radioId);
+
+// The player index whose chosen picture and name replace the radio box portrait and speaker label for radio portrait
+// `radioId` (RCID_FOX to RCID_PEPPY, with their second frame +1, their red-alert variants +1, and RCID_FOX_EXPERT with
+// +1), or -1 for a non-player speaker, a CPU wingman (no human flies that character), or outside co-op.
+int32_t CoopTeam_RadioPlayer(int32_t radioId);
+
 // What a wingman's bar draws (the pause, level start and level clear status rows, the radio portrait): gTeamShields,
 // but for a joined human with the team's shield upgrade (three gold rings, up to 383 shields, a gauge 1.5 times as
 // wide) its share of that larger gauge on the bar's 0..255 scale. gTeamShields itself stays held to 1..255 (rule 1),
 // so a human at 300 of 383 shows 199, not a full bar. Draw only: nothing in the simulation reads this.
 int32_t CoopTeam_DisplayShields(int32_t teamId);
+
+// Always-on team health bars (HUD_TeamHealth_Draw): layout on the 320x240 screen, shared with the ship tag safe
+// rectangles (view.c, CoopView_PlaceTags). The three rows sit at the right below the top HUD and inside the top 120 px
+// band that each split-screen view shows.
+#define COOP_TEAM_HEALTH_TOP 62.0f
+#define COOP_TEAM_HEALTH_STEP 16.0f
+#define COOP_TEAM_HEALTH_RIGHT 310.0f
+#define COOP_TEAM_HEALTH_BAR_WIDTH 54.0f
+#define COOP_TEAM_HEALTH_LABEL_WIDTH 56.0f
+#define COOP_TEAM_HEALTH_LABEL_GAP 4.0f
+#define COOP_TEAM_HEALTH_LEFT \
+    (COOP_TEAM_HEALTH_RIGHT - COOP_TEAM_HEALTH_BAR_WIDTH - COOP_TEAM_HEALTH_LABEL_GAP - COOP_TEAM_HEALTH_LABEL_WIDTH)
+#define COOP_TEAM_HEALTH_BOTTOM (COOP_TEAM_HEALTH_TOP + 3.0f * COOP_TEAM_HEALTH_STEP - 4.0f)
+
+// Test only, for src/port/coop/test/view_trace.c: the always-on team health bars HUD_TeamHealth_Draw drew this frame,
+// in the order drawn. CoopTeamHealth_BeginFrame forgets the last frame; NoteRow writes or replaces a wingman's row;
+// RowsDrawn gives the number of rows, and RowDrawn fills one row, with the label as drawn (a space in it is the
+// caller's to write as it likes). Nothing the simulation reads, and not in the state hash.
+void CoopTeamHealth_BeginFrame(void);
+void CoopTeamHealth_NoteRow(int32_t teamId, int32_t shields, const char* label);
+int32_t CoopTeamHealth_RowsDrawn(void);
+int32_t CoopTeamHealth_RowDrawn(int32_t index, int32_t* teamId, int32_t* shields, const char** label);
 
 // The team id `actor`'s current script means by `teamId`: the substitute if the script belongs to a scene of that
 // wingman and a human flies it, otherwise `teamId`.

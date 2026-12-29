@@ -7,10 +7,20 @@
 #include "global.h"
 #include "sf64audio_provisional.h"
 #include "port/hooks/Events.h"
+#include "port/coop/game/avatar.h"     // COOP: talking pictures in the trace
 #include "port/coop/game/names.h"
 #include "port/coop/game/players.h"
+#include "port/coop/game/radio_box.h" // COOP: what the radio box drew for a human player
+#include "port/coop/game/rules.h"     // COOP: shared lives and friendly fire values in the trace
+#include "public/bridge/consolevariablebridge.h"
 #include "port/coop/game/score.h"
+#include "port/coop/game/ship_color.h"
+#include "port/coop/game/ship_model.h"
+#include "port/coop/game/team.h"
 #include "port/coop/game/view.h"
+#ifdef USE_NETWORKING
+#include "port/coop/voice/voice.h"
+#endif
 
 // What the HUD and the draw code keep for themselves.
 extern f32 D_801617AC;
@@ -33,6 +43,8 @@ typedef enum {
     VIEW_POKE_DOWN,
     VIEW_POKE_GUNS,
     VIEW_POKE_LASERS,
+    VIEW_POKE_FRIENDLY,
+    VIEW_POKE_FRIENDLY_BOMB,
 } ViewPokeKind;
 
 typedef struct {
@@ -44,14 +56,24 @@ typedef struct {
     bool done;
 } ViewPoke;
 
-static const char* sPokeNames[] = { "shields", "bombs", "lives", "boost", "hit", "down", "guns", "lasers" };
+static const char* sPokeNames[] = { "shields", "bombs", "lives", "boost", "hit", "down", "guns", "lasers",
+                                    "friendly", "friendlybomb" };
 
 static ViewPoke sPokes[VIEW_POKES_MAX];
 static s32 sPokeCount = 0;
+static s32 sFriendlyFrame = -1;
+static s32 sFriendlyShooter = 0;
+static s32 sFriendlyTarget = 0;
+static s32 sFriendlyBombShot = -1;
+// Where each player was on the frame before, for the world speed of a friendly-fire shot (rails scroll in trueZpos).
+static f32 sPrevPos[COOP_PLAYERS_MAX][3];
+static s32 sPrevPosFrame[COOP_PLAYERS_MAX] = { -1000, -1000, -1000, -1000 };
 static FILE* sFile = NULL;
 static u8 sSfxSeen = 0;
 
-static void CoopViewTrace_Poke(ViewPoke* poke) {
+static void CoopViewTrace_UpdateFriendlyBomb(void);
+
+static bool CoopViewTrace_Poke(ViewPoke* poke) {
     Player* player = &gPlayer[poke->player];
 
     switch (poke->kind) {
@@ -84,7 +106,79 @@ static void CoopViewTrace_Poke(ViewPoke* poke) {
         case VIEW_POKE_LASERS:
             gLaserStrength[poke->player] = (LaserStrength) (s32) poke->value; // #380
             break;
+        case VIEW_POKE_FRIENDLY:
+        case VIEW_POKE_FRIENDLY_BOMB: {
+            // A real human laser or bomb shot from player poke->player at player poke->value. It waits until both fly
+            // so it lands in the level and in both games of a session at the same frame.
+            bool bomb = (poke->kind == VIEW_POKE_FRIENDLY_BOMB);
+            s32 shooter = poke->player;
+            s32 target = (s32) poke->value;
+            PlayerShot* shot = NULL;
+            s32 i;
+
+            if (!CoopPlayers_IsCoop() || (CoopPlayers_Count() < 2) || (shooter < 0) || (shooter >= CoopPlayers_Count()) ||
+                (target < 0) || (target >= CoopPlayers_Count()) || (target == shooter)) {
+                return false;
+            }
+            if ((gPlayState == PLAY_PAUSE) || CoopPlayers_IsParked(shooter) || CoopPlayers_IsParked(target) ||
+                (gPlayer[shooter].state != PLAYERSTATE_ACTIVE) || (gPlayer[target].state != PLAYERSTATE_ACTIVE) ||
+                (gPlayer[target].hitTimer != 0) || (gPlayer[target].barrelRollAlpha >= 100.0f) ||
+                (sPrevPosFrame[target] != (gGameFrameCount - 1))) {
+                return false;
+            }
+            // Wait for steady flight: an all-range arena places the players with a large jump on its first frame, and a
+            // shot that copied that jump as its speed would miss on the next frame.
+            if ((fabsf(gPlayer[target].pos.x - sPrevPos[target][0]) > 400.0f) ||
+                (fabsf(gPlayer[target].pos.y - sPrevPos[target][1]) > 400.0f) ||
+                (fabsf(gPlayer[target].trueZpos - sPrevPos[target][2]) > 400.0f)) {
+                return false;
+            }
+            for (i = ARRAY_COUNT(gPlayerShots) - 1; i >= 0; i--) {
+                if (gPlayerShots[i].obj.status == SHOT_FREE) {
+                    shot = &gPlayerShots[i];
+                    break;
+                }
+            }
+            if (shot == NULL) {
+                return false;
+            }
+            PlayerShot_Initialize(shot);
+            shot->obj.status = SHOT_ACTIVE;
+            shot->sourceId = shooter;
+            if (bomb) {
+                // As Player_SmartBomb sets a bomb up: a one-frame fuse so it explodes at the target, then
+                // CoopViewTrace_UpdateFriendlyBomb stops the explosion after its first blast frame so one blast hits.
+                shot->obj.id = PLAYERSHOT_BOMB;
+                shot->timer = 1;
+                shot->unk_48 = 30.0f;
+                shot->unk_60 = 0;
+                shot->unk_5C = 0;
+                shot->scale = 1.0f;
+                Audio_InitBombSfx(shooter, 1);
+                Audio_PlayBombFlightSfx(shooter, shot->sfxSource);
+                sFriendlyBombShot = i;
+            } else {
+                shot->obj.id = PLAYERSHOT_SINGLE_LASER;
+                shot->timer = 10;
+            }
+            // The shot travels with the target's world motion, so on the next frame it is on the target (rails move
+            // trueZpos with the path, not with the player's own vel).
+            shot->vel.x = gPlayer[target].pos.x - sPrevPos[target][0];
+            shot->vel.y = gPlayer[target].pos.y - sPrevPos[target][1];
+            shot->vel.z = gPlayer[target].trueZpos - sPrevPos[target][2];
+            shot->obj.pos.x = gPlayer[target].pos.x;
+            shot->obj.pos.y = gPlayer[target].pos.y;
+            shot->obj.pos.z = gPlayer[target].trueZpos;
+            shot->obj.rot.x = gPlayer[target].rot.x;
+            shot->obj.rot.y = gPlayer[target].rot.y + gPlayer[target].yRot_114;
+            shot->obj.rot.z = 0.0f;
+            sFriendlyFrame = gGameFrameCount;
+            sFriendlyShooter = shooter;
+            sFriendlyTarget = target;
+            break;
+        }
     }
+    return true;
 }
 
 static void CoopViewTrace_WriteSfx(void) {
@@ -115,8 +209,8 @@ static void CoopViewTrace_WriteSfx(void) {
     }
 }
 
-// The names drawn over other players this frame (#257, #258). A name's spaces are written as _, so the line stays split
-// by spaces.
+// The tags drawn over other players this frame (#257, #258): the name shown (custom name or character name) and, when
+// a picture is drawn above it, its player. A name's spaces are written as _, so the line stays split by spaces.
 static void CoopViewTrace_WriteTags(void) {
     s32 tags = 0;
     s32 i;
@@ -130,6 +224,26 @@ static void CoopViewTrace_WriteTags(void) {
         fprintf(sFile, "%s%d:", (tags++ == 0) ? "" : ",", i);
         for (c = CoopNames_Label(i); *c != '\0'; c++) {
             fputc((*c == ' ') ? '_' : *c, sFile);
+        }
+    }
+    if (tags == 0) {
+        fputc('-', sFile);
+    }
+    tags = 0;
+    fputs(" pics=", sFile);
+    for (i = 0; i < CoopPlayers_Count(); i++) {
+        if (CoopView_TagPicShown(i)) {
+            fprintf(sFile, "%s%d", (tags++ == 0) ? "" : ",", i);
+        }
+    }
+    if (tags == 0) {
+        fputc('-', sFile);
+    }
+    tags = 0;
+    fputs(" speaks=", sFile);
+    for (i = 0; i < CoopPlayers_Count(); i++) {
+        if (CoopView_TagSpeakerShown(i)) {
+            fprintf(sFile, "%s%d", (tags++ == 0) ? "" : ",", i);
         }
     }
     if (tags == 0) {
@@ -149,6 +263,61 @@ static void CoopViewTrace_WriteTags(void) {
             fprintf(sFile, "%s%d:%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%d/%d", (tags++ == 0) ? "" : ",", i,
                     box[0], box[1], box[2], box[3], bar[0], bar[1], bar[2], bar[3], CoopView_TagLift(i), (int) place[0],
                     (int) place[1]);
+        }
+    }
+    if (tags == 0) {
+        fputc('-', sFile);
+    }
+    // Ship color schemes applied to the ships/vehicles drawn this frame (Arwing, Landmaster, Blue Marine): the scheme
+    // each was drawn with.
+    tags = 0;
+    fputs(" ships=", sFile);
+    for (i = 0; i < CoopPlayers_Count(); i++) {
+        int32_t scheme = CoopShipColor_Drawn(i);
+
+        if (scheme >= 0) {
+            fprintf(sFile, "%s%d:%d", (tags++ == 0) ? "" : ",", i, (int) scheme);
+        }
+    }
+    if (tags == 0) {
+        fputc('-', sFile);
+    }
+    // Two-color vehicle accents drawn this frame: the accent choice each player's vehicle was drawn with.
+    tags = 0;
+    fputs(" accents=", sFile);
+    for (i = 0; i < CoopPlayers_Count(); i++) {
+        int32_t accent = CoopShipColor_DrawnAccent(i);
+
+        if (accent >= 0) {
+            fprintf(sFile, "%s%d:%d", (tags++ == 0) ? "" : ",", i, (int) accent);
+        }
+    }
+    if (tags == 0) {
+        fputc('-', sFile);
+    }
+    // Resolved primary RGB of each player's drawn vehicle, for custom color and palette checks.
+    tags = 0;
+    fputs(" looks=", sFile);
+    for (i = 0; i < CoopPlayers_Count(); i++) {
+        int32_t scheme = CoopShipColor_Drawn(i);
+        const uint8_t* rgb = CoopShipColor_PlayerRgb(i);
+
+        if ((scheme >= 0) && (rgb != NULL)) {
+            fprintf(sFile, "%s%d:%02X%02X%02X", (tags++ == 0) ? "" : ",", i, rgb[0], rgb[1], rgb[2]);
+        }
+    }
+    if (tags == 0) {
+        fputc('-', sFile);
+    }
+    // Ship models drawn in place of the Arwing this frame (ship_model.h): the model id of each player's ship, 0 for the
+    // Arwing itself.
+    tags = 0;
+    fputs(" models=", sFile);
+    for (i = 0; i < CoopPlayers_Count(); i++) {
+        int32_t model = CoopShipModel_Drawn(i);
+
+        if (model >= 0) {
+            fprintf(sFile, "%s%d:%d", (tags++ == 0) ? "" : ",", i, (int) model);
         }
     }
     if (tags == 0) {
@@ -225,6 +394,96 @@ static void CoopViewTrace_WriteLocks(void) {
     CoopViewTrace_WriteLockDepth();
 }
 
+// The always-on team health bars as drawn this frame: team id, displayed shields and the label drawn (spaces written
+// as _), in the order drawn; - for none.
+static void CoopViewTrace_WriteTeamHud(void) {
+    const s32 rows = CoopTeamHealth_RowsDrawn();
+    s32 i;
+
+    fputs(" teamhud=", sFile);
+    if (rows <= 0) {
+        fputc('-', sFile);
+        return;
+    }
+    for (i = 0; i < rows; i++) {
+        s32 teamId = 0;
+        s32 shields = 0;
+        const char* label = "";
+        const char* c;
+
+        if (!CoopTeamHealth_RowDrawn(i, &teamId, &shields, &label)) {
+            continue;
+        }
+        fprintf(sFile, "%s%d:%d:", (i == 0) ? "" : ",", (int) teamId, (int) shields);
+        for (c = label; *c != '\0'; c++) {
+            fputc((*c == ' ') ? '_' : *c, sFile);
+        }
+        if (label[0] == '\0') {
+            fputc('-', sFile);
+        }
+    }
+}
+
+// The radio box as drawn this frame: speaker id, the player whose own picture drew (-1 for a character portrait),
+// 1 when a player name was put into the message text, and the player label drawn (- for the character name).
+static void CoopViewTrace_WriteRadio(void) {
+    const s32 shown = (gRadioState > 0) && (gRadioState != 100) && !gHideRadio &&
+                      (gCurrentRadioPortrait != RCID_STATIC) && (gCurrentRadioPortrait != RCID_STATIC + 1) &&
+                      (gCurrentRadioPortrait != RCID_1000);
+    const char* label;
+    const char* c;
+
+    if (!shown) {
+        fputs(" radio=-", sFile);
+        return;
+    }
+    label = CoopRadio_DrawnLabel();
+    fprintf(sFile, " radio=%d:%d:%d:", (int) gRadioMsgRadioId, (int) CoopRadio_DrawnPortrait(), CoopRadio_TextChanged() ? 1 : 0);
+    for (c = label; *c != '\0'; c++) {
+        fputc((*c == ' ') ? '_' : *c, sFile);
+    }
+    if (label[0] == '\0') {
+        fputc('-', sFile);
+    }
+}
+
+// The players whose picture is the squashed talking copy this frame (avatar.h, picture_talk.h): their radio line is
+// on screen or voice chat hears them, and the flip is on the copy's frames. Wherever their picture draws this frame
+// (radio box, tag over the ship, team status, hits list) it is the copy.
+static void CoopViewTrace_WriteTalk(void) {
+    s32 count = 0;
+    s32 i;
+
+    fputs(" talk=", sFile);
+    for (i = 0; i < COOP_PLAYERS_MAX; i++) {
+        if (CoopAvatar_TalkShown(i)) {
+            fprintf(sFile, "%s%d", (count++ == 0) ? "" : ",", i);
+        }
+    }
+    if (count == 0) {
+        fputc('-', sFile);
+    }
+}
+
+// The players whose picture drew as the squashed talking copy this frame (avatar.h CoopAvatar_TalkDrawn): a draw call
+// asked CoopAvatar_TexNow for the copy and put it on screen (the radio box, the tag over the ship, team status or the
+// hits list). The local player's own picture is not drawn on its own screen while flying.
+static void CoopViewTrace_WriteTalkDrawn(void) {
+    const uint32_t drawn = CoopAvatar_TalkDrawn();
+    s32 count = 0;
+    s32 i;
+
+    fputs(" talkdraw=", sFile);
+    for (i = 0; i < COOP_PLAYERS_MAX; i++) {
+        if ((drawn & (1u << i)) != 0) {
+            fprintf(sFile, "%s%d", (count++ == 0) ? "" : ",", i);
+        }
+    }
+    if (count == 0) {
+        fputc('-', sFile);
+    }
+}
+
 static void CoopViewTrace_OnGamePostUpdate(IEvent* event) {
     int32_t drawn[4];
     s32 bars = 0;
@@ -274,7 +533,12 @@ static void CoopViewTrace_OnGamePostUpdate(IEvent* event) {
     for (i = 0; i < CoopPlayers_Count(); i++) {
         fprintf(sFile, "%s%d", (i == 0) ? "" : ",", sPlayerNoise[i].form);
     }
-    fprintf(sFile, " pause=%d", gPlayState == PLAY_PAUSE);
+    fprintf(sFile, " pause=%d rules=%d,%d display=%d,%d", gPlayState == PLAY_PAUSE, (int) gCoopSharedLives,
+            (int) gCoopFriendlyFire, (int) CVarGetInteger("gCoopTagScale", 100),
+            (int) CVarGetInteger("gCoopTeamHealthScale", 100));
+    if (sFriendlyFrame >= 0) {
+        fprintf(sFile, " ffhit=%d:%d:%d", sFriendlyShooter, sFriendlyTarget, sFriendlyFrame);
+    }
     fputs(" reticles=", sFile);
     for (i = 0; i < CoopPlayers_Count(); i++) {
         fprintf(sFile, "%s%d", (i == 0) ? "" : ",", gShowReticles[i]);
@@ -304,8 +568,12 @@ static void CoopViewTrace_OnGamePostUpdate(IEvent* event) {
             fputs(" hudlives=-", sFile);
         }
     }
+    CoopViewTrace_WriteTeamHud();
     CoopViewTrace_WriteLocks();
     CoopViewTrace_WriteSfx();
+    CoopViewTrace_WriteRadio();
+    CoopViewTrace_WriteTalk();
+    CoopViewTrace_WriteTalkDrawn();
     fputc('\n', sFile);
     if ((gGameFrameCount % 60) == 0) {
         fflush(sFile); // tests may kill the game on a timeout
@@ -314,9 +582,40 @@ static void CoopViewTrace_OnGamePostUpdate(IEvent* event) {
     for (i = 0; i < sPokeCount; i++) {
         if (!sPokes[i].done && (gGameFrameCount >= sPokes[i].frame) &&
             ((sPokes[i].level < 0) || (sPokes[i].level == gCurrentLevel))) {
-            sPokes[i].done = true;
-            CoopViewTrace_Poke(&sPokes[i]);
+            if (CoopViewTrace_Poke(&sPokes[i])) {
+                sPokes[i].done = true;
+            }
         }
+    }
+    CoopViewTrace_UpdateFriendlyBomb();
+    for (i = 0; i < CoopPlayers_Count(); i++) {
+        if (!CoopPlayers_IsParked(i) && (gPlayer[i].state == PLAYERSTATE_ACTIVE)) {
+            sPrevPos[i][0] = gPlayer[i].pos.x;
+            sPrevPos[i][1] = gPlayer[i].pos.y;
+            sPrevPos[i][2] = gPlayer[i].trueZpos;
+            sPrevPosFrame[i] = gGameFrameCount;
+        } else {
+            sPrevPosFrame[i] = -1000;
+        }
+    }
+}
+
+// The test bomb detonates through the normal bomb path; stop it after the frame it detonates so its blast applies once.
+static void CoopViewTrace_UpdateFriendlyBomb(void) {
+    PlayerShot* shot;
+
+    if ((sFriendlyBombShot < 0) || (sFriendlyBombShot >= ARRAY_COUNT(gPlayerShots))) {
+        return;
+    }
+    shot = &gPlayerShots[sFriendlyBombShot];
+    if (shot->obj.status != SHOT_ACTIVE) {
+        sFriendlyBombShot = -1;
+        return;
+    }
+    if (shot->unk_5C == 1) {
+        shot->timer = 0;
+        shot->unk_58 = 0;
+        sFriendlyBombShot = -1;
     }
 }
 
@@ -357,10 +656,29 @@ static void CoopViewTrace_ReadNames(const char* text) {
     }
 }
 
+// SF64_COOP_TEST_SPEAKING: force the voice speaking mask for the trace, when no audio is available (voice.h).
+static void CoopViewTrace_ReadSpeaking(const char* text) {
+#ifdef USE_NETWORKING
+    char* end;
+    unsigned long mask;
+
+    if ((text == NULL) || (text[0] == '\0')) {
+        return;
+    }
+    mask = strtoul(text, &end, 0);
+    if (end != text) {
+        CoopVoice_TestSpeaking((uint32_t) mask);
+    }
+#else
+    (void) text;
+#endif
+}
+
 void CoopViewTrace_Init(void) {
     const char* path = getenv("SF64_COOP_VIEW_TRACE");
 
     CoopViewTrace_ReadNames(getenv("SF64_COOP_TEST_NAMES"));
+    CoopViewTrace_ReadSpeaking(getenv("SF64_COOP_TEST_SPEAKING"));
 
     if ((path == NULL) || (path[0] == '\0')) {
         return;

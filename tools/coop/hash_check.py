@@ -332,12 +332,23 @@ def cmd_run(args):
     return 1 if failures else 0
 
 
+PROBE_KEYS = ("frame", "target", "parked", "changed", "regions")
+
+
 def read_probes(path):
-    """Return the "# probe" lines of a hash log as dicts."""
+    """Return the "# probe" lines of a hash log as dicts.
+
+    A game that is stopped while it writes leaves a cut line at the end (or a line cut short in a full buffer), so only
+    whole lines that hold every field of a probe count."""
     probes = []
-    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+    data = Path(path).read_bytes()
+    if not data.endswith(b"\n"):
+        data = data[:data.rfind(b"\n") + 1]
+    for line in data.decode("utf-8", errors="replace").splitlines():
         if line.startswith("# probe "):
-            probes.append(dict(kv.split("=", 1) for kv in line.split()[2:]))
+            probe = dict(kv.split("=", 1) for kv in line.split()[2:] if "=" in kv)
+            if all(key in probe for key in PROBE_KEYS):
+                probes.append(probe)
     return probes
 
 

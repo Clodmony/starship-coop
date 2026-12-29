@@ -13,6 +13,7 @@
 #include "assets/ast_meteo.h"
 #include "assets/ast_training.h"
 #include "port/coop/game/players.h" // COOP
+#include "port/coop/game/balance.h" // COOP: co-op balance extra enemy fire (follow-up item 8)
 #include "assets/ast_sector_x.h"
 #include "assets/ast_sector_y.h"
 #include "assets/ast_aquas.h"
@@ -2625,8 +2626,16 @@ void func_effect_8007ED54(Effect* this, ObjectId objId, f32 xPos, f32 yPos, f32 
     Object_SetInfo(&this->info, this->obj.id);
 }
 
+// Follow-up item 8: the enemy projectile effect ids (lasers, beams, Granga plasma and Spyborg shots).
+static bool EnemyShot_Extra(ObjectId objId) {
+    return (objId == OBJ_EFFECT_ENEMY_LASER_1) || (objId == OBJ_EFFECT_354) || (objId == OBJ_EFFECT_355) ||
+           (objId == OBJ_EFFECT_356) || (objId == OBJ_EFFECT_376) || (objId == OBJ_EFFECT_377);
+}
+
 void func_effect_8007EE68(ObjectId objId, Vec3f* pos, Vec3f* rot, Vec3f* arg3, Vec3f* arg4, f32 scale2) {
     s32 i;
+    s32 extra;
+    s32 k;
     Vec3f sp68;
 
     Matrix_RotateY(gCalcMatrix, arg3->y * M_DTOR, MTXF_NEW);
@@ -2645,11 +2654,27 @@ void func_effect_8007EE68(ObjectId objId, Vec3f* pos, Vec3f* rot, Vec3f* arg3, V
             break;
         }
     }
+    // COOP: under co-op balance 3-4 players get extra shots per enemy volley, at fixed offsets (no RNG change).
+    extra = EnemyShot_Extra(objId) ? CoopBalance_ExtraEnemyShots() : 0;
+    for (k = 0; k < extra; k++) {
+        f32 offsetX = (k == 0) ? 36.0f : -36.0f;
+
+        for (i = ARRAY_COUNT(gEffects) - 1; i >= 0; i--) {
+            if (gEffects[i].obj.status == OBJ_FREE) {
+                func_effect_8007ED54(&gEffects[i], objId, pos->x + sp68.x + offsetX, pos->y + sp68.y, pos->z + sp68.z,
+                                     rot->x, rot->y, rot->z, arg3->x, arg3->y, arg3->z, sp68.x + gPathVelX,
+                                     sp68.y + gPathVelY, sp68.z - gPathVelZ, scale2);
+                break;
+            }
+        }
+    }
 }
 
 void func_effect_8007F04C(ObjectId objId, f32 xPos, f32 yPos, f32 zPos, f32 xRot, f32 yRot, f32 zRot, f32 unkX,
                           f32 unkY, f32 unkZ, f32 xVel, f32 yVel, f32 zVel, f32 scale2) {
     s32 i;
+    s32 extra;
+    s32 k;
 
     for (i = ARRAY_COUNT(gEffects) - 1; i >= 0; i--) {
         if (gEffects[i].obj.status == OBJ_FREE) {
@@ -2658,10 +2683,25 @@ void func_effect_8007F04C(ObjectId objId, f32 xPos, f32 yPos, f32 zPos, f32 xRot
             break;
         }
     }
+    // COOP: under co-op balance 3-4 players get extra shots per enemy volley, at fixed offsets (no RNG change).
+    extra = EnemyShot_Extra(objId) ? CoopBalance_ExtraEnemyShots() : 0;
+    for (k = 0; k < extra; k++) {
+        f32 offsetX = (k == 0) ? 36.0f : -36.0f;
+
+        for (i = ARRAY_COUNT(gEffects) - 1; i >= 0; i--) {
+            if (gEffects[i].obj.status == OBJ_FREE) {
+                func_effect_8007ED54(&gEffects[i], objId, xPos + offsetX, yPos, zPos, xRot, yRot, zRot, unkX, unkY,
+                                     unkZ, xVel, yVel, zVel, scale2);
+                break;
+            }
+        }
+    }
 }
 
 void Effect_EnemyLaser(ObjectId objId, f32 xPos, f32 yPos, f32 zPos, f32 speed) {
     s32 i;
+    s32 extra;
+    s32 k;
     // COOP: no shot from close by at the one func_effect_8007E6B8 aims at, the nearest human; was gPlayer[0] (#193)
     Player* aimed = &gPlayer[CoopAim_Nearest(xPos, yPos, zPos)];
 
@@ -2674,11 +2714,27 @@ void Effect_EnemyLaser(ObjectId objId, f32 xPos, f32 yPos, f32 zPos, f32 speed) 
                 break;
             }
         }
+        // COOP: extra spread shots under co-op balance for 3-4 players; skip id 376, whose setup draws RNG.
+        extra = (objId != OBJ_EFFECT_376) ? CoopBalance_ExtraEnemyShots() : 0;
+        for (k = 0; k < extra; k++) {
+            f32 offsetX = (k == 0) ? 36.0f : -36.0f;
+
+            for (i = ARRAY_COUNT(gEffects) - 1; i >= 0; i--) {
+                if (gEffects[i].obj.status == OBJ_FREE) {
+                    Matrix_Push(&gCalcMatrix);
+                    func_effect_8007E6B8(&gEffects[i], objId, xPos + offsetX, yPos, zPos, speed);
+                    Matrix_Pop(&gCalcMatrix);
+                    break;
+                }
+            }
+        }
     }
 }
 
 void func_effect_8007F20C(ObjectId objId, f32 xPos, f32 yPos, f32 zPos, f32 speed) {
     s32 i;
+    s32 extra;
+    s32 k;
     // COOP: no shot from close by at the one func_effect_8007E93C aims at, the nearest human; was gPlayer[0] (#193)
     Player* aimed = &gPlayer[CoopAim_Nearest(xPos, yPos, zPos)];
 
@@ -2689,6 +2745,20 @@ void func_effect_8007F20C(ObjectId objId, f32 xPos, f32 yPos, f32 zPos, f32 spee
                 func_effect_8007E93C(&gEffects[i], objId, xPos, yPos, zPos, speed);
                 Matrix_Pop(&gCalcMatrix);
                 break;
+            }
+        }
+        // COOP: extra spread shots under co-op balance for 3-4 players, only for the laser without RNG setup.
+        extra = (objId == OBJ_EFFECT_ENEMY_LASER_1) ? CoopBalance_ExtraEnemyShots() : 0;
+        for (k = 0; k < extra; k++) {
+            f32 offsetX = (k == 0) ? 36.0f : -36.0f;
+
+            for (i = ARRAY_COUNT(gEffects) - 1; i >= 0; i--) {
+                if (gEffects[i].obj.status == OBJ_FREE) {
+                    Matrix_Push(&gCalcMatrix);
+                    func_effect_8007E93C(&gEffects[i], objId, xPos + offsetX, yPos, zPos, speed);
+                    Matrix_Pop(&gCalcMatrix);
+                    break;
+                }
             }
         }
     }

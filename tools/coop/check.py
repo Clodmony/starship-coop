@@ -113,6 +113,14 @@ def main():
     if logs.returncode != 0:
         failures.append("tools/coop/coop_log_test.py failed:\n  "
                         + "\n  ".join((logs.stdout + logs.stderr).strip().splitlines()))
+    relay = run_tool("relay_server_test.py")
+    if relay.returncode != 0:
+        failures.append("tools/coop/relay_server_test.py failed:\n  "
+                        + "\n  ".join((relay.stdout + relay.stderr).strip().splitlines()))
+    helper = run_tool("open_net_server_test.py")
+    if helper.returncode != 0:
+        failures.append("tools/coop/open_net_server_test.py failed:\n  "
+                        + "\n  ".join((helper.stdout + helper.stderr).strip().splitlines()))
 
     # 8c. hash_check.py slots: its rule tells a leak from a burst or a set that ends by itself (#284, no game).
     slots = run_tool("hash_check.py", "slots", "--rule-test")
@@ -142,10 +150,23 @@ def main():
         failures.append("tools/coop/replay_test_test.py failed:\n  "
                         + "\n  ".join((waits.stdout + waits.stderr).strip().splitlines()))
 
+    # 8f. ship_swap.py: the ship swap mod built from a made-up archive and read back (a stand-in, no build, no ROM).
+    swaps = run_tool("ship_swap_test.py")
+    if swaps.returncode != 0:
+        failures.append("tools/coop/ship_swap_test.py failed:\n  "
+                        + "\n  ".join((swaps.stdout + swaps.stderr).strip().splitlines()))
+
     # 9. Build folders: libultraship's archives belong to one build folder, or a second config shares them.
     cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
     if "add_subdirectory(libultraship ${CMAKE_CURRENT_BINARY_DIR}/libultraship)" not in cmake:
         failures.append("CMakeLists.txt: libultraship must build in the build folder, not in the source tree (#147)")
+
+    # 9b. Release pipeline (#358): tag and notes checks, workflow contract, release archives and the updater.
+    for tool in ("release_check_test.py", "release_bundle_test.py", "update_test.py"):
+        done = run_tool(tool)
+        if done.returncode != 0:
+            failures.append(f"tools/coop/{tool} failed:\n  "
+                            + "\n  ".join((done.stdout + done.stderr).strip().splitlines()))
 
     # 10. Single-player audit: the list must match the code, and the tool must still pass its own tests.
     for args in (("sp_audit.py", "--check"), ("sp_audit_test.py",)):

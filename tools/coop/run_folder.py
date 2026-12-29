@@ -66,9 +66,15 @@ class OwnedFolders:
         return [self.local / name for name in names if name.startswith("test-") and (self.local / name).is_dir()]
 
     def delete(self):
-        """Delete every folder noted, then the notes."""
+        """Delete every folder noted, then the notes. On Windows a tool that has just ended can hold its folder for a
+        moment, so try again until the folder is gone (two seconds at most)."""
         for folder in self.made():
-            shutil.rmtree(folder, ignore_errors=True)
+            for _ in range(40):
+                if not folder.exists():
+                    break
+                shutil.rmtree(folder, ignore_errors=True)
+                if folder.exists():
+                    time.sleep(0.05)
             if self.by_hand:
                 (HAND / folder.name).unlink(missing_ok=True)
         self.close()
