@@ -267,6 +267,20 @@ Running tests must never use or modify the owner's own `starship.cfg.json`, save
 Newest first. One block per run that matters (a milestone, a release, a QA level change).
 
 ```
+date:       2026-12-29
+commit:     68418ad9 (the combined test build 6, merged into coop as 8d18cfc5 with the same tree); the gate of
+            v0.2.0-coop-alpha1
+identity:   ROM US 1.0, Linux, GCC 16.2, Debug and Release, OpenGL on a software renderer, no window; one PC, niced
+what ran:   python tools/coop/test_all.py --mixed --base-ref 07c03c1f, with SDL_GAMECONTROLLER_IGNORE_DEVICES naming the
+            PC's own gamepads
+result:     automated: RESULT: PASS, 62/62 steps, 22m57s; coop-off equal to 07c03c1f, Release equal to Debug (builds), no
+            tracked file changed. The run before it, without the variable, was 61/62: input failed (live 5/6), its trace
+            shows the scripted buttons on time with others on top. Derived: the PC's real gamepads reach the test game;
+            with them ignored input_test.py passed 20 of 20. The crash of #387 did not come back in either run. Not run:
+            Windows, two PCs, a real connection drop, a person playing.
+```
+
+```
 date:       2026-11-18
 commit:     issue/382-lockon-own-camera, fix 4fc1a01d, on issue/combined-test-6 1ef5aeac (the red on the build of
             b94bf122, the trace's new field without the fix, with the scenarios of eafb670f; the wider steps on
