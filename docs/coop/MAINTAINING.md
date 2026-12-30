@@ -232,8 +232,8 @@ JSON
 The actions the workflows use are pinned to commit hashes (a tag of someone else's repository can be moved); update them by looking up
 the hash of the new tag, never by writing `@v5`.
 
-The workflow is new and has not been run on GitHub when this was written: expect to fix it on its first run, which is why step 6
-exists. The other workflows stay disabled; `release.yml` runs on tags only, so it makes no noise on a pull request.
+The workflow ran for the first time on 2026-12-29 (`v0.2.0-coop-alpha1`) and needed no fix; the builds took about 23 minutes. Publish
+by editing the draft it made ("Publish release" there): a new release made by hand on the same tag has no packages. The other workflows stay disabled; `release.yml` runs on tags only, so it makes no noise on a pull request.
 
 Limits to say in the notes: the Linux package needs the libraries of Ubuntu 24.04; there is no macOS build (upstream's macOS jobs target a
 runner image GitHub retired); `starship.o2r` holds shaders and nine HUD textures of unknown origin that the owner accepted

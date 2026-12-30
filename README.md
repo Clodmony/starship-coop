@@ -4,8 +4,9 @@
 Star Fox 64 decompilation.** Fly the Lylat System online with friends, each player in their own Arwing on their own
 PC.
 
-> **Status: pre-alpha.** There is no downloadable build yet: two people have played the whole campaign on two PCs
-> with a build made from source, see [How to play](#how-to-play). This repository is the shared workspace where the
+> **Status: alpha.** The first pre-release is out: [download v0.2.0-coop-alpha1](https://github.com/Clodmony/starship-coop/releases/tag/v0.2.0-coop-alpha1)
+> for Windows or Linux, then see [How to play](#how-to-play). Expect bugs: two people have played the whole campaign on
+> two PCs with an older build, this one has been played by scripts only. This repository is the shared workspace where the
 > co-op layer is being built. See the [roadmap](docs/coop/ROADMAP.md) for what is planned and what is being worked on.
 
 Starship Co-op is a fork of Starship. It contains no copyrighted assets: like Starship, it builds its game data from
@@ -14,8 +15,8 @@ your own US 1.0 or US 1.1 Star Fox 64 ROM on first launch.
 ## How to play
 
 For two to four players, each on their own PC, each with their own Star Fox 64 ROM. This section describes the build
-this README comes with: the combined test build 6 of 2026-11-16 (the branch `issue/combined-test-6`, pull request
-[#285](https://github.com/Clodmony/starship-coop/pull/285)). Three words say how much stands behind a sentence:
+this README comes with, v0.2.0-coop-alpha1 (pull request [#285](https://github.com/Clodmony/starship-coop/pull/285),
+merged 2026-12-29). Three words say how much stands behind a sentence:
 **observed** means a person played it, **scripted** means real games played it on one Linux PC, driven by test scripts
 and compared frame by frame, and **from the code** or **from the record** means neither. Nobody has played this build
 by hand; what people played is the build of 2026-11-09 and 2026-11-10, see
@@ -27,14 +28,11 @@ by hand; what people played is the build of 2026-11-09 and 2026-11-10, see
   repository and must stay out of it. Starship builds its game data from your ROM; a source build needs it as
   `baserom.z64` in the repository folder, in z64 byte order (some dumps come in v64 or n64 order and must be swapped
   first; the ROM hashes it accepts are the entries of [`config.yml`](config.yml), and [CONTRIBUTING.md](CONTRIBUTING.md) has the build steps).
-- **The same build on every PC.** There is **no download yet**: the repository has no release
-  ([Releases](https://github.com/Clodmony/starship-coop/releases) is empty). A workflow that makes a draft release
-  with a Windows and a Linux package from a tag is built and has never run
-  ([#358](https://github.com/Clodmony/starship-coop/issues/358), [docs/coop/MAINTAINING.md](docs/coop/MAINTAINING.md),
-  "Releases"); GitHub CI has been off since 2026-11-07. Until a release exists each player builds the same commit from
-  source, `python tools/coop/build.py --config Release --assets` (steps and gotchas in
-  [docs/BUILDING.md](docs/BUILDING.md)), or one player makes a package with `python tools/coop/package.py --config
-  Release` and gives it to the others. A package holds the game and its settings, never game data.
+- **The same build on every PC.** Download [v0.2.0-coop-alpha1](https://github.com/Clodmony/starship-coop/releases/tag/v0.2.0-coop-alpha1),
+  the first pre-release, for Windows or Linux; everyone needs the same version. To build it yourself, check out the tag
+  `v0.2.0-coop-alpha1` (another commit has another build id and is refused) and run `python tools/coop/build.py --config
+  Release --assets` (steps and gotchas in [docs/BUILDING.md](docs/BUILDING.md)). A download holds the game and its
+  settings, never game data.
 - **Linux package:** it needs the shared libraries of Ubuntu 24.04 (`libzip.so.4`, `libtinyxml2.so.10`,
   `libspdlog.so.1.12`, `libfmt.so.9`) and does not start on a newer distribution
   ([#121](https://github.com/Clodmony/starship-coop/issues/121)). A source build has no such limit.
@@ -186,8 +184,8 @@ desync, on a test build that is `coop` plus the open pull requests below (observ
 That build is merged into `coop` (2026-11-11), which fixes the first Windows against Linux fault
 ([#186](https://github.com/Clodmony/starship-coop/issues/186)); the stacked pull requests it was made of are closed with a note.
 Sessions on the evening of 2026-11-10 (a Windows host and a Linux joining player, up to three levels and two maps) found
-and fixed two more faults: the map reading each PC's own save, and an Aquas eel reading its smoke position from outside an array. The first public release still waits for a Windows Release check
-([#145](https://github.com/Clodmony/starship-coop/issues/145)) and for the open issues below.
+and fixed two more faults: the map reading each PC's own save, and an Aquas eel reading its smoke position from outside an array. The first pre-release came out on 2026-12-30; a full release still waits for a run of the current build on two real PCs
+([#2](https://github.com/Clodmony/starship-coop/issues/2)).
 
 **Added on 2026-11-11, tested by scripts on one Linux PC and not yet played by hand:** a lost player or a desync starts
 the level again from the host's state instead of ending the session ([decision 0014](docs/coop/decisions/0014-the-session-survives.md)),
@@ -230,7 +228,7 @@ Nothing waits in a pull request (the work of 2026-11-12 above is in `coop` with 
 | What | Where |
 |---|---|
 | What a session does after a desync or a lost player: the level starts again from the host's state, proven with real games on one PC only; the text of the rules waits for the owner | [decision 0014](docs/coop/decisions/0014-the-session-survives.md), [WP-23](https://github.com/Clodmony/starship-coop/issues/21) |
-| A run on two PCs | [#2](https://github.com/Clodmony/starship-coop/issues/2): needed before a first public release. Windows Release matches itself, Debug and every rate ([#145](https://github.com/Clodmony/starship-coop/issues/145)); Windows against Linux parted at frame 22 on the first try ([#186](https://github.com/Clodmony/starship-coop/issues/186), [#187](https://github.com/Clodmony/starship-coop/issues/187)) |
+| A run on two PCs | [#2](https://github.com/Clodmony/starship-coop/issues/2): needed before a full release, still open for v0.2.0-coop-alpha1. Windows Release matches itself, Debug and every rate ([#145](https://github.com/Clodmony/starship-coop/issues/145)); Windows against Linux parted at frame 22 on the first try ([#186](https://github.com/Clodmony/starship-coop/issues/186), [#187](https://github.com/Clodmony/starship-coop/issues/187)) |
 | Real Steam test | [WP-26](https://github.com/Clodmony/starship-coop/issues/24): needs two PCs and two Steam accounts |
 | Lag and loss testing | [WP-27](https://github.com/Clodmony/starship-coop/issues/25) |
 | Game rules: lives, respawn, routes, score | Decisions [0006](docs/coop/decisions/0006-human-flown-wingman.md), [0007](docs/coop/decisions/0007-lives-and-respawn.md) [0008](docs/coop/decisions/0008-routes-and-score.md) and [0012](docs/coop/decisions/0012-taken-wingman-scenes.md) are Accepted, [0009](docs/coop/decisions/0009-vehicles-cutscenes-save.md) is Proposed (item 6, vehicles, is Accepted), then [WP-16](https://github.com/Clodmony/starship-coop/issues/14) and [WP-17](https://github.com/Clodmony/starship-coop/issues/15) |
