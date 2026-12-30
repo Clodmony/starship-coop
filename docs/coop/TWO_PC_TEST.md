@@ -11,10 +11,9 @@ one happens, is caught, repaired and reported.
 
 ## Before you start
 
-- **The same build on both PCs.** There is no download: GitHub CI is off, its last builds are of 2026-11-07 and
-  older than everything this page describes, and no release exists yet (the workflow for one is built and has not run,
-  `docs/coop/MAINTAINING.md`, "Releases"). So one player builds a package (`python tools/coop/package.py --config
-  Release`) and sends it to the other, or both build the same commit from source: two builds of the same commit made
+- **The same build on both PCs.** Download the same release on both ([v0.2.0-coop-alpha1](https://github.com/Clodmony/starship-coop/releases/tag/v0.2.0-coop-alpha1)).
+  To test a newer commit, one player builds a package (`python tools/coop/package.py --config Release`) and sends it to
+  the other, or both build the same commit from source: two builds of the same commit made
   with different compiler versions count as different platforms, see the next point.
 - **Windows and Linux may meet.** A Windows game and a Linux game join one session, and both see a warning that names
   the two platforms. Nobody has shown yet that the two compute the same game (decision 0010), so such a session may
