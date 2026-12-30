@@ -1,5 +1,7 @@
 # Starship Co-op
 
+[![Total downloads](https://img.shields.io/github/downloads/Clodmony/starship-coop/total?label=total%20downloads)](https://github.com/Clodmony/starship-coop/releases)
+
 **Star Fox 64 campaign co-op for [Starship](https://github.com/HarbourMasters/Starship), the native PC port of the
 Star Fox 64 decompilation.** Fly the Lylat System online with friends, each player in their own Arwing on their own
 PC.
