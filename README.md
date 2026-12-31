@@ -177,7 +177,7 @@ No dates are promised for any of this.
 
 ## Current state
 
-Last updated 2026-11-12. For the live list see the [open issues](https://github.com/Clodmony/starship-coop/issues) and
+Last updated 2026-12-31. For the live list see the [open issues](https://github.com/Clodmony/starship-coop/issues) and
 the [roadmap](docs/coop/ROADMAP.md).
 
 **Two real games stay in step through all of Corneria on one PC, and two people have played the whole campaign on two
@@ -201,7 +201,7 @@ equal on every frame, while Sector X's Spyborg and Titania's Goras go after the 
 
 **Added on 2026-11-13, tested by scripts on one Linux PC and not yet played by hand:** in Macbeth a train car's turret shots and the blast of train car 7 hurt every tank, not player 0 only ([#280](https://github.com/Clodmony/starship-coop/issues/280)); Sector Y's robots turn head and gun to the human they shoot at, and the Granga's plasma spread stays around the human it aims at ([#281](https://github.com/Clodmony/starship-coop/issues/281)).
 
-**Added on 2026-11-17, tested by scripts on one Linux PC and not yet played by hand:** when a session ends, every player keeps the planet flags it earned (played, clear, medal) in their own save, and the co-op window names the planets ([decision 0017](docs/coop/decisions/0017-what-a-session-earns.md), [#373](https://github.com/Clodmony/starship-coop/issues/373)). A planet the host had cleared before is earned by nobody, which is open for the owner; rankings are not kept.
+**Added on 2026-11-17, tested by scripts on one Linux PC and not yet played by hand:** when a session ends, every player keeps the planet flags it earned (played, clear, medal) in their own save, and the co-op window names the planets ([decision 0017](docs/coop/decisions/0017-what-a-session-earns.md), [#373](https://github.com/Clodmony/starship-coop/issues/373)). A planet the host had cleared before is earned by nobody; rankings are not kept.
 
 ### What works
 
@@ -223,21 +223,21 @@ Everything here is tested by scripts, on Linux; determinism also on Windows (Rel
 
 ### In progress
 
-Nothing waits in a pull request (the work of 2026-11-12 above is in `coop` with the combined test build 6, which nobody has played by hand). The next step is the same two-PC campaign again on the build that is on `coop` now: see [TWO_PC_TEST.md](docs/coop/TWO_PC_TEST.md). The player-facing text above was written for the test build and has had only the corrections this merge needs; a full pass is still open ([WP-31](https://github.com/Clodmony/starship-coop/issues/27)).
+All finished work is in `coop`, and the first pre-release is out ([v0.2.0-coop-alpha1](https://github.com/Clodmony/starship-coop/releases/tag/v0.2.0-coop-alpha1)). It passed the full test run (62 of 62 steps on 2026-12-29), but there is no record yet of people playing it. Next is a run on two PCs, one of them Windows: see [TWO_PC_TEST.md](docs/coop/TWO_PC_TEST.md). The [roadmap](docs/coop/ROADMAP.md) lists what comes after that.
 
 ### What is open
 
 | What | Where |
 |---|---|
-| What a session does after a desync or a lost player: the level starts again from the host's state, proven with real games on one PC only; the text of the rules waits for the owner | [decision 0014](docs/coop/decisions/0014-the-session-survives.md), [WP-23](https://github.com/Clodmony/starship-coop/issues/21) |
-| A run on two PCs | [#2](https://github.com/Clodmony/starship-coop/issues/2): needed before a full release, still open for v0.2.0-coop-alpha1. Windows Release matches itself, Debug and every rate ([#145](https://github.com/Clodmony/starship-coop/issues/145)); Windows against Linux parted at frame 22 on the first try ([#186](https://github.com/Clodmony/starship-coop/issues/186), [#187](https://github.com/Clodmony/starship-coop/issues/187)) |
+| A real connection drop between two PCs: coming back, or the level starting again, is proven on one PC only | [decision 0014](docs/coop/decisions/0014-the-session-survives.md), [decision 0016](docs/coop/decisions/0016-resume-and-repair.md), [#267](https://github.com/Clodmony/starship-coop/issues/267) |
+| A run of the current build on two PCs, Windows against Linux | [#2](https://github.com/Clodmony/starship-coop/issues/2): needed before a full release |
 | Real Steam test | [WP-26](https://github.com/Clodmony/starship-coop/issues/24): needs two PCs and two Steam accounts |
-| Lag and loss testing | [WP-27](https://github.com/Clodmony/starship-coop/issues/25) |
-| Game rules: lives, respawn, routes, score | Decisions [0006](docs/coop/decisions/0006-human-flown-wingman.md), [0007](docs/coop/decisions/0007-lives-and-respawn.md) [0008](docs/coop/decisions/0008-routes-and-score.md) and [0012](docs/coop/decisions/0012-taken-wingman-scenes.md) are Accepted, [0009](docs/coop/decisions/0009-vehicles-cutscenes-save.md) is Proposed (item 6, vehicles, is Accepted), then [WP-16](https://github.com/Clodmony/starship-coop/issues/14) and [WP-17](https://github.com/Clodmony/starship-coop/issues/15) |
-| Other levels, bosses and cutscenes | [WP-19](https://github.com/Clodmony/starship-coop/issues/17), [#136](https://github.com/Clodmony/starship-coop/issues/136) |
+| Game rules: two open questions, and tests with three and four players | [#343](https://github.com/Clodmony/starship-coop/issues/343), [#346](https://github.com/Clodmony/starship-coop/issues/346), [#344](https://github.com/Clodmony/starship-coop/issues/344) |
+| All-range levels: a lock-on stays when its target leaves the view | [#388](https://github.com/Clodmony/starship-coop/issues/388) |
+| A crash seen once when a level loads from the map | [#387](https://github.com/Clodmony/starship-coop/issues/387) |
 | macOS build | [WP-01](https://github.com/Clodmony/starship-coop/issues/1) |
 | Local split screen | [WP-13](https://github.com/Clodmony/starship-coop/issues/11), [WP-15](https://github.com/Clodmony/starship-coop/issues/13) |
-| A downloadable build, the full campaign run with scripts, and the rest of the player docs | [WP-31](https://github.com/Clodmony/starship-coop/issues/27) (the "How to play" section above is written; a download is missing), [WP-32](https://github.com/Clodmony/starship-coop/issues/28) |
+| A campaign run by people on the current build | [WP-32](https://github.com/Clodmony/starship-coop/issues/28) |
 
 ## Goal
 
