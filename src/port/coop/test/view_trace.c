@@ -32,17 +32,19 @@ typedef enum {
     VIEW_POKE_HIT,
     VIEW_POKE_DOWN,
     VIEW_POKE_GUNS,
+    VIEW_POKE_LASERS,
 } ViewPokeKind;
 
 typedef struct {
     s32 frame;
+    s32 level; // gCurrentLevel it waits for, -1 for any (#380)
     s32 player;
     ViewPokeKind kind;
     f32 value; // a whole number, but for guns, which can take a half step
     bool done;
 } ViewPoke;
 
-static const char* sPokeNames[] = { "shields", "bombs", "lives", "boost", "hit", "down", "guns" };
+static const char* sPokeNames[] = { "shields", "bombs", "lives", "boost", "hit", "down", "guns", "lasers" };
 
 static ViewPoke sPokes[VIEW_POKES_MAX];
 static s32 sPokeCount = 0;
@@ -78,6 +80,9 @@ static void CoopViewTrace_Poke(ViewPoke* poke) {
             // Where the laser guns of the Arwing are (-10 fully out, in steps of 0.5 as Player_Shoot moves them);
             // laserGunsXpos follows from it (#192).
             player->arwing.laserGunsYpos = poke->value;
+            break;
+        case VIEW_POKE_LASERS:
+            gLaserStrength[poke->player] = (LaserStrength) (s32) poke->value; // #380
             break;
     }
 }
@@ -149,6 +154,75 @@ static void CoopViewTrace_WriteTags(void) {
     if (tags == 0) {
         fputc('-', sFile);
     }
+}
+
+// How deep in the camera this client drew the nearest target sits that the player it looks through still holds a
+// lock-on on after the draw (#382): negative in front of the camera, 0 and up behind it. Worked out here from the eye
+// and the target point the draw left (gPlayCamEye, gPlayCamAt), not through the view module's matrices, so that the
+// trace judges the release of a lock-on by itself. The depth of a point does not depend on the camera's roll.
+static void CoopViewTrace_WriteLockDepth(void) {
+    s32 view = CoopPlayers_ViewIndex();
+    Vec3f look = { gPlayCamAt.x - gPlayCamEye.x, gPlayCamAt.y - gPlayCamEye.y, gPlayCamAt.z - gPlayCamEye.z };
+    f32 length = VEC3F_MAG(&look);
+    f32 nearest = 0.0f;
+    s32 locks = 0;
+    s32 j;
+
+    for (j = 0; (j < ARRAY_COUNT(gActors)) && (length > 0.0f); j++) {
+        const Actor* actor = &gActors[j];
+        f32 depth;
+
+        if ((actor->obj.status != OBJ_ACTIVE) || (actor->lockOnTimers[view] == 0)) {
+            continue;
+        }
+        depth = -((actor->obj.pos.x - gPlayCamEye.x) * look.x + (actor->obj.pos.y - gPlayCamEye.y) * look.y +
+                  (actor->obj.pos.z + gPathProgress - gPlayCamEye.z) * look.z) /
+                length;
+        if ((locks++ == 0) || (depth > nearest)) {
+            nearest = depth;
+        }
+    }
+    if (locks == 0) {
+        fputs(" lockz=-", sFile);
+    } else {
+        fprintf(sFile, " lockz=%.1f", nearest);
+    }
+}
+
+// The lock-on marks this client drew, and the lock-ons and charge they come from (#379).
+static void CoopViewTrace_WriteLocks(void) {
+    s32 count = 0;
+    s32 i;
+    s32 j;
+
+    fputs(" marks=", sFile);
+    for (i = 0; i < COOP_PLAYERS_MAX; i++) {
+        Vec3f pos;
+        f32 scale;
+        f32 turn;
+
+        if (CoopView_TakeLockMark(i, &pos, &scale, &turn)) {
+            fprintf(sFile, "%s%d:%.1f,%.1f,%.1f,%.3f,%.1f", (count++ == 0) ? "" : ";", i, pos.x, pos.y, pos.z, scale,
+                    turn);
+        }
+    }
+    if (count == 0) {
+        fputc('-', sFile);
+    }
+    fputs(" locks=", sFile);
+    for (i = 0; i < CoopPlayers_Count(); i++) {
+        s32 locks = 0;
+
+        for (j = 0; j < ARRAY_COUNT(gActors); j++) {
+            locks += (gActors[j].obj.status == OBJ_ACTIVE) && (gActors[j].lockOnTimers[i] != 0);
+        }
+        fprintf(sFile, "%s%d", (i == 0) ? "" : ",", locks);
+    }
+    fputs(" charge=", sFile);
+    for (i = 0; i < CoopPlayers_Count(); i++) {
+        fprintf(sFile, "%s%d", (i == 0) ? "" : ",", gChargeTimers[i]);
+    }
+    CoopViewTrace_WriteLockDepth();
 }
 
 static void CoopViewTrace_OnGamePostUpdate(IEvent* event) {
@@ -230,6 +304,7 @@ static void CoopViewTrace_OnGamePostUpdate(IEvent* event) {
             fputs(" hudlives=-", sFile);
         }
     }
+    CoopViewTrace_WriteLocks();
     CoopViewTrace_WriteSfx();
     fputc('\n', sFile);
     if ((gGameFrameCount % 60) == 0) {
@@ -237,7 +312,8 @@ static void CoopViewTrace_OnGamePostUpdate(IEvent* event) {
     }
 
     for (i = 0; i < sPokeCount; i++) {
-        if (!sPokes[i].done && (gGameFrameCount >= sPokes[i].frame)) {
+        if (!sPokes[i].done && (gGameFrameCount >= sPokes[i].frame) &&
+            ((sPokes[i].level < 0) || (sPokes[i].level == gCurrentLevel))) {
             sPokes[i].done = true;
             CoopViewTrace_Poke(&sPokes[i]);
         }
@@ -250,7 +326,8 @@ static void CoopViewTrace_ReadPokes(const char* text) {
         char what[16];
         u32 kind;
 
-        if (sscanf(text, "%d:%d:%15[a-z]:%f", &poke->frame, &poke->player, what, &poke->value) == 4) {
+        poke->level = -1;
+        if (sscanf(text, "%d:%d:%15[a-z]:%f@%d", &poke->frame, &poke->player, what, &poke->value, &poke->level) >= 4) {
             for (kind = 0; kind < ARRAY_COUNT(sPokeNames); kind++) {
                 if (strcmp(what, sPokeNames[kind]) == 0) {
                     poke->kind = (ViewPokeKind) kind;

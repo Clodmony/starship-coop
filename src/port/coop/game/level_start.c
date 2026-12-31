@@ -165,8 +165,11 @@ static void Row_Set(const StartRow* row, s32 i, int32_t value) {
     }
 }
 
-// newLevel: the hit count of the level is 0, as Map_PlayLevel leaves it for a level the map starts. checkpoint: the
-// level starts where this game's checkpoint is.
+// newLevel: the hit count of the level is 0, as Map_PlayLevel leaves it for a level the map starts, and players 2-4
+// have a single laser and 3 bombs: a level started from outside one is where they join, and a player that joins starts
+// single with 3 bombs (decision 0007 rules 14 and 15, #380, #384), whatever this game's slots still hold from a session
+// before. Every other level start carries each player's own strength and bombs as they are. checkpoint: the level
+// starts where this game's checkpoint is.
 static void LevelStart_Fill(CoopLevelStart* out, uint8_t level, uint8_t phase, bool newLevel, bool checkpoint) {
     size_t r;
     s32 i;
@@ -177,7 +180,15 @@ static void LevelStart_Fill(CoopLevelStart* out, uint8_t level, uint8_t phase, b
     out->phase = phase;
     for (r = 0; r < ARRAY_COUNT(sRows); r++) {
         for (i = 0; i < sRows[r].count; i++) {
-            out->values[n++] = (newLevel && (sRows[r].data == (void*) &gHitCount)) ? 0 : Row_Get(&sRows[r], i);
+            if (newLevel && (sRows[r].data == (void*) &gHitCount)) {
+                out->values[n++] = 0;
+            } else if (newLevel && (sRows[r].data == (void*) gLaserStrength) && (i > 0)) {
+                out->values[n++] = LASERS_SINGLE;
+            } else if (newLevel && (sRows[r].data == (void*) gBombCount) && (i > 0)) {
+                out->values[n++] = 3; // as Player_Setup gives player 0 at a new game
+            } else {
+                out->values[n++] = Row_Get(&sRows[r], i);
+            }
         }
     }
     out->values[n++] = checkpoint;
@@ -362,6 +373,16 @@ static void LevelStart_SettleAudio(void) {
     }
 }
 
+// Set by CoopLevelStart_Enter, taken by the next Game_ChangeScene (CoopLevelStart_TakeSceneHold).
+static bool sSceneHold = false;
+
+bool CoopLevelStart_TakeSceneHold(void) {
+    bool hold = sSceneHold;
+
+    sSceneHold = false;
+    return hold;
+}
+
 void CoopLevelStart_Enter(const CoopLevelStart* start) {
     size_t r;
     s32 i;
@@ -390,10 +411,13 @@ void CoopLevelStart_Enter(const CoopLevelStart* start) {
     // one already loaded resets nothing, and then the voice sequence runs on with the tempo where this game's own
     // history left it, so a radio line ends one frame apart on two games (#230). Going into Macbeth from the boot logo
     // or from Macbeth, for example: both use AUDIOSPEC_MA. After the reset the voice player starts over a fixed number
-    // of frames after this call. A game that is in the level's scene already gets to Play_Init 2 frames sooner
-    // (Game_ChangeScene loads no scene), so it is in step with the others only if they come from that scene too.
+    // of frames after this call. A game that is in the level's scene already would get to Play_Init 2 frames sooner
+    // (Game_ChangeScene holds only for a new scene), so it holds those 2 frames too: a host that ran on alone into its
+    // game over and the map while a lost client came back, and that client still in the level, parted at level frame
+    // 10 on the voice player (#375).
     CoopAudioTrace_Enter(start->level, start->run); // no-op unless SF64_COOP_AUDIO_TRACE is set (#289)
     LevelStart_SettleAudio();
     sAudioSpecId = AUDIOSPEC_24;
     Map_LevelStart_AudioSpecSetup((LevelId) start->level);
+    sSceneHold = true;
 }

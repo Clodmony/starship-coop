@@ -44,7 +44,7 @@ Before sending or updating:
 | `coop_scope` | `players_visible`, `enemies`, `world_state` yes; `story` partial; `items` per-player | `README.md` "What the game does in a session": lockstep runs one world on every PC, so the level, enemies and bosses are shared; an item works for the player who takes it, lives and gold rings are the team's. `story` is partial because the host alone drives cutscenes, the radio and the route, and a story scene of a wingman a human flies goes to another character (decision 0012) |
 | `players` | 2 played, up to 4 in the code, 3 in scripted network tests | `README.md` "Goal" and "What works"; the `three` scenario of `tools/coop/lockstep_test.py` |
 | `networking` | `direct-ip`: a client connects to a host and port; the played sessions were over a VPN, which is one way to reach the port, not a requirement | `src/port/coop/net/transport.h`, decision 0004, `README.md` "Host and join" |
-| `status` | `alpha`: the nearest hub value. The README calls the project pre-alpha (no release, no download), and the notes say so | `README.md` status line; the hand-played campaign, issue #2 |
+| `status` | `alpha`: the nearest hub value. The README says alpha since the first pre-release (v0.2.0-coop-alpha1, 2026-12-30) | `README.md` status line; the hand-played campaign, issue #2 |
 | `qa` | `automated`, the project's own level | `docs/coop/QA.md` "Current project level". The campaign finished by hand on 2026-11-09 and 2026-11-10 (issue #2) fits the hub's words for `verified-playthrough`, but it ran on a test build from before the merge, so the claim is left to the owner |
 | `open_source` | `yes`, CC0 1.0 | `LICENSE.md` |
 | `made_with_coop_anything` | `true` | `AGENTS.md` |

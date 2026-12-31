@@ -9,7 +9,8 @@ Two players (up to four: built in the game layer, tested with three and four onl
 [QA.md](QA.md) lists it, #322) play the Star Fox 64 campaign together **online**: each player runs Starship on their
 own PC and sees the level from their own Arwing. Every player sees the same level: the same enemies, bosses, items,
 wingmen and route. The host's save holds the progress: a session plays on a copy of it on every PC, and no PC writes
-its save during a session ([0009](decisions/0009-vehicles-cutscenes-save.md), item 8).
+its save during a session ([0009](decisions/0009-vehicles-cutscenes-save.md), item 8). When the session ends, every
+PC adds the planet flags the session earned to its own save ([0017](decisions/0017-what-a-session-earns.md)).
 
 Local split screen (two players on one PC, the way versus mode renders) is deferred until after the first release.
 Nothing in the online design may rule it out.
@@ -132,7 +133,11 @@ Each needs a decision record before code depends on it. Proposals in brackets.
 3. A player goes down: decided in [0007](decisions/0007-lives-and-respawn.md). Players 2-4 return after 5 s for a
    life, at full shields; Fox is refilled on the spot for a life, one level at a time as each is proven (a level not
    yet open keeps the original restart). Fox down at pool 0 ends the run until a spike (#183) shows the lead role can
-   pass to a survivor. A player's shot hurts another player in all-range.
+   pass to a survivor. A player's shot hurts another player in all-range. Each player's laser strength is its own
+   and goes along from level to level; a player that joins or returns starts single, and a new game, the team's
+   restart and a retry take everyone's (0007 rule 14, #380). The bomb count is each player's own the same way; a
+   player that joins or returns has 3, and a new game, the restart and a retry give everyone 3 (0007 rule 15, #384).
+   A lock-on is let go by the camera of the player that holds it, on the same frame in every game (0007 rule 16, #382).
 4. Route choices and warps: decided in [0008](decisions/0008-routes-and-score.md). Any human player can earn a route or
    a warp. Player 0, the host, steers at a split from its own position and alone decides on the map (go on, change path;
    retry is the host's too, by 0007).
@@ -145,7 +150,9 @@ Each needs a decision record before code depends on it. Proposals in brackets.
 8. Save: decided in [0009](decisions/0009-vehicles-cutscenes-save.md), item 8. The host's progress is the session's
    save: the host sends it once at the session's level start, every game plays on a copy of it in memory with its own
    sound settings, no machine writes a real save during a session, and each reads its own back when the session
-   ends. What a session earns is not kept.
+   ends. What a session earns: decided in [0017](decisions/0017-what-a-session-earns.md), K2. Every game then adds
+   the planet flags the session's copy gained (played, clear, medal) to its own save and writes it once; rankings
+   and the ending-seen flag are not kept, and a planet the host had cleared before is not earned.
 
 ## 5. Sync model
 

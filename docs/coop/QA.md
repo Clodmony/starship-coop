@@ -12,7 +12,7 @@ Every PR states the QA level it reached and how. Levels follow Co-op Anything:
 `automated` needs at least two game clients sharing state. A run of one game is `none`, even when a script drove it and
 checked its state: the PR says what ran.
 
-Current project level: `automated`. Two real game clients in one session, on one PC, stay equal on every frame through all of Corneria (`python tools/coop/lockstep_test.py`), and, a level per session, from the start to the end of all 17 campaign levels (`python tools/coop/campaign.py`, #28; the route of 2026-11-11 in NOTES.md, with Bolse, Venom (Andross), Sector Y, Zoness and Area 6 finished after the pilot's changes of that day), and Andross' second part, which only Venom 2 leads to, from Venom 2 through the brain and the escape to the ending (`campaign.py --levels venom-2-andross`, #275, 2026-11-12). Not covered with real clients: a level that follows from the one before (each starts as a new game, no route state), a player who goes down (all but Corneria with `gInvincible`), two PCs, Windows, a real network, a Release build and more than two players. A full campaign was played by hand on two PCs on 2026-11-09 (issue #2); that record is not this one, and its level stays the owner's to enter.
+Current project level: `automated`. Two real game clients in one session, on one PC, stay equal on every frame through all of Corneria (`python tools/coop/lockstep_test.py`), and, a level per session, from the start to the end of all 17 campaign levels (`python tools/coop/campaign.py`, #28; the route of 2026-11-11 in NOTES.md, with Bolse, Venom (Andross), Sector Y, Zoness and Area 6 finished after the pilot's changes of that day), and Andross' second part, which only Venom 2 leads to, from Venom 2 through the brain and the escape to the ending (`campaign.py --levels venom-2-andross`, #275, 2026-11-12). With four games (`campaign.py --route all --players 4`, #28, 2026-11-16) all 18 levels of the route stay equal on every frame to their end; the tool counts 14, as in Titania, Aquas, Venom 2 and Macbeth two pilots share one spot on more than 5 % of the frames (#345). Not covered with real clients: a level that follows from the one before (each starts as a new game, no route state), a player who goes down (all but Corneria with `gInvincible`), two PCs, Windows, a real network and a Release build. A full campaign was played by hand on two PCs on 2026-11-09 (issue #2); that record is not this one, and its level stays the owner's to enter.
 
 ## Test identity
 
@@ -265,6 +265,242 @@ Running tests must never use or modify the owner's own `starship.cfg.json`, save
 ## Results
 
 Newest first. One block per run that matters (a milestone, a release, a QA level change).
+
+```
+date:       2026-12-29
+commit:     68418ad9 (the combined test build 6, merged into coop as 8d18cfc5 with the same tree); the gate of
+            v0.2.0-coop-alpha1
+identity:   ROM US 1.0, Linux, GCC 16.2, Debug and Release, OpenGL on a software renderer, no window; one PC, niced
+what ran:   python tools/coop/test_all.py --mixed --base-ref 07c03c1f, with SDL_GAMECONTROLLER_IGNORE_DEVICES naming the
+            PC's own gamepads
+result:     automated: RESULT: PASS, 62/62 steps, 22m57s; coop-off equal to 07c03c1f, Release equal to Debug (builds), no
+            tracked file changed. The run before it, without the variable, was 61/62: input failed (live 5/6), its trace
+            shows the scripted buttons on time with others on top. Derived: the PC's real gamepads reach the test game;
+            with them ignored input_test.py passed 20 of 20. The crash of #387 did not come back in either run. Not run:
+            Windows, two PCs, a real connection drop, a person playing.
+```
+
+```
+date:       2026-11-18
+commit:     issue/382-lockon-own-camera, fix 4fc1a01d, on issue/combined-test-6 1ef5aeac (the red on the build of
+            b94bf122, the trace's new field without the fix, with the scenarios of eafb670f; the wider steps on
+            02375786)
+identity:   ROM US 1.0, Linux, GCC 16.2, Debug, OpenGL on a software renderer, no window; two games on one PC over
+            loopback through the join driver, niced, one session at a time
+what ran:   python tools/coop/lockstep_test.py --no-build --jobs 2 --only lock_release,lock_release_all_range (red
+            before the fix, green on it); four breaks of the fix, each built and run the same way: the rails release
+            for slot 0 alone again 1/2 (lock_release fails), the all-range release for slot 0 alone again 1/2
+            (lock_release_all_range fails), every player judged from player 0's view 0/2, players 1 and up judged
+            from the camera each game draws 0/2 (both sessions part, desync reports at the first release);
+            python tools/coop/test_all.py --base-ref origin/issue/combined-test-6 --lanes 2 --only coop-off,views,
+            view-check,draw,hash-run-1,hash-run-2,determinism,full-level,campaign-4,shots,rails-2,rails-4,lockstep:
+            17/17 steps, lockstep 85/85 scenarios
+result:     automated, for the release of a lock-on by its own player's camera (#382, decision 0007 rule 16). Red:
+            player 1 kept a lock-on with its target nearer than the release depth in its own camera on 29 frames
+            (Corneria's rails, 13 of them behind it) and on 120 (Katina, 114 behind it); player 0 on none. Green:
+            none for either player; 3 lock-ons of player 1 ended at its camera on the rails and 1 on Katina, 4 of
+            player 0 on the rails as before; hashes equal on 3700 and 4000 frames. The depth is measured in each game
+            from the camera it drew, by the trace, not by the code under test. Co-op off: equal to a build of
+            1ef5aeac (coop-off). Not run: player 0 letting go in all-range (none of its targets came near on
+            Katina), Meteo's MeMora, three or four players with lock-ons, the rates and builds steps, Release,
+            Windows, two PCs, a person looking at the screen.
+```
+
+```
+date:       2026-11-18
+commit:     issue/384-own-bombs aa2d3312 on issue/combined-test-6 1ef5aeac: each player keeps its own bomb count from
+            level to level (decision 0007 rule 15, #384).
+identity:   ROM US 1.0, Linux, GCC 16.2, Debug, OpenGL software renderer, no window; two games on one PC over
+            loopback through the join driver, lockstep, niced, one session at a time, frame limit 8
+what ran:   on the fix: lockstep_test.py --no-build --only own_bombs_down,own_bombs_restart,own_lasers_down,
+            own_lasers_restart,own_bombs: 5/5.
+            four breaks, each built and run, sources restored and built again: the copy of player 0's count put back
+            in the join (the code before the fix): own_bombs 0/1, [6, 6] at player 1's join of Meteo; no 3 in
+            CoopPlayers_SetDown: own_bombs_down 0/1; no 3 in CoopPlayers_NewStart: own_bombs_restart 0/1; no 3 in
+            the level start from outside a level: own_bombs 1/1 (the break survives, see NOTES).
+            python tools/coop/build.py --quiet: build: OK.
+result:     automated. Pilots fly Corneria, player 1 joins with 3 bombs, a poke gives players 0 and 1 five and seven,
+            player 0 takes a bomb item: [6, 7] on Corneria's last frame, at Meteo's start, when player 1 joins 853
+            frames into it and 60 frames later, on both games, equal on 13789 frames. A player 1 that goes down has 3
+            from that frame through its return, player 0 keeps 5 (2700 frames). Player 0 down with the refill
+            closed: both 3 from the restart on (2700 frames).
+            Not run: test_all.py; the default lockstep run; a new game inside a session, the map's retry, a lobby
+            start after an earlier session, a player still down at the level's end; three and four games; all-range;
+            Release; Windows; two PCs; a person.
+```
+
+```
+date:       2026-11-18
+commit:     issue/379-bot-reticle, fix edcf98fd, on issue/combined-test-6 2c7326e9 (the red on the build of 93bc6401,
+            the trace without the fix)
+identity:   ROM US 1.0, Linux, GCC 16.2, Debug, OpenGL on a software renderer, no window; two games on one PC over
+            loopback through the join driver, niced, one session at a time
+what ran:   python tools/coop/lockstep_test.py --no-build --jobs 2 --only lock_marks,lock_marks_all_range (red on
+            93bc6401, green on edcf98fd); four mutants of the fix, each built and run the same way: the whole fix
+            reverted 0/2, the rails placement removed 1/2 (lock_marks fails), the all-range loop back on gCamCount
+            1/2 (lock_marks_all_range fails), the indicator loop back on gCamCount 0/2
+result:     automated, for the lock-on mark of players 1 and up (#379). Red: player 1 held a lock-on on 491 frames
+            (rails) and 152 (Katina), and its mark was never drawn on its own client. Green: drawn on 464 and 129,
+            every new lock-on settled within 30 frames, only on the client that looks through player 1; hashes equal
+            on 3700 and 4000 frames; the simulation's trace the same as before on every common frame. The mark is
+            checked from the trace (where it was drawn, scale, turn), no picture was looked at. Not run: three or
+            four players, Release, Windows, two PCs, a person looking at the screen.
+
+commit:     issue/380-own-lasers on issue/combined-test-6 2c7326e9: each player keeps its own laser strength from
+            level to level (decision 0007 rule 14, #380). The fix is 1011154c, and the three breaks ran on it; the
+            other runs on the fix are on 222af48d, which differs from it in a comment and two READMEs.
+identity:   ROM US 1.0, Linux, GCC 16.2, Debug, OpenGL software renderer, no window; two games on one PC over
+            loopback through the join driver, lockstep, niced, one session at a time, frame limit 8
+what ran:   before (game code of 2c7326e9): lockstep_test.py --no-build --only own_lasers: 0/1, lasers [1, 0] on
+            Corneria's last frame, [1, 1] at player 1's join in level 1 (frame 853), on both games.
+            on the fix: lockstep_test.py --no-build --only own_lasers,own_lasers_other,own_lasers_down,
+            own_lasers_restart: 4/4. player_trace.py shots --players 2: PASS (with its old setup, which counted on
+            the copy: FAIL, 0 frames with two laser marks from an upgraded player 1, need 5).
+            three breaks, each built and run, sources restored and built again: the copy of player 0's value put
+            back in the join: own_lasers,own_lasers_other 0/2; no reset in CoopPlayers_SetDown: own_lasers_down 0/1;
+            no call at the restart: own_lasers_restart 0/1.
+            python tools/coop/build.py --quiet: build: OK.
+result:     automated. Pilots fly Corneria, player 0 takes a laser item, the map starts Meteo: on both games the
+            lasers of players 0 and 1 are [1, 0] on Corneria's last frame, at Meteo's start, when player 1 joins 853
+            frames into it and 60 frames later, equal on 13189 frames. The other way round (player 1 given hyper
+            lasers on Meteo's first frame, player 0 single): [0, 2] at the join and after, equal on 13789 frames. A
+            player 1 that goes down is single from that frame through its return, player 0 keeps twin (2700 frames).
+            Player 0 down with the refill closed: both single from the restart on (2700 frames).
+            Not run: test_all.py; the default lockstep run; a new game inside a session, the map's retry, a lobby
+            start after an earlier session, a player still down at the level's end; three and four games; all-range;
+            Release; Windows; two PCs; a person.
+```
+
+```
+date:       2026-11-17
+commit:     issue/373-k2-save-merge at fcf37a9b on issue/combined-test-6 1898ed4c: every player keeps the planet flags
+            a session earned (decision 0017, K2, #373)
+identity:   ROM US 1.0, Linux, GCC 16.2, Debug, OpenGL software renderer, no window; two games on one PC over
+            loopback, niced, one session at a time; save_merge_test.py has no game and no ROM
+what ran:   python tools/coop/save_merge_test.py: PASS, ASan and UBSan, 15 cases, 12 of 12 mutants caught (whole_byte:
+            the session's planet byte in place of the OR).
+            lockstep_test.py --jobs 1 --only save_kept,save_kept_host_had,save_kept_none,save_kept_window,map_saves,
+            map_saves_host_full,map_saves_equal,save,save_own,leave,handover,menu: 12/12.
+            save.c with the session's starting point removed, built: --only save_kept,save_kept_host_had 0/2 (the
+            client's save got the host's Meteo); restored and built again.
+            test_all.py --no-build --only checks,save-merge,menu,menu-asan,join,version: PASS, 8/8 steps, 6m57s.
+result:     automated. Two games with two different saves fly Corneria to its clear (equal on 11741 frames): each
+            default.sav afterwards is the one from before but for Corneria's byte (old OR a0) and the checksum, in the
+            save and its backup; the client's does not get the host's Meteo; no file changed while the session ran;
+            the co-op window (read from the real windows in save_kept_window) and the co-op log say `Kept from this
+            session: Corneria.` A session that ends 600 frames into Corneria leaves both files byte for byte. A host
+            that had Corneria cleared: nothing is earned, both files byte for byte, the client does not get the clear
+            (decision 0017 item 1 as written; open for the owner). Not covered: a medal with real games, expert mode,
+            a game over, three or four players, a session that ends by a desync or the host's leaving, Windows, two
+            PCs, Release, a person.
+```
+
+```
+date:       2026-11-17
+commit:     issue/262-sessions-docs (69b3b6bc) on issue/combined-test-6 80a8e8ee: four scenarios for the drops decision
+            0016 part A had read and not run, and the fault one of them found, fixed in session.c (a client on its way
+            back can wait for a recovery)
+identity:   ROM US 1.0, Linux, GCC 16.2, Debug, OpenGL software renderer; two games on one PC (three in resume_three
+            and survive_three), niced, one session at a time
+what ran:   lockstep_test.py --jobs 1 --only resume_repair (three sessions): ok on the fix; RESUME_REPAIR_ONLY=raced on a
+            throwaway build with the old refusal: FAILED, the level did not start again. On the fix (dae40f5e):
+            --only resume_level,resume_map,resume_silent 3/3; --only sim,desync_sim 2/2; --only
+            resume,resume_early,resume_refused,resume_gone,resume_three,left,host_left 7/7; --only
+            resync,resync_refused,steer,pause,stall,frozen,survive_desync,survive_three,survive_gaps_map_lost 9/9;
+            session_mutants.py --only recover_coming_back_*: all 4 breaks caught.
+            On 69b3b6bc: test_all.py --lanes 1 --base-exe <a build of 80a8e8ee> --only
+            checks,session,session-asan,session-mutants,session-mutants-asan,menu,menu-asan,join,coop-off,
+            replay-test,hash-run-2,desync_dump: PASS, 16/16 steps, 13m21s (session-mutants: all 462 breaks caught).
+            Before the fix, on 269cd7cd: test_all.py --lanes 1 --only
+            checks,coop-off,replay-test,exit-test,hash-run-2,join,menu,session,desync_dump: PASS, 12/12 steps
+result:     a client that stops dead 120 frames into the map, or on the second frame of the level after it, for 14 s
+            comes back into its slot and the session goes on: equal on 13240 and 13256 frames, the route equal, no
+            level start. No answer to the host's question: the level starts again after 5 s. A client lost at the
+            repair offer: back after 14 s its game says no, back after 24 s the host's repair has given up (20 s
+            before the barrier, not the 10 s at it: decision 0016 A.4 corrected); the level starts again, no repair
+            completes, no session ends. Fault found and fixed: a client whose own repair gave up while it was on its
+            way back ended its session (2 of 8 runs of that session by chance; forced by the session `raced`).
+            Found, not changed: a returning game is refused when a setting that changes the game changed during the
+            session (NOTES.md, 2026-11-16). NOT run: Windows, two PCs, a real connection that is cut (a stopped
+            process stands in), Release, three and four games for the new scenarios, the lockstep step as a whole,
+            lockstep-mutants and desync-mutants, a person. The QA level of the project does not change.
+```
+
+```
+date:       2026-11-16
+commit:     issue #370 branch on issue/combined-test-6 80a8e8ee
+identity:   ROM US 1.0, Linux, GCC 16.2, Debug, OpenGL software renderer; two games on one PC, niced, one session
+what ran:   lockstep_test.py --only bot (play_with_bot.py's bot against a stand-in for the person: the real co-op
+            window, clicked by the menu driver, at real time); play_with_bot.py by hand with nobody hosting, stopped with
+            Ctrl+C; check.py
+result:     the bot retries while nobody hosts, is refused with the setting named when the host's config differs,
+            joins with --settings-from, and its pilot flies player 2: hashes and input logs equal on 2700 frames of
+            Corneria. In the level the bot took 9% of a core. NOT run: a person, --window, other levels with the bot,
+            the bot going down, Release, Windows, two PCs. The QA level of the project does not change.
+
+commit:     the #28 branch at 9f417515 (src/port/coop/test/pilot_aim.c: Andross' eyes after his last hand, a bomb into
+            his inhale) on issue/combined-test-6 80a8e8ee
+identity:   ROM US 1.0, Linux, GCC, Debug, OpenGL software renderer; up to four games on one PC, niced, one session at a
+            time
+what ran:   campaign.py --route all --players 4; campaign.py --levels venom-2-andross --players 4 with five seeds
+            (default, 7,11,13,17,19,23, 101,...,606, 31,...,53, 59,...,79); --levels venom-andross,venom-2-andross
+            --players 2; --levels venom-andross --players 4; test_all.py --no-build --only checks,campaign-4,views
+            --lanes 1: PASS, 4/4 steps; lockstep_test.py --no-build --jobs 1: 74/74
+result:     all 18 levels of the route equal on every frame to their level complete with four players, no desync
+            report, Aquas (#366) included; the tool counts 14/18 as four levels break the one-spot rule of #345
+            (Titania, Aquas, Venom 2 at 5.7 %, Macbeth). venom-2-andross with four pilots finishes on all five seeds
+            (level frames 11050 to 14903; on 80a8e8ee 33142 on the default seed, and two of the seeds hit the 50000
+            cap with fix 1 alone). NOT run: Release, Windows, two PCs, a real network, a person, route state between
+            levels, --mortal, the mutation suites (no session, net or lockstep code changed). The QA level of the
+            project does not change: automated.
+```
+
+```
+date:       2026-11-16
+commit:     issue/345-four-pilots (abd5e309; the escape runs on 7b2ce117, abd5e309 only wraps two lines) on
+            issue/combined-test-6 82a44d62
+identity:   ROM US 1.0, Linux, GCC, Debug, OpenGL software renderer; up to four games on one PC, niced, one session at a
+            time
+what ran:   campaign.py --players 4 --levels venom-andross (base 82a44d62 and 1a70bf21); --players 3 --levels
+            venom-andross (base), --levels meteo (abd5e309); lockstep_test.py --only escape_look_three and
+            escape_look_four --levels cases_inv (each step of the pilot's room, see NOTES 2026-11-16); test_all.py
+            --no-build --only checks,campaign-4 --lanes 1: PASS, 3/3 steps; lockstep_test.py --no-build --jobs 1: 72/74,
+            the two others (sim, desync_sim) lacked their programs and pass after building them: 2/2
+result:     Venom/Andross with four pilots: frames on one spot per pair 237, 435, 314 on base, at most 9 after (the 5%
+            rule passes); escape_look with three and four games runs a case on every player of the pilots' row, each in
+            reach, no two pilots in one another, hashes and probe logs equal. NOT run: the other escape sessions
+            (cases_noinv, route_*), the other rails levels with three or four, Release, Windows, two PCs, a person. The
+            QA level of the project does not change.
+```
+
+```
+date:       2026-11-15
+commit:     issue/267-resume (the resume after a drop, decision 0016 part A, Proposed) on issue/267-repair
+identity:   ROM US 1.0, Linux, GCC 16.2, Debug, OpenGL software renderer
+what ran:   lockstep_test.py --only resume,resume_early,resume_three,resume_refused,resume_gone; coop_session_test sim
+            (host_resume), coop_lockstep_test (reopen), coop_menu_test sim (resume); session_mutants.py 456/456,
+            lockstep_mutants.py 23/23; test_all.py --mixed --base-ref origin/issue/combined-test-6 on 7ab59440:
+            PASS, 61/61 steps, 17m24s
+result:     a client stopped for 33 s (past the transport time-out and the host's 10 s without input) comes back into
+            its slot and the level goes on where it stood: equal on every frame, no level start. In another slot, with
+            a no, or when the wait of 30 s is over, the level starts again. NOT run: Windows, two PCs, a real connection
+            that drops (a stopped process stands in), Release, a person. The QA level of the project does not change.
+```
+
+```
+date:       2026-11-15
+commit:     issue/267-repair (the repair of a desync in place, decision 0016, Proposed) on 07d9207b
+identity:   ROM US 1.0, Linux, GCC 16.2, Debug, OpenGL software renderer
+what ran:   lockstep_test.py --only resync,resync_targets,resync_three,resync_twice,resync_refused,resync_near,resync_lag;
+            --only sim,desync_sim,desync,survive_desync,survive_three,desync_three,handover (the scenarios that look at
+            the level start, now with SF64_COOP_TEST_NO_REPAIR=1); desync_mutants.py; check.py
+result:     the scripted runs of two to four games on one PC pass: a flipped bit of each kind of value is written back at
+            a barrier frame and the hash logs are equal from there to the end of the level run, with no level start; the
+            refusal and the second desync within 300 frames take the level start; desync_mutants.py 29 of 29 caught.
+            test_all.py --mixed --base-ref origin/issue/combined-test-6 on 30525d40 (the repair with the fixes of a
+            second model's review): PASS, 61/61 steps, 19m10s. NOT run: Windows, two PCs, a person. The QA level of the
+            project does not change.
+```
 
 ```
 date:       2026-11-15

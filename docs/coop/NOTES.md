@@ -9,6 +9,63 @@ Private notes (your paths, your PC, your logs) go in `local/`, not here.
 
 ## Build and run
 
+### 2026-11-16, #370: play with a bot, a launcher for a pilot client that joins a person's session
+
+`tools/coop/play_with_bot.py` starts one more game, the bot, that joins the session a person hosts from the co-op window
+of a normal game, and its test pilot flies player 2. The three questions the issue asked first, answered from the code
+and one scripted run (`lockstep_test.py --only bot`):
+
+**1. Can the bot join a session hosted from the normal menu?** Yes.
+
+Observed:
+- The join driver's client opens its session with `CoopNetSdl_Connect` and `CoopSession_Join`
+  (`src/port/coop/test/join_driver.c`, `Session_Open`), the same transport and session calls the window's Join takes
+  (`src/port/coop/ui/menu_window.cpp`, `kBackend`). The host cannot tell the two apart; the lockstep driver says the
+  same of its session: "from join_driver.h or the real menu" (`src/port/coop/test/lockstep_driver.h`).
+- `bot` hosts from the real co-op window, clicked by the menu driver (`src/port/coop/test/menu_driver.h`), at real time;
+  the bot joins as player 2, picks Falco, the window's Start starts Corneria, and the state hash logs and input logs
+  are equal on all 2700 frames compared.
+- The join driver tries once (`sTried`, `Session_Open`). A try at a port nobody hosts ends after the time-out with
+  "The connection timed out: nothing was heard from the other side." The tool starts the bot's game again then (`bot`
+  checks a second try happens before the window hosts).
+- The handshake compares the sim CVars, `gCheckpoint.<level>.<field>` among them
+  (`src/port/coop/session/sim_cvars.c`). A fresh config lacks what the person's game set: `bot` puts `gSkipBriefing` in
+  the host's config only, and the bot is refused with `Setting "Skip briefing" (gSkipBriefing): host 1, joining player
+  0` (identity.c). `--settings-from <config>` reads those CVars from the person's config, read only, and the next bot joins.
+- A join after the level started is refused (`STARTED_TEXT`, `src/port/coop/session/session.c`): the bot has to be in
+  before the person clicks Start.
+
+**2. What the pilot does in a menu, on the map, in a cutscene, and when the bot goes down.**
+
+Observed:
+- `CoopPilot_Fly` does nothing unless `gGameState == GSTATE_PLAY` and `gPlayState == PLAY_UPDATE`; it skips a parked
+  player and one not `PLAYERSTATE_ACTIVE`, and flies an Arwing (rails and all-range) and, on rails, the Landmaster and
+  Blue Marine (`src/port/coop/test/pilot.c`, `CoopPilot_Fly`).
+- The lockstep driver gives the pad only the pilot's slot of this game's seat; its A every 30 frames goes into slot 0
+  (`src/port/coop/test/lockstep_driver.c`, `Driver_Pad`). So a bot in seat 1 presses nothing in menus, on the map, in
+  cutscenes, in the pause menu and at the results screen. The results hold until every human pressed A or B, at most
+  30 s (`src/port/coop/game/score.h`): with the bot it goes on 30 s after the person's press.
+
+Derived (from the records, not run here):
+- The map is the host's alone (decision 0008), so the bot's silence there loses nothing.
+- When the bot's player goes down it comes back after 150 frames for a life of the shared pool (decision 0007) and the
+  pilot flies it again once it is `PLAYERSTATE_ACTIVE`. The bot is not invincible, so it spends the team's lives.
+- When the bot's game goes away (Ctrl+C, a crash), the host waits 15 s for the lost player and then, with nobody else
+  left, the session ends and the person plays on (decision 0014, items 3 and 8; `lockstep_test.py --only left`).
+
+**3. The CPU share of two games beside the owner's other programs.**
+
+Observed (one run, this PC, Debug, GCC, other workers' game tests running beside it): in Corneria, over 90 s of the
+level at real time, the bot took 9% of one core and the stand-in host 21%. The bot runs headless with software
+rendering and draws nothing (`SF64_COOP_TEST_NO_DRAW`), niced by 10. In an earlier run of the same scenario it was held
+for the host's input on 2712 frames, 83 s of the 90: lockstep waits in `SDL_Delay` steps
+(`src/port/coop/sync/lockstep_game.c`, `Sync_FrameIsReady`), so a bot that waits costs little.
+
+Unknown: the share of a person's game that draws on the GPU, of `--window`, of a Release build, and on Windows.
+
+Observed besides: the game runs 30 game frames a second at real time (2700 frames in 90 s), which sets the length of the
+bot's no-input replay (`FRAMES_PER_MINUTE` in the tool).
+
 ### 2026-11-15, #357, the nine boost gauge needle textures: no source found in the ROM
 
 Research only: no build, no game. ROM US 1.0 (SHA-1 `d8b1088520f7c5f81433292a9258c1184afa1457`), the tree of `dee185b8`,
@@ -1814,6 +1871,473 @@ Unknown:
 - Release config and macOS: not tried in this session.
 
 ## Engine and players
+
+### 2026-11-18, #382: a lock-on is let go by the camera of the player that holds it
+
+Identity: ROM US 1.0, branch `issue/382-lockon-own-camera` on `issue/combined-test-6` (`1ef5aeac`), fix at `4fc1a01d`,
+Linux, GCC 16.2, Debug, OpenGL on a software renderer, no window; two games on one PC over loopback through the join
+driver, niced, one session at a time. "Before" is the build of `b94bf122` (the trace's new field, no fix) with the
+scenarios of `eafb670f`. The owner's answer of 2026-11-18: a lock-on of player 1 and up is released by that player's
+own camera, as for player 0; decision 0007 has it as rule 16.
+
+Observed, code (lines as of this branch):
+
+- Three draw sites end a lock-on whose target is near the camera or behind it: `Actor_DrawOnRails` at a view depth
+  above -200 (`src/engine/fox_edisplay.c:1177-1183`), `Memora_DrawParts` above -500 (`src/engine/fox_enmy2.c:321-327`)
+  and `Actor_DrawAllRange` above -300 (`src/engine/fox_edisplay.c:1310-1320`). Upstream each takes the depth from the
+  camera being drawn; the two rails sites name slot 0, the all-range loop ran over `gCamCount` slots and judged the
+  slot of the camera drawn (`playerNum == gPlayerNum`).
+- In a session they ran for slot 0 alone, judged from player 0's view (`CoopView_LockOnZ`, #96, #379). The issue names
+  `CoopPlayers_ReleaseLockOns` (`src/port/coop/game/players.c:634`) as the way there; that function is the other
+  half, the rundown of a lock-on while its player's A is up, called from `Actor_Update`
+  (`src/engine/fox_enmy.c:2867`), and it ran for every player before.
+- `CoopView_BeginDraw` already worked out every player's camera before the draw, on every client, for the camera
+  angles (`src/port/coop/game/view.c:141-164`): eye and target point from `CoopView_Camera` (`:97-128`), which reads
+  the player's `cam.eye`, `cam.at`, `pos`, `trueZpos`, `zPath`, `yRot_114`, `xRot_120`, `alternateView`, `boostSpeed`
+  and `gGameFrameCount`, as `Display_Update` does for the camera drawn (`src/engine/fox_display.c:1880-1916`). It
+  kept a view matrix for player 0 only.
+- The fix: one view matrix per player (`sReference[COOP_PLAYERS_MAX]`, `view.c:20`, set for every player at `:157`),
+  `CoopView_LockOnZ` takes the player (`:262-274`), `CoopView_OtherLockOns` lets the lock-ons of players 1 and up go
+  at the two rails sites, where it already placed their marks (`:212-230`), and the all-range loop judges every slot
+  (`fox_edisplay.c:1315-1316`). Outside co-op `CoopView_LockOnZ` gives back the depth of the camera drawn, the loop
+  runs over `gCamCount` slots (`CoopPlayers_Count`, `players.c:119-124`) and `CoopView_OtherLockOns` does nothing.
+- The point judged is the actor's place (`obj.pos`, with `gPathProgress`), as for player 0 since #96; upstream's rails
+  site judges the point `info.targetOffset` above it, in the actor's own frame.
+
+Observed, the issue's Unknown, searched (`Actor_DrawAllRange` clears `lockOnTimers[gPlayerNum]` of an actor it did not
+draw, `fox_edisplay.c:1303-1305`, and `gPlayerNum` is the player a client looks through inside `Game_Draw`):
+
+- In a session `CoopView_DrawAnyway` sends every actor to its draw (`fox_edisplay.c:1224-1228`, `:1269-1273`), so
+  `sDrewActor` stays false only where `info.draw` is NULL in the branch for draw types other than 2 (`:1279`). The
+  branch for draw type 2 calls `info.draw` unchecked (`:1238`).
+- A lock-on starts only on an actor whose `info.targetOffset` is not 0 (`src/engine/fox_beam.c:1750-1754`; `:2163-2166`
+  only renews one that is there).
+- The seven actors without a draw function in the table all have a target offset of 0
+  (`src/engine/fox_edata_info.c:343`, `:358`, `:397`, `:398`, `:406`, `:407`, `:409`).
+- `info.draw` is written at run time in two places, each time to a function (`src/overlays/ovl_i4/fox_ka.c:821`,
+  `:2239`). `info.targetOffset` is set to something other than 0 at run time on event actors
+  (`src/engine/fox_enmy2.c:1170`, `:1224`; their draw is `ActorEvent_Draw`, `fox_edata_info.c:319`), on Titania's desert
+  crawler (`src/overlays/ovl_i5/fox_ti.c:1705`; `fox_edata_info.c:348`) and on Andross' actors 10 and 11
+  (`src/overlays/ovl_i6/fox_andross.c:1234-1235`), which are `OBJ_ACTOR_ALLRANGE` (`:581-600`). All have a draw
+  function. `Actor_Initialize` clears the whole actor, timers included (`src/engine/fox_enmy.c:182-190`).
+- The draw returns before all of this when a listener cancels `ObjectDrawPreSetupEvent` (`fox_edisplay.c:1201`). The
+  one listener is `CoopTeam_OnObjectDrawPreSetup` (`src/port/coop/game/team.c:597`); not read further here.
+
+Observed, runs (`lockstep_test.py --only lock_release,lock_release_all_range`: players 0 and 1 hold A for 400 frames
+and let go for 20, half a cycle apart, on Corneria's rails and on Katina; the view trace's new `lockz=` is the depth,
+in the camera the game drew, of the nearest target its own player still holds a lock-on on after the draw, worked
+out in the trace from `gPlayCamEye` and `gPlayCamAt`, `src/port/coop/test/view_trace.c`; counts are over the frames
+compared, 3700 and 4000):
+
+- Before, rails: player 1 held a lock-on on 505 frames, on 29 of them with its target nearer than 200 in its own
+  camera, on 13 of those behind it (as far as 332.1 behind); no lock-on of it ended at its camera. Player 0: 1115
+  frames, none nearer than 200 (nearest -203.9), 4 lock-ons ended at its camera (frames 1873, 1948, 3253, 3309).
+- Before, Katina: player 1 held a lock-on on 438 frames, on 120 with its target nearer than 300, on 114 behind it (as
+  far as 3989.8 behind). Player 0: 131 frames, its nearest target at -7796.3.
+- After, rails: player 1 476 frames, none nearer than 200 (nearest -208.9), 3 lock-ons ended at its camera (frames
+  1870, 3345, 3517). After, Katina: player 1 278 frames, none nearer than 300 (nearest -498.7), 1 ended at its camera
+  (frame 3430: its target came on at about 260 a frame, from -759.6 to -498.7, and the draw of the next frame let
+  go). Player 0's numbers are the same as before in both. Hashes equal on 3700 and 4000 frames.
+- The trace's own measure agrees with the game's for slot 0, which nothing here changed: no lock-on of player 0
+  outlived a draw past the depth, the nearest at -203.9 with the depth at -200.
+- Four breaks of the fix, each built and run with both scenarios: the rails release for slot 0 alone again (the
+  release taken out of `CoopView_OtherLockOns`): `lock_release` fails with the numbers of "before"; the all-range
+  release for slot 0 alone again (`playerNum < gCamCount` back): `lock_release_all_range` fails the same way; every
+  player judged from player 0's view: both fail (rails 3 frames, Katina 61, 60 of them behind); players 1 and up
+  judged from the camera each game draws: both sessions part at the first release, desync reports at frame 1870
+  (rails) and 3430 (Katina), region `actors`, and neither reaches its last frame.
+- `test_all.py --base-ref origin/issue/combined-test-6 --only coop-off,views,view-check,draw,hash-run-1,hash-run-2,
+  determinism,full-level,campaign-4,shots,rails-2,rails-4,lockstep` on `02375786`: 17/17 steps, `lockstep` 85/85
+  scenarios, `coop-off` equal to a build of `1ef5aeac`.
+
+Derived:
+
+- The clear of `lockOnTimers[gPlayerNum]` puts a 0 on a 0 in a session: no actor has both no draw function and a
+  target offset, so it cannot part the clients as the code stands. Left as upstream. An actor that gained a target
+  offset without a draw function would part them on its first lock-on, and the hash covers `lockOnTimers`, so the
+  desync check would name it.
+- The release is simulation state decided from state every client holds, so the hashes stay equal whichever camera a
+  game draws; the fourth break shows the check sees a release decided by the camera drawn.
+- A view of another player than the holder is not enough, on the rails either: with player 0's view for all, player 1
+  kept a lock-on 3 frames too long there.
+
+Unknown:
+
+- All-range, a target that leaves the camera's field: upstream also ends the lock-on of the camera's player when the
+  actor was not drawn (`fox_edisplay.c:1303-1305`: outside the view cone, behind, or too far). In a session that runs
+  for no player, Fox included, since #96 (every actor counts as seen), so a target that leaves the screen to the
+  side stays locked while A is held. Whether each player's own view should bring that back is a rule for the owner;
+  not built.
+- Player 0 in all-range: none of its targets came near on Katina (nearest -7796.3), so no run shows slot 0 letting
+  go there. It is the same loop and the same line as player 1's.
+- Meteo's MeMora (depth 500): not run. Three or four players with lock-ons: not run (`campaign-4` flies four pilots
+  on Fortuna, and the pilot never holds A). Release, Windows, two PCs: not run. No picture was looked at.
+- A player that is down, parked or in a cut: its view is made from what its `Player` holds then; no run looked at a
+  lock-on of such a player.
+
+Test tool, not an issue: `lock_marks` and `lock_marks_all_range` count over the whole trace, and a game plays on a
+few frames after the scenario's last one, each run another number, so their counts (not their verdict) can differ
+between two runs of one build. `lock_release*` cut the trace at the last frame compared.
+
+### 2026-11-18, #384: who holds which bomb count, and why a joining player got player 0's
+
+#380 found that `CoopPlayers_JoinFromPlayer0` copied player 0's `gBombCount` to every player that joins. The owner's
+answer on the issue (2026-11-18): each player keeps its own bombs, the same rule as the lasers; a returning or
+lobby-start player gets the usual 3. Decision 0007 has it as rule 15. Lines are at `aa2d3312`.
+
+**Observed (code)**
+
+- `gBombCount[4]` (`src/engine/fox_context.c:364`) is one value per player index. A bomb fired takes one from the
+  shooter's (`Player_SmartBomb`, `src/engine/fox_play.c:3220-3227`; the lock-on bomb, `:3442-3445`), a bomb item adds
+  one to the collector's (`src/engine/fox_enmy.c:2256`), and the HUD caps every player's at 9
+  (`src/engine/fox_hud.c:3474-3478`).
+- The game gives 3 for its own index only, `gPlayerNum`, which is 0 in co-op: a new game (`Player_Setup`, the
+  `gClearPlayerInfo` block, `fox_play.c:4942`), the restart of a level (`PLAYERSTATE_NEXT`, `:6190`), the map's retry
+  (`Map_RetryCourse`, `src/overlays/ovl_menu/fox_map.c:3644`). Versus sets everyone's to 0 (`fox_play.c:2808`).
+  `Play_Init` and a change of level write nothing: upstream, Fox takes his bombs from level to level.
+- The level start table holds a row of four values, `X(gBombCount, s32)` (`src/port/coop/game/level_start.c:81`), so,
+  as for the lasers, the table never gave player 0's value to anyone; the copy was `COPY_FROM_0(gBombCount)` in
+  `CoopPlayers_JoinFromPlayer0` (`players.c:236` at `1ef5aeac`).
+- A return for a life already gave 3 (`CoopPlayers_ReturnFromDown`, `src/port/coop/game/players.c:283`), and so does
+  Fox's refill (`:468`).
+- Changed here: the join copies no bombs; `CoopPlayers_SetDown` gives 3 (`players.c:479`); `CoopPlayers_NewStart`
+  (was `CoopPlayers_SingleLasers`, `:665-675`) gives players 2-4 3 where the original gives player 0 3; the level start
+  from outside a level gives players 2-4 3 (`level_start.c:187-188`). The player trace writes `bombs=` per player
+  (`src/port/coop/test/player_trace.c:189-192`).
+
+**Observed (runs; identity in `docs/coop/QA.md`, 2026-11-18, #384)**
+
+- `own_bombs` (pilots, Corneria through the map into Meteo): player 1 joins Corneria with 3 bombs (`[3, 3]`), a poke on
+  Corneria frame 2000 gives `[5, 7]`, player 0 picks up a bomb item later (`[6, 7]` on Corneria's last frame), and
+  Meteo's start, player 1's join 853 frames into it and 60 frames later all show `[6, 7]`, the same on both games,
+  equal on 13789 frames.
+- With the copy put back (the code before this fix): `[6, 6]` at that join and after: player 1 lost its 7 for player
+  0's 6. Both games made the same mistake; the hashes would not have shown it.
+- `own_bombs_down`: `[5, 7]` on frame 1800, `[5, 3]` from 1801 (player 1 out) through its return at 1951. Without the
+  line in `CoopPlayers_SetDown`: `[5, 7]` on frame 1801.
+- `own_bombs_restart`: `[5, 7]` on frame 1810, `[3, 3]` on every frame after the restart. Without the line in
+  `CoopPlayers_NewStart`: `[3, 7]` on the restart's frame 0.
+
+**Derived**
+
+- That a player that goes down has 3 from that frame on (not from its return), and that a new game, the team's restart
+  and the retry give every player 3, follow from rule 14 and from what the copy did there before (it gave everyone
+  Fox's fresh 3). They are not the owner's words.
+
+**Unknown**
+
+- The line in the level start (`level_start.c:187`) has no test that fails without it: with it removed, `own_bombs`
+  still passes, as player 1 joins Corneria with 3 either way (guess: the host's slot already holds 3 from the new
+  game's `CoopPlayers_NewStart`, or from a test start; not traced). A test needs a lobby start after a session that
+  left a player 2-4 with another count. Not filed as an issue (AGENTS.md rule 12).
+- Not run: a new game inside a session, the map's retry, a player still down at a level's end, three and four games,
+  all-range, Release, Windows, two PCs.
+
+### 2026-11-18, #379: the lock-on mark of players 1 and up was never placed or drawn
+
+Identity: ROM US 1.0, branch `issue/379-bot-reticle` on `issue/combined-test-6` (`2c7326e9`), fix at `edcf98fd`,
+Linux, GCC 16.2, Debug, OpenGL on a software renderer, no window; two games on one PC over loopback through the join
+driver, niced, one session at a time. "Before" is the build of `93bc6401` (the trace and the test, no fix).
+
+Observed, code:
+
+- `gCamCount` stays 1 in co-op (`src/port/coop/game/players.h:5-8`). Three draw sites that place or draw the red
+  lock-on mark loop over it or name slot 0 only: `Actor_DrawOnRails` places slot 0 alone
+  (`src/engine/fox_edisplay.c:1177-1183`), `Actor_DrawAllRange` loops `playerNum < gCamCount`
+  (`src/engine/fox_edisplay.c:1309`), `Display_LockOnIndicator` loops `i < gCamCount`
+  (`src/engine/fox_display.c:1719`); `Memora_DrawParts` places slot 0 alone (`src/engine/fox_enmy2.c:321-327`).
+- The lock-on itself is per player: a search shot sets `lockOnTimers[shot->sourceId]` and resets that player's
+  settle animation, `D_display_801615B8` to 3 and `D_display_801615A8` to 300 (`src/engine/fox_beam.c:1754-1762`);
+  `CoopPlayers_ReleaseLockOns` runs each player's down on its own A (`src/port/coop/game/players.c:627-643`). The
+  settle animation runs in the draw for `i == gPlayerNum` (`src/engine/fox_display.c:1736-1738`), and `gPlayerNum` is
+  `CoopPlayers_ViewIndex()` there (`Game_Draw`, `src/engine/fox_game.c:524`), so it was right once a mark was drawn.
+- The bot's pilot never charges: A one frame in four (`PILOT_FIRE_PERIOD`, `src/port/coop/test/pilot.c:19`). With
+  `gRapidFire` on, which `play_with_bot.py --settings-from` copies (`src/port/coop/session/sim_cvars.c:18`), held
+  means not pressed (`Player_UpdateLockOn`, `src/engine/fox_play.c:3334`), so such a bot charges three frames in four.
+  Not run with the bot.
+
+Observed, runs (`lockstep_test.py --only lock_marks,lock_marks_all_range`: both players charge 120 frames and let go
+20, half a cycle apart; the view trace now writes `marks=`, `locks=` and `charge=`):
+
+- Before: on Corneria's rails the client's player 1 held a lock-on on 491 frames, charged on 909, and its mark was
+  drawn on 0; on Katina 152 frames locked, mark on 0. The host's player 0: 594 frames locked, mark on 597 (rails),
+  145 and 145 (Katina). No game ever drew another player's mark.
+- After: player 1's mark on 464 of its 491 locked frames (rails) and 129 of 152 (Katina), 16 and 6 new lock-ons,
+  each settled (scale 1.01 or less, turn 1 degree or less) within 30 frames; only the client looking through player 1
+  draws it. Hashes equal on 3700 and 4000 frames.
+- Player positions, lock-on counts and charge timers in the host's trace are the same before and after on all 3752
+  common frames: the fix changes no simulation state.
+- Locked frames without a mark: player 1 27 (rails) and 23 (Katina), player 0 none. Marks of player 1 nearer than the
+  release depth (-200 on rails, -300 in all-range): 10 and 4, player 0 none.
+
+Derived:
+
+- The bug was the drawing: a second player's lock-on showed on no screen at all. Fixed by placing the marks of slots 1
+  and up in the camera drawn (`CoopView_PlaceLockMarks`, `src/port/coop/game/view.c`) and looping the indicator over
+  `CoopPlayers_Count()`. `gLockOnTargetViewPos` and the settle animation are read by the draw only (versus aside).
+- What is left is state: the release of a lock-on whose target came close to or passed the camera
+  (`fox_edisplay.c:1181`, `:1315`, `fox_enmy2.c:325`) runs for slot 0 only, judged from player 0's view (#96). A
+  lock-on of player 1 stays on a target behind its camera as long as A is held, and no new one starts meanwhile
+  (`Player_CanLockOn`, `src/engine/fox_play.c:3312`); on letting go, the guided shot goes for that target. Upstream
+  releases it there. Judging it from each player's own camera would need that camera's matrix on every client, as
+  `sReference` is for player 0; a rule for the simulation, left alone here.
+
+Unknown:
+
+- What the owner saw "on the owner's screen": a client shows no mark of another player, before or after. A bot
+  window (`play_with_bot.py --window`), or rapid fire, would fit; not asked or run.
+- The look of the mark on screen: the trace records where it was drawn and its animation, no picture was looked at.
+- `Actor_DrawAllRange` clears `lockOnTimers[gPlayerNum]` of an actor it did not draw (`fox_edisplay.c:1303`), and
+  `gPlayerNum` differs per client in the draw. In a session every actor with a draw function is drawn
+  (`CoopView_DrawAnyway`); one without, but with a target offset, would part the clients. Not seen, not searched.
+- Three or four players, Release, Windows, two PCs: not run.
+
+### 2026-11-18, #380: who holds which laser strength, and why player 2 got player 1's at every level
+
+The owner saw, in a game by hand with the bot, player 2 get all the laser upgrades of player 1 when a level ended.
+The owner's answer on the issue (2026-11-18): each player keeps its own laser strength across levels; a player that
+joins or returns starts single. Decision 0007 has it as rule 14. Lines are at `1011154c` unless they say `2c7326e9`.
+
+**Observed (code)**
+
+- `gLaserStrength[4]` (`src/engine/fox_context.c:275`) is one value per player index. A laser item raises the
+  collector's (`src/engine/fox_enmy.c:2276-2278`), a broken wing sets the owner's to single on its next
+  `Player_Shoot` (`src/engine/fox_play.c:3470-3473`).
+- The game sets it back to single for its own index only, `gPlayerNum`, which is 0 in co-op: a new game
+  (`Player_Setup`, the `gClearPlayerInfo` block, `src/engine/fox_play.c:4938`), the restart of a level
+  (`PLAYERSTATE_NEXT` in `Player_Update`, `:6191`; the fade of type 7 leads there, set when player 0 dies,
+  `src/engine/fox_demo.c:1600`, and at a retry from the pause menu, `src/engine/fox_hud.c:1617`), the map's retry of a
+  course (`Map_RetryCourse`, `src/overlays/ovl_menu/fox_map.c:3642`), and versus (`fox_play.c:2807`, `:4756`).
+  `Play_Init` and a change of level write nothing: upstream, Fox takes his lasers from level to level.
+- The level start table holds it as a row of four values, one per player: `X(gLaserStrength, s32)`
+  (`src/port/coop/game/level_start.c:82`) with `START_ROW`'s count `sizeof(var) / sizeof(type)` (`:118`). So the table
+  never gave player 0's value to anyone. It is also not on the way from one level to the next: the map starts the
+  next level itself, in lockstep; `CoopLevelStart_Enter` (`:383`) runs at a session's level start from the lobby or a
+  test and when a recovery starts a level again (`src/port/coop/ui/menu_game.c:174`), and at a level's entry the host
+  only takes the restart point (`src/port/coop/sync/lockstep_game.c:448-451`).
+- The copy was in `CoopPlayers_JoinFromPlayer0`: `COPY_FROM_0(gLaserStrength)`
+  (`src/port/coop/game/players.c:231` at `2c7326e9`). It runs for every player 2-4 once after each `Play_Init`, on the
+  first frame player 0 is `ACTIVE` in a section co-op players fly in (`CoopPlayers_SkipUpdate`, the `WAITING` case,
+  `players.c:519-521`). `CoopPlayers_RejoinFromPlayer0` (the cut to all-range, `:242`) does not touch it.
+  `SWAP_WITH_0(gLaserStrength)` (`:387`) is the lead swap of spike #183, behind its test switch only.
+- The same function still copies `gBombCount` from player 0 (`players.c:236`): a player joins every level with
+  player 0's bombs. Not changed here.
+- The port's cheat `gHyperLaser` writes player 0's slot only (`src/port/mods/PortEnhancements.c:141`).
+
+**Observed (runs; identity in `docs/coop/QA.md`, 2026-11-18)**
+
+- Before the fix (game code of `2c7326e9`, with the scenario `own_lasers` of this branch): two games, a pilot on each,
+  Corneria through the map into Meteo. The traces of both games agree on every one of 12415 rows, and
+  `lasers=` changes twice: `0,0` to `1,0` on Corneria frame 1901 (the laser item put in player 0's way on lockstep
+  frame 1900), and `1,0` to `1,1` on Meteo frame 853, the frame player 1 joins. Between them, on Corneria's last frame
+  (10832) and on Meteo frames 0 to 852, it is `1,0`. The hashes and lockstep logs were equal on the 13189 frames
+  compared: the two games made the same mistake.
+- After: `own_lasers` equal on 13189 frames, `1,0` on Corneria's last frame, at Meteo's start, at player 1's join
+  (frame 853) and 60 frames later. `own_lasers_other` (no item; player 1 given hyper lasers on Meteo's first frame)
+  equal on 13789 frames: `0,0` at Corneria's end, `0,2` at the start, the join and 60 frames later.
+  `own_lasers_down`: `1,2` on frame 1800, `1,0` from 1801, where player 1 is out, through its return at 1951 to the
+  end, equal on 2700 frames. `own_lasers_restart` (player 0 down with the refill closed, player 1 never down): `1,2`
+  on frame 1810, the level restarted after frame 1975, `0,0` on every frame after it, player 1 joined on the
+  restart's frame 1, equal on 2700 frames.
+- Three breaks, each built and run, each caught, sources restored after: the copy put back in the join (`own_lasers`
+  `1,1` at the join, `own_lasers_other` `0,0` at the join); no reset in `CoopPlayers_SetDown` (`own_lasers_down`:
+  `1,2` on frame 1801); no call at the restart (`own_lasers_restart`: `0,2` on the restart's frame 0).
+- `player_trace.py shots` on the fix with its old setup: `frames with two laser marks, players 1 and up upgraded: 0,
+  need 5`, FAIL. It had counted on the copy: `gHyperLaser` gave player 0 hyper lasers and the join passed them on.
+  With hyper lasers poked into players 1 and up (`30:<i>:lasers:2`): 96 such frames, PASS.
+- The pilot's player 1 does not keep an upgrade through Corneria: given hyper lasers on frame 1900 it was back on a
+  single laser on frame 4875 with shields 31, flying (not parked), and its shields read 0 on frames 5000 and 6000
+  and 255 on frame 7000. Level complete came on frame 7106 in that run and on 8598 in the run where player 1 was
+  single throughout.
+- A view poke that waits for a level (`0:1:lasers:2@1`, and `100:1:lasers:2@1` the same) landed before the first row
+  the player trace wrote for Meteo: `gGameFrameCount` is set to 0 by the map (`src/overlays/ovl_menu/fox_map.c:1283`)
+  and by `Play_Init` (`src/engine/fox_play.c:2882`), and the level is the current one for some frames before
+  `Play_Init`, with the map's count still standing (856 map frames in these runs).
+
+**Derived**
+
+- What the owner saw comes from one line. At each level's start player 2 took player 1's upgrades and lost its own;
+  "at a level's end" is where a person notices it, as the next level begins.
+- With the copy gone, the places that take an upgrade away are what makes "joins or returns starts single" true.
+  Built: `CoopPlayers_SetDown` sets the player single (`players.c:478`), so a return for a life (rule 4, which set it
+  already at the return, `:282`) and the free return at the next `Play_Init` (rule 5) both start single;
+  `LevelStart_Fill` gives players 2-4 a single laser in a level start from outside a level
+  (`level_start.c:184-185`), so a session's first level does not carry what the host's slots hold from a session
+  before; `CoopPlayers_SingleLasers` (`players.c:664`) sets players 2-4 single at the three places the game sets
+  player 0 back (three `// COOP:` lines: `fox_play.c:4939`, `:6192`, `fox_map.c:3643`).
+- The table stays one table: every value in it still comes from the host's game, and the one rule added to its
+  filling reads nothing but which kind of level start it is. A restart point (`CoopLevelStart_Entering`, `_Entered`,
+  `_AtCheckpoint`) carries each player's own strength as the host's game holds it, which lockstep keeps equal on
+  every game.
+- The new game, the restart and the retry are not in the owner's sentence. Before the fix all three left every player
+  single, through the copy of player 0's value; the calls keep that. Without them a player 2 would keep hyper lasers
+  through a restart that cost Fox his, and into a new game after a game over.
+- A person who takes over a slot between two level starts of one session gets what the slot holds: the game knows
+  slots, not people. At the session's first level start that is single; later it is what the last player in the slot
+  had when the restart point was taken.
+
+**Guess**
+
+- The bombs have the same fault as the lasers had (`COPY_FROM_0(gBombCount)`): player 2 would start every level with
+  player 1's bomb count. Not run.
+- Player 1's loss on frame 4875 is a broken wing (`Player_Shoot` is the one place that sets a flying player single);
+  the trace does not hold the wings.
+
+**Unknown / not tried**
+
+- The owner's word on the three derived cases (a new game, the team's restart, a retry) and on the bombs.
+- Not run: a new game inside a session (after a game over), the map's retry of a course, a level start from the lobby
+  with a host whose slots hold upgrades from an earlier session, a player still down at the level's end (its lasers
+  are single from the down on, which `own_lasers_down` shows inside a level; the join of the next level was not
+  flown with one), three and four games, all-range, Release, Windows, two PCs, a person.
+- The guns of a player that joins sit where player 0's are (`CoopPlayers_PlaceBesidePlayer0` copies the whole
+  player) and move to its own strength by 0.5 a frame in `Player_Shoot` (`fox_play.c:3475-3479`); nobody looked at
+  those 20 frames.
+
+### 2026-11-16, #28: why four pilots did not finish Venom 2 into Andross, and the full route with four players
+
+Read and run on `w16-issue28` (from `issue/combined-test-6` `80a8e8ee`). Identity: ROM US 1.0, Linux, GCC, Debug,
+OpenGL on a software renderer, no window; four game clients on one PC in lockstep over loopback through the join
+driver, a pilot on each, niced, one session at a time. "Base" is the Debug build of `80a8e8ee`, "fix 1" the one of
+`337d4794`, "fix 2" the one of `9f417515`. Only test code changed (`src/port/coop/test/pilot_aim.c`). Seeds are
+`campaign.py --seeds`: a `7,11,13,17,19,23`, b `101,202,303,404,505,606`, c `31,37,41,43,47,53`, d
+`59,61,67,71,73,79`, and the default `1111,...,6666`.
+
+**Observed: base** (`campaign.py --levels venom-2-andross --players 4`, the pilot log's Andross line every 60 frames:
+`hands=<swork[4]>,<swork[5]> eyes=<swork[6]> state=<state>`)
+
+- Equal on every frame to the end this time, but late: level complete at level frame 33142 (the 4-player run of
+  2026-11-15 on `7354b331` stopped at the cap, 50289 frames). The face lost his right hand at frame 2820
+  (`hands=-60,140`); his left hand then stayed at 110 from frame 3060 to 24300 while his states went 2, 5, 17 and
+  again, and every pilot logged `aim kind=0` (no target) in those states.
+- Where the left hand was: in state 2 about x -1400, y -650 (`at=.../-1378,-635,...`), the ships at x -420 to 590,
+  y 612. `CoopPilot_RailAim` takes a box only within `AIM_RAIL_REACH` (900) across and not under the ships' floor, and
+  `CoopPilotAim_Andross` offered that hand alone.
+- His eyes went from 60 to 10 by stray shots over 21000 frames; at frame 24360 they were at 0, he was in state 14, and
+  by 24420 the left hand was at 0, level complete following.
+
+**Observed: code** (`src/overlays/ovl_i6/fox_andross.c`, `src/engine/fox_play.c`)
+
+- Hits on the eyes (parts 0 and 1) take `swork[6]` down in a state under 11 or 12, and at 0 he groans into state 12 or
+  13 (`Andross_8018D2B0`); from 12, 13 or 14 the next state is 7 (`Andross_8018D9C0`). With both hands down only his
+  health counts, and only in a state under 12. States 3 and 5 end at once when their hand is down.
+- His inhale (state 17) pulls every flying human and swallows the first whose z reaches his mouth
+  (`CoopAim_AndrossSwallow`; state 15, then 16 spits it out). A bomb that the inhale brings to his mouth unset chokes
+  him instead (state 15 with `swork[8]` 2, then 18, `case 17`).
+- The ships' ceiling on this path is `pathHeight` 612 (`fox_play.c`, `Player_MoveArwingOnRails` clamps to it).
+
+**Changed**
+
+- Fix 1: `CoopPilotAim_Andross` offers his eyes after the hand still up, outside states 7 and 12 to 14; a pilot that
+  cannot reach the hand takes the next box of the table. Players 1 to 3 still bomb only a hand.
+- Fix 2: player 0 also bombs in his inhale, does not set that bomb off, and lets it go once he is `AIM_AHEAD_MIN` ahead
+  instead of 1200 (the inhale of seed a began with the ships 460 from his face and swallowed one 18 frames later).
+
+**Observed: fix 1** (four pilots)
+
+- Default seed: level complete at 14903, the left hand down at frame 3180. The full route `--route all --players 4`:
+  all 18 levels equal on every frame to their level complete, the tool's count 14 of 18 (pilots on one spot, below).
+- Seeds a and b: both at the cap (50552 and 50235 frames), equal on every frame. Seed a: his left hand at 90 and his
+  eyes at 60 for 40000 frames; every inhale swallowed a pilot, the spit-out sent the ships up to y 612, and the short
+  state 2 after it was over before they came down. Seed b: both hands down at 3180, then his health stayed at 50 from
+  frame 3300 on, the same swallow in every inhale.
+
+**Observed: fix 2**
+
+- Four pilots, `venom-2-andross`: seeds a, b, default, c, d: level complete at level frames 13538, 13947, 14903, 11050,
+  13885, each equal on every frame to the end. Seed b showed the choke: state 15, then 18 at 3420, then 32.
+- Two pilots: `venom-andross` level complete at 5030, `venom-2-andross` at 15837. Four: `venom-andross` at 4301.
+- The full route on fix 2, `--route all --players 4`: all 18 levels equal on every frame to their level complete, no
+  desync report, downs only in Corneria (`gInvincible` off: player 1 once). Aquas, which parted at frame 5573 on
+  `7354b331` (#366), reaches its end (level complete at 7180). The tool's count is 14 of 18: Titania (pairs on one spot
+  up to 5385 of 8923 frames), Aquas (up to 1892 of 6634), Venom 2 (231 of 4060, 5.7 %) and Macbeth (up to 8022 of 9648)
+  break `ONE_SPOT_SHARE`, the rule of #345; the same counts as on fix 1, and as on 2026-11-15 for Titania, Venom 2 and
+  Macbeth.
+
+**Derived**
+
+- Four pilots did not fail Venom 2 into Andross for a session reason: once one hand was down they had nothing in reach,
+  and in some flights every inhale swallowed one of them; the end then waited for stray hits. That the 2-player runs
+  finished and the 4-player run of 2026-11-15 did not is the luck of those hits (a guess, which base's 33142 frames
+  against a cap of 50000 support).
+
+**Unknown**
+
+- Whether the inhale bomb misses when the bomb slot is held by another player's bomb; no run showed it.
+### 2026-11-16, #345: what put pilots 1 to 3 on one spot at Andross, and a place for every player of the escape's row
+
+Read and run on `issue/345-four-pilots` (from `issue/combined-test-6` `82a44d62`). Identity: ROM US 1.0, Linux, GCC,
+Debug, OpenGL on a software renderer, no window; three or four game clients on one PC in lockstep over loopback through
+the join driver, a pilot on each. "Base" is the Debug build of `82a44d62`. Only test code changed
+(`src/port/coop/test/`, `tools/coop/`). It follows the entry of 2026-11-14 below ("test pilots on one spot ...") and
+answers its first Unknown.
+
+**Observed: players 1 to 3 on one spot at Andross** (`campaign.py --players 4 --levels venom-andross`, the pilot log's
+Andross line every 60 frames and the trace)
+
+- Base, four games: as on 2026-11-14 to the frame: 237, 435 and 314 frames on one spot for pairs 1-2, 1-3 and 2-3, level
+  complete at level frame 4977. Three games on base: 0 for every pair, level complete at 5185.
+- Andross was in his state 17, the inhale, at the log's frames 2700, 3840 to 3900 and 4320 to 4440. In state 17 the face
+  pulls player 0 toward (its x, its y - 150) by at most `fwork[16]` a frame, which grows to 35, and
+  `CoopAim_AndrossPull` pulls every other flying player the same way (`src/overlays/ovl_i6/fox_andross.c`, case 17;
+  `src/port/coop/game/aim.c`). At frame 4440 players 1, 2 and 3 stood at (0, 36), player 0 at (6, 16).
+- Nobody was swallowed: player 0's bomb made Andross choke (state 15 with `swork[8]` 2), and in states 15 and 16 the face
+  moves no player. Players 1 to 3 still stood on one point (x -0.0, y the same for all three, 40 to 68) from 4500 to
+  about 4650, while their pilots had no boss box to aim at (`aim kind=0`).
+- The rails pilot takes the spot with the least cost on a grid of spots 80 apart across the path and 40 apart in y,
+  from y 60 above the path (`CoopPilot_FlyRails`, `src/port/coop/test/pilot.c`). Since 2026-11-14 a spot within 40 in
+  x and 20 in y of a lower player's place costs 400 more (`CoopPilot_Taken`). Three ships at y 36 to 40 are more than 20
+  from every row of spots, so no spot was taken for any of them, and three pilots with one place chose one spot.
+- With a spot that a lower player chose on this frame counted as taken too, four games: 1 frame on one spot for 1-2, 9
+  for 1-3, 0 for the others, of 5142 to 5746 frames both flew (639 of them in the inhale), level complete at 5746,
+  hashes equal. Fortuna with four (`campaign-4`): 0 for every pair, level complete at 5151, as before.
+  Meteo with three: 16, 1 and 1 frames for 0-1, 0-2 and 1-2, level complete at 15153, equal on every frame (base
+  not run with three).
+
+**Observed: a place for each player of the escape's row** (`lockstep_test.py --only escape_look_three|escape_look_four
+--levels cases_inv`; with three or four games the sessions now also run `blast1`, and with four `blast2`, the players
+inside the row; `off` is the updates of a case's 60 that waited 3000 away)
+
+| what the pilots do for a case on player t | 3 games | 4 games |
+|---|---|---|
+| every other player within 800 brakes one burst | pass; `blast1` 4 off | fail: 1 and 2 in one another, 116 frames from 540; `blast1` 57 off |
+| the others brake only until 200 behind t | not run | fail: 0 and 3, 109 frames from 749 |
+| only those within 200 behind or ahead of t brake | pass; `blast0` 55 off | not run |
+| those 200 behind to 600 ahead of t brake | pass; offs 9, 0, 12, 0, 0 | fail: 0 and 3, 81 frames from 778 |
+| as the row above, and the probe also tries the four diagonal places | pass; offs 0, 0, 6, 0, 0 | fail: 1 and 2, 274 frames from 384; offs 0, 0, 10, 0, 4, 0 |
+| t boosts while another is within 800 and less than 200 behind it; nobody brakes for room; a pilot starts no brake while any player near it brakes | pass; offs 0, 0, 6, 0, 0 | pass; offs 2, 0, 10, 0, 0, 7 |
+
+- Each failure with four games came after one or two players had braked for room: their meters were full or in
+  cooldown, and when they then met another player at a corner, the brake that keeps pilots apart could not start
+  (`w8AndPilot_KeepApart`). A player 600 ahead of t that braked for room lost about 1000 of ground and fell back onto
+  player 0.
+- In the final run every case's target was in reach and every other player at least 510 from the object; `blast1` and
+  `blast2` took players 1 and 2 down and brought them back 150 frames later with full shields for a life of the pool,
+  as with the last player.
+- Player 0's `boostSpeed` stayed at -3 for the whole second escape of several runs (the trace's `boost`), and player 1's
+  after its return. In `Player_ArwingBrake` (`src/engine/fox_play.c`) a negative speed comes back by 0.5 a frame only
+  while the meter is above 0; the meter empties by 0.35 in each of the brake and the boost code, so it can reach 0 before
+  the speed does, and then neither function brings the speed back to 0 (other code that sets `boostSpeed` was not
+  read).
+
+**Derived**
+
+- The frames on one spot at Andross were the pilots' doing, started by the game: the inhale brings every flying player
+  to one point (as decided on #213), and the pilots then had nothing that set them apart. With the chosen spot counted,
+  the inhale frames show no spot shared for long, so `campaign.py` keeps counting them.
+- The probe needs a player of the row 60 ahead of the others along the flight (or a diagonal place). The cheapest way is
+  that the case's target spends its own meter: a `blast` case takes it down anyway, and the others keep their meters to
+  brake out of each other.
+- Guess: the speed left at -3 is upstream's code, not co-op, and slows a ship by 3 after a short brake until something
+  else resets it. Why the meter of 2026-11-14 stayed at 0.100 is still unknown.
+
+**Unknown**
+
+- Whether the target's boost keeps the cases in reach in the other two mazes and without `gInvincible` (only `cases_inv`
+  ran, with three and with four games, once each).
+- How often two pilots of four still meet at a corner in other escapes (`w9_escape_together` passed in one run).
+- Whether the counted spot changes the other rails levels with three or four players: only Venom/Andross (three and
+  four), Fortuna (four) and Meteo (three) ran.
 
 ### 2026-11-14, #345: whom a shot was for, and a turret's first shot at each of four tanks
 
@@ -8332,6 +8856,349 @@ player 0 loses 100.
 
 ## Determinism
 
+### 2026-11-17, #375: the scene-hold skew, a level start that one game enters from another scene parts the games at level frame 10
+
+**Name:** the *scene-hold skew*. `Game_ChangeScene` holds 2 frames when the scene changes and none when it does not, so
+a session level start reaches `Play_Init` 2 frames later on a game that came from another scene (the map, the title)
+than on a game still in the level's scene. The level start's audio reset begins on the level start's frame on both, so
+the voice player comes back 2 lockstep frames apart and the hash parts on `voicePlayerRunning`.
+
+Identity: ROM US 1.0 (`76924CA9`, as the co-op log names it; this worker did not read the ROM), base `1898ed4c` (the
+combined test build 6), Linux x86-64, GCC 16.2, Release (`build-release`) unless a line says Debug, OpenGL on a software
+renderer, no window, silent, two games over loopback on one PC, niced. "Speed" is `lockstep_test.py --speed`
+(`SF64_COOP_TEST_SPEED`); "load" is 8 busy loops at nice 19 beside the run, plus whatever else the PC ran (the load
+average is in each line of the run summaries, 6 to 45).
+
+Observed, the gate's failure (the run folder `<gate worktree>/local/test-lockstep-20261117-022345`, read only):
+
+- The failing session was `resume_repair`'s `late` (its folder holds `back` and `late`, no `raced`), and its games ran
+  at `test speed max` (`switches.c:133` in its `host.log`): the gate's Release lane, which `test_all.py` runs at no
+  frame limit (`tools/coop/test_all.py:453-454`). The 5 passing reruns of the issue ran at `test speed 8`.
+- Host's co-op log: the repair gives up at 20 s (`recover (reason 3)`, lockstep stopped at frame 2012); the host then
+  runs the level alone (PROTOCOL.md, Recovery) for the 4 s until the client, frozen for 24 s, is back. In those 4 s it
+  flew about 765 frames a second (path -12665 to -43299 in 1 s, speed 40 a frame), took its last three refills, went
+  down, `play -> game_over -> map`, and was on the map when `player 2 came back`. The level start of run 2 took it
+  `map -> play`. The client was still in Corneria, where it had stopped dead.
+- Run 2 parted at level frame 10: `globals: voicePlayerRunning differs in 1 of 1 bytes, first at +0: 01 vs 00` (host
+  01), `no repair of the desync at frame 10: too early in the level`, `recover (reason 3)`, run 3. Run 3 (both games
+  now in Corneria's scene) was equal to the end. Hence the third level start the check named.
+- In the passing reruns at speed 8 the host flew about 240 frames a second in the same 4 s and was still in Corneria
+  (one refill) when the client came back: both entered run 2 from Corneria's scene.
+- `Game_ChangeScene` (`src/engine/fox_game.c:140-162` on this branch): a new `gSceneId` sets a hold of 2 frames, during which
+  `Game_Update` runs no game logic (`fox_game.c:368`); the same scene holds none. `CoopLevelStart_Enter` asks for the
+  level's audio reset on its own frame (`src/port/coop/game/level_start.c`, `Map_LevelStart_AudioSpecSetup`), and the
+  voice player comes back a fixed number of frames after that (NOTES.md 2026-11-13, #289). The comment above that call
+  already said a game in the level's scene "is in step with the others only if they come from that scene too", and the
+  entry of #230 (2026-11-10, Derived) left the case as a follow-up.
+- Reproduced before the fix, `RESUME_REPAIR_ONLY=late lockstep_test.py --only resume_repair --speed max` on the base
+  build with load, 10 runs: 2 passed, 8 failed with the same three level starts. In all 8 failures the host entered run
+  2 from the map and the dump named `voicePlayerRunning`; in both passes it entered from Corneria (the load slowed it).
+- Deterministic, the new scenario `in_scene` (a client in its own Corneria by the test start when the host starts
+  Corneria from its title): on the base build it failed 2 of 2, at speed 8 and max, `the hash logs differ at level frame
+  10: globals`, `voicePlayerRunning ... 01 vs 00`.
+
+Derived:
+
+- The race is in the game's way into a level, not in the check: `resume_repair` asks for exactly two level starts, and
+  the third one was a real desync of the session's level start (caught by the desync check and healed by one more level
+  start). It shows only when the host runs out of lives in the gap, which needs a fast host: speed max, and a host not
+  slowed by load. Load made it rarer, not likelier.
+- Real play can reach it: after `SESSION_RECOVER` the host flies on alone for up to 30 s while a lost player comes back,
+  and at 60 frames a second it can run out of lives or finish the level and stand on the map; the lobby can also start a
+  level while a game is in that level's scene (#230). Before this fix the players then saw one more restart.
+- The fix: `CoopLevelStart_Enter` sets a flag that the next `Game_ChangeScene` takes (`CoopLevelStart_TakeSceneHold`,
+  a `// COOP:` call in `Game_ChangeScene`, `fox_game.c`), and the game holds its 2 frames also when the scene is the same. Every session
+  level start now takes the same frames to `Play_Init` wherever a game stood. A game whose scene changes holds as
+  before; outside a session's level start nothing changes. The check of `resume_repair` is unchanged.
+
+Verified after the fix:
+
+- `in_scene`: speed 8 and max, 2 of 2: same hash on 900 frames, no level start again.
+- `resume_repair` `late` at speed max with load, 10 runs: 10 passed; in 8 of them the host entered run 2 from the map
+  (the way that failed before).
+- The whole default `lockstep` step, `lockstep_test.py --jobs 4`: Release at speed max 78 of 78 (`in_scene` and all
+  three sessions of `resume_repair` among them), Debug at speed 8 78 of 78. `join_test.py` on Release 5 of 5.
+- `late` now says in its line where the host came from into run 2 (`the host came from the map` in a run at speed
+  max after the fix).
+
+Unknown:
+
+- Windows, two PCs, a real audio device: not run.
+- Whether a level start from the map against one from the level's scene left other state apart that a longer flight
+  would show: run 2 of `late` is compared on its frames (`SURVIVE_FRAMES`) and `in_scene` on 900, both equal.
+
+### 2026-11-17, #373: what a session earns is kept (decision 0017, K2), and what the rule leaves out
+
+Identity: ROM US 1.0, branch `issue/373-k2-save-merge` at `fcf37a9b` on `issue/combined-test-6` (`1898ed4c`), Linux,
+GCC 16.2, Debug, OpenGL on a software renderer, no window; two games on one PC over loopback, niced, one session at a
+time. The unit test needs no game and no ROM.
+
+**Observed in the code**
+
+- The game sets a planet's flags in four places, each followed by `Save_Write`: the map after a level
+  (`src/overlays/ovl_menu/fox_map.c:1469-1479`, `Map_Setup_Play`: played, clear, and the medal when
+  `gLeveLClearStatus` is 2), the map at a game over (`fox_map.c:1536-1538`, `Map_Setup_GameOver`: played alone), the
+  results of Bolse and Area 6 (`src/engine/fox_hud.c:1301-1332`), and the main menu after the ending for Venom
+  (`src/overlays/ovl_menu/fox_option.c:440-459`).
+- `Map_PlanetSaveSlot_Setup` sets a flag only when it is 0 and returns whether it did (`fox_map.c:1800-1830`); the
+  other three places assign 1. A flag that was set before looks the same afterwards: the save holds no trace of a
+  level cleared again.
+- `Save_Write` returns `Save_WriteData`'s answer, true when the file was written (`src/engine/fox_save.c:142-149`,
+  `src/sys/sys_joybus.c:103-105`), not 0 for success as `Save_Read` does.
+- `Save_WriteEeprom` writes only the 8-byte blocks that differ from what was last read or written
+  (`src/sys/sys_save.c:41-53`), and `Save_ReadEeprom` sets that reference (`sys_save.c:69`).
+- `SESSION_SAVE` comes again with every level start of a recovery (`docs/coop/PROTOCOL.md`, "Session's save"), so
+  `CoopSave_Enter` runs more than once in a session; the co-op window's one message string is written by the end's
+  reason before the save code runs and cleared by `CoopMenu_Leave` after it (`src/port/coop/ui/menu.c:55-68`,
+  `:271-284`).
+- The cheat "Enable Expert Mode" (`gForceExpertMode`, `src/port/ui/ImguiUI.cpp:825`) sets all five flags of all 16
+  planets in memory whenever the main menu is set up (`fox_option.c:371-379`); the handshake compares it
+  (`src/port/coop/session/sim_cvars.c:26`).
+
+**Observed in runs**
+
+- `python tools/coop/save_merge_test.py`: PASS, built with ASan and UBSan, 15 cases, 12 of 12 mutants caught.
+  `whole_byte` (the session's planet byte copied in place of the OR) fails `client_medal`, `not_the_hosts`,
+  `unused_bits` and `expert`; `hosts_progress_kept` (the session's starting point dropped) fails `not_the_hosts`,
+  `host_had_it` and `ranking_and_clear`.
+- `lockstep_test.py --jobs 1 --only save_kept,save_kept_host_had,save_kept_none,save_kept_window,map_saves,
+  map_saves_host_full,map_saves_equal,save,save_own,leave,handover,menu`: 12/12 on `fcf37a9b`.
+  - `save_kept` (host's save: Meteo cleared; client's: Katina cleared, its own volumes; pilots fly Corneria to the
+    map, the client leaves 300 frames into it): equal on 11741 frames; neither `default.sav` changed until the leave;
+    the session earned Corneria `a0`; host `a0 .. 00 ..` -> Corneria `a0`, client Katina `a0` -> Katina and Corneria
+    `a0`, no Meteo; each file differs from the one before only in Corneria's byte and the checksum's low byte, in the
+    save and in its backup; both windows' line is `Kept from this session: Corneria.` and both co-op logs name it.
+  - `save_kept_host_had` (the host had Corneria and Meteo cleared, the client Katina): the session earned nothing, and
+    both files are byte for byte as before. The client flew Corneria to its clear and its save does not show it.
+  - `save_kept_none` (the session ends 600 frames into Corneria): both files byte for byte as before, the line empty.
+  - `save_kept_window` (the same flight started and left through the real co-op windows, blank saves): the client's
+    window, which left by itself, and the host's, under `Player 2 left, so the session is over`, both show
+    `Kept from this session: Corneria.`; both files have Corneria `a0` and nothing else new.
+  - `map_saves`: host blank -> Corneria `a0`, client (all cleared) byte for byte; `map_saves_host_full` and
+    `map_saves_equal`: nothing earned, all four files byte for byte.
+- The pilots did not earn Corneria's medal in any run (the session's copy gained `a0`, never `e0`), so a kept medal was
+  seen in the unit test only.
+- A mutant with real games: `save.c` without the session's starting point (`& ~sBegan[i]` removed), built and run:
+  `save_kept` and `save_kept_host_had` both FAILED, the client's save had got the host's Meteo (bytes 0, 254, 256, 510
+  differ from the expected file). The source was restored from the commit and built again.
+- `test_all.py --no-build --only checks,save-merge,menu,menu-asan,join,version`: PASS, 8/8 steps, 6m57s, on `fcf37a9b`.
+
+**Derived**
+
+- With the rule as decision 0017 item 1 has it (a flag is earned when the session's copy holds it at the end and did
+  not at the start), a planet the host had cleared before is earned by nobody, the host included: the clients of a
+  host whose save has everything cleared keep nothing from any session. `save_kept_host_had` and
+  `map_saves_host_full` show it with real games.
+- By the same rule a client can get a medal without the clear: the host had the clear and no medal, the session adds
+  the medal, and a client whose save lacks the planet gets `40` alone. Single player cannot make that byte (the medal
+  is set with the clear, `fox_map.c:1471-1476`). Not run with games; what reads the flags (`fox_play.c` the clear,
+  `fox_map.c` played, `fox_option.c:395-409` the medals for expert mode) takes each flag by itself.
+- Because the starting point is the first `CoopSave_Enter` of a session, a recovery's level start, which brings the
+  host's progress with what the session earned so far, does not lose it (unit case `recovery`; mutant
+  `began_taken_again`). A player who joins a running session late starts from the copy as it then is, and earns what
+  comes after.
+- The write after the session touches only the blocks that changed (the planet's and the checksum's), since the read
+  just before it sets the reference: the files of `save_kept` differ in exactly those bytes.
+- With the expert-mode cheat on (on every game, or the handshake refuses), a main menu set up while a session is on
+  sets every flag in the session's copy, and every player keeps all of them: as single player does with that cheat,
+  whose next `Save_Write` stores them (the owner's answer 3 to decision 0017).
+
+**Guess**
+
+- A session that is still on when the game comes back to the main menu after the ending earns Venom's flags there
+  (`fox_option.c:440-459`), and one that ended during the ending or the credits does not.
+
+**Unknown / not tried**
+
+- Whether a session is still on at that main menu; no scenario flies a session to the end of the credits and then
+  looks at the saves.
+- A medal kept by real games, expert mode in a session, a game over in a session (`played` alone), a session of three
+  or four, Windows, two PCs, Release, a person. The window's line with more than a few planets in it (it wraps as
+  text; the co-op log cuts a line at 512 bytes).
+- A save file that cannot be read at the session's end with a real game (unit case `broken_file` only), and a write
+  that fails.
+- Not built, and a gap of the tools, not a bug: no scenario ends a session by a desync or by the host's leaving and
+  then reads the saves; both ends go through the same `CoopSyncGame_End`.
+
+### 2026-11-16, #262: the sign tests, the remembered beam slots and the textured lines, fixed in a session only
+
+Identity: `sf64.o2r` and `starship.o2r` as shared for this run (ROM US 1.0; this worker did not read the ROM), base
+`82a44d62` (`issue/combined-test-6`), this change `76c7f571` on branch `issue/262-sign-tests` (the game was built from
+that tree before the commit was made, so it names itself `82a44d62056e-dirty` in its logs). Linux, GCC 16.2.1, Debug,
+OpenGL on a software renderer, no window, silent. Sessions: two real games over loopback on one PC (`campaign.py`).
+Not run: Windows, MSVC, a Release build, two PCs, more than two players, `test_all.py`. Line numbers are this
+branch's. It finishes the first block of #262; the entries of 2026-11-12 (the sanitizer sweep) and 2026-11-11 (the
+Aquas boss desync) hold the reading it starts from.
+
+**The rule that decided the form**
+
+- "With co-op off, the simulation must be unchanged from upstream" (`docs/coop/DESIGN.md`, the gate; `AGENTS.md`, code
+  rules), and decision 0011 chose the N64's own sine "in sessions only" over "always" for that reason. None of the
+  three faults here reads outside an array: upstream's result is defined and the same on every 64-bit build. So,
+  unlike the reads of the sweep (fixed in every mode: there was no upstream behaviour to keep), each fix here acts in
+  a session only. `src/port/coop/game/fixes.c` holds them; outside co-op (`CoopPlayers_IsCoop()` false) each function
+  gives what upstream's line gave.
+
+**Observed (code): the nine sign tests**
+
+`Actor.iwork` is `uintptr_t` in the port (`include/sf64object.h`), `s32` on the N64, so `iwork[n] < 0` is never true.
+
+| Place | Differs from the N64 | Now |
+|---|---|---|
+| `src/engine/fox_360.c:2326`, `:2329`, `ActorAllRange_DrawBarrelRoll` | yes, draw only: `iwork[15]` -1 is a factor of about 1.8e19 in the ring's angle and the flip never runs | in a session `CoopFixes_IworkFactor` gives -1 and `CoopFixes_IworkNegative` flips the ring |
+| `src/engine/fox_demo.c:2407`, Fortuna's ending, the explosion | in the code yes: `iwork[0]` (255, minus 2 a frame) would wrap below 0 at cutscene frame 228, the glow's alpha would run through its low byte again and `gLight3Brightness = iwork[0] / 255.0f` would be about 7e16. In a game that draws, no: the port's draw frees the actor at frame 227 (below) | in a session it ends at 0 with scale 0 if it gets that far |
+| `src/overlays/ovl_i3/fox_a6.c:2799`, `:2803`, `Area6_LevelComplete` | yes: `iwork[3]` (240) and `iwork[7]` (100), minus 4 a frame, wrap; they are the alphas of the explosion's light (`fox_demo.c:2803-2804` draws with them) | in a session both stay at 0 |
+| `src/overlays/ovl_i6/fox_sy.c:3695`, `SectorY_SyRobot_Update` | yes, and it is gameplay (below) | not touched |
+| `src/overlays/ovl_ending/fox_end1.c:1737` | no: `iwork[1]` counts down from 100 (`:1567`) by 1 and `<= 0` is `== 0`, reached exactly | not touched |
+| `src/overlays/ovl_i3/fox_aq.c:1807`, `Aquas_Actor255_Update` | no: `iwork[1]` counts down from 10 (`:1656`) by 1, `<= 0` is `== 0` | not touched |
+| `src/overlays/ovl_i3/fox_aq.c:6515`, a fish of a group | no: the decrement runs only while `iwork[0] != 0` (`:6492`, the `else` of `== 0`), so the test is dead code on the N64 too | not touched |
+| `src/overlays/ovl_i5/fox_ma.c:3158`, `Macbeth_MaRailroadSwitch_Update` | no: `iwork[0]` is counted down only in the `else` of `<= 0` | not touched |
+
+- Upstream's port frees Fortuna's explosion actor at cutscene frame 227, from its draw (`fox_demo.c:2601-2604`,
+  "@port: Fix interpolation issue ...", `gActors[50].obj.status = OBJ_FREE` in `ActorCutscene_Draw`). The counter
+  starts at 255 at frame 100 and loses 2 a frame from 101 on: it is 1 at frame 227 and would pass 0 at 228. So the
+  table of 2026-11-12 ("yes, from frame 129 of the explosion for as long as that scene runs") is wrong for a game that
+  draws that actor on that frame; it holds only where the draw does not run.
+- The Sector Y test (`fox_sy.c:3695`, `if (this->iwork[19] < 0)`): robots with commands 10 and 11 (`iwork[19]` -1,
+  `:3629`, `:3635`) fire `ActorEvent_8006F254` on the N64, a shot straight along their own aim with no random draw; in
+  the port they take the spread branch, two draws and a shot at a point around a player (the entry of 2026-11-12,
+  #273). It is the one sign test that changes how a level plays and its random numbers.
+
+**Observed (code): the remembered beam slots**
+
+- `Aquas_AqGaroa_Update` (`fox_aq.c`): state 3 keeps `slot + 1` of two beams in `iwork[2]` and `iwork[3]`
+  (`func_effect_80081B24`, which gives 0 when no slot is free: slot 0, whatever is there). State 4 writes the slot's
+  place on every frame and at animation frames 20 and 57 its `vel`, `unk_44` and `timer_50` (the two blocks at
+  `:4828` and `:4864`), and a dying Garoa writes `unk_44` (`:4706`), with no test of the slot's status.
+- `Area6_A6Gorgon_Update` (`fox_a6.c:1082`, state 7): writes and reads `unk_60` of `gEffects[swork[A6_SWK_39]]` and
+  frees that slot at the end (`:1105`); the Gorgon leaves state 7 only when that slot's `unk_60.z` is below 0.2. The
+  index is written by the beam itself on the frame the Gorgon's timer ends (`src/engine/fox_effect.c`,
+  `Effect_Effect395_Update`, state 10, `gBosses[0].swork[39] = this->index`).
+
+**Observed (code): `gTexturedLines`**
+
+- Users that take a free line by searching: the event actors (`src/engine/fox_enmy2.c:1416`), Titania's Delphor head
+  (`fox_ti.c:1946`, the index only; it writes the line on each frame it fires, `:1972`) and Goras (`fox_ti.c:4654`,
+  `mode = 1` alone; `Titania_TiGoras_Draw` fills the ends). Users of a fixed index, written again on every frame:
+  Aquas' jellyfish (`fox_aq.c:331`), Macbeth's train end (`fox_ma.c:3833`), Andross (`fox_andross.c:566`, `:3642`),
+  the unused turret mode (`fox_turret.c:104`). The map (`src/overlays/ovl_menu/fox_map.c`) uses the array with its own
+  code and never through `TexturedLine_UpdateAll`; not touched (another branch works in that file).
+- `TexturedLine_Update` (`src/engine/fox_enmy.c:3135`) frees a line whose `posAA.z + gPathProgress` is over 1000
+  outside all-range. A line Goras takes has, for the update of that frame, mode 1 (it hurts) and the ends its last
+  user left.
+- The Delphor head and Goras store `index + 1` and write `gTexturedLines[index - 1 + ...]` without a test that a free
+  line was found (`fox_ti.c:1969`, `:4664`): with all 100 lines in use that is index -1, a write before the array. Not
+  seen (the sweep of 2026-11-12 had no such report); `CoopFixes_TakeLine` ignores an index outside the array and the
+  game's own write is as upstream.
+
+**Built** (`src/port/coop/game/fixes.h`, `.c`; every call marked `// COOP:`)
+
+- `CoopFixes_IworkNegative(word)`: in a session `(s32) word < 0`, else 0. `CoopFixes_IworkFactor(word)`: in a session
+  the `s32` as a float, else the unsigned word as a float. Used at the three places of the table.
+- `CoopFixes_HoldsBeam(effect, state)`: in a session, whether the slot is an active `OBJ_EFFECT_395` in that state;
+  else 1. The Garoa forgets a slot that fails it (`iwork[2]` or `[3]` to 0, nothing written, no throw), and a dying
+  Garoa ends only beams that pass it.
+- `CoopFixes_GorgonBeam(slot)`: in a session `gEffects[slot]` while it is the active beam in state 10, else a stand-in
+  that is zeroed on each call; outside co-op `gEffects[slot]`. With the stand-in the Gorgon's lines write nothing of
+  the game's state, and its phase ends when its cover is shut (`fwork[A6_FWK_0]` below 1; the stand-in's width is 0).
+- `CoopFixes_TakeLine(index)`: in a session a line with mode 0 is zeroed before its user writes it; a line in use is
+  left alone. Called before the first write at the eight places above.
+
+**Observed (runs)**
+
+All runs on the tree of `76c7f571`. The base build for co-op off is a build of `82a44d62` (it names itself
+`82a44d62056e`).
+
+- Co-op off, one game against the base build, input by rule: `python tools/coop/hash_check.py base --base <base>`:
+  `co-op off: the base build and this one equal on all 5800 frames`, `hash: PASS`. The same with `--level aquas`,
+  `area-6`, `titania`, `fortuna` and `macbeth`, each `--frames 3000`: `equal on all 4684 frames`, `hash: PASS`, five
+  times.
+- Two real clients, `python tools/coop/campaign.py --levels aquas,area-6,titania,fortuna,macbeth,venom-andross
+  --lock <file>`: `6/6 levels equal on every frame to the end`. Frames compared and the level frame of level complete:
+  Aquas 9536 and 7369, Area 6 16828 and 14756, Titania 11507 and 9399, Fortuna 8012 and 5483, Macbeth 12682 and
+  10423, Venom (Andross) 7581 and 7069. Aquas and Titania complete on the frame they did on 2026-11-12 (7369, 9399).
+- The same sessions with both games under gdb (a wrapper as `--exe`; breakpoints on the lines that only a fix reaches,
+  each printing one line and going on), `--levels aquas,area-6,titania,fortuna`: `4/4 levels equal on every frame to
+  the end`, level complete on the same frames (7369, 14756, 9399, 5483). Per game, the same on both:
+  - Aquas: 25 lines cleared when taken (the jellyfish's, indexes 0 to 11), 13 of them with values of the last user
+    still in them (for example `timer` 2, `zScale` 874, both ends at z -70244); no Garoa forgot a slot.
+  - Area 6: `Area6_LevelComplete` set `iwork[7]` back to 0 on 45 frames (cutscene frames 172 to 216) and `iwork[3]` on
+    10 (207 to 216), where upstream lets them wrap; the Gorgon never got the stand-in.
+  - Titania: 7 lines cleared when taken. Indexes 0 to 2 at frames 2761 to 3038, still zero from the level start; at
+    frame 8227 Goras takes lines 0 to 3, and three of them held what the Delphor heads left (`zScale` 750 to 1095,
+    ends at z -35453 to -39721): on the base those were, for that frame's update, lines that hurt at those places.
+  - Fortuna: nothing. The pilots' flight ends with Star Wolf beaten, without the explosion, and draws no roll ring.
+- `--levels venom-2` under gdb (the ring is drawn for the team's Arwings in every all-range level and for Star Wolf
+  only in Venom 2, `fox_360.c:2386-2412`): `equal on every frame to the end`, level complete at 9143; the flip of the
+  ring ran on 741 draws per game, for all four of Star Wolf (`aiType` 4 to 7), each with `iwork[15]` -1 and
+  `CoopFixes_IworkFactor` -1.0.
+- Forced, the same on both games of the session (gdb, a one-time breakpoint that frees the beam's slot under its
+  holder, as a cull or a hit would), `--levels aquas,area-6`: `2/2 levels equal on every frame to the end`.
+  - Aquas: at frame 1858 the second beam of a Garoa (actor 8, slot 1, an active beam in state 2) is freed; the Garoa
+    forgets the slot on that frame. And one more, not forced: at frame 2308 another Garoa (actor 12) still remembered
+    slot 0 for its first beam, and slot 0 held an `OBJ_EFFECT_346` in status 1 (`OBJ_INIT`); it forgot the slot.
+    Upstream's code would have moved that effect into the Garoa's hand and thrown it. Equal on 9135 frames, level
+    complete at 7089 (the forcing changes the flight).
+  - Area 6: at frame 12345 the Gorgon's beam (slot 67, active, state 10) is freed; the Gorgon gets the stand-in on 51
+    frames (12345 to 12395) and ends the beam phase at 12395; its next beam phase ends the usual way at 15244. Equal
+    on 17863 frames, level complete at 15779 (14756 without the forcing).
+- Forced, Fortuna's failed ending (gdb sets `gAllRangeEventTimer` to 10099 at 3000 on both games, Star Wolf alive):
+  level complete at 3002, `equal on every frame to the end` (5421 and 5315 frames compared in two runs). The fade's
+  branch (`fox_demo.c:2408`) was not reached: the draw freed the explosion at cutscene frame 227 with `iwork[0]` 1, on
+  both games on frame 3771.
+- One session of these (Fortuna under gdb) never started: the client's join timed out ("The connection timed out:
+  nothing was heard from the other side") while the host sat at the title; the same command passed when run again.
+  Before any level code; not looked into.
+- `python tools/coop/test_all.py --lanes 1 --base-exe <base> --only checks,coop-off,determinism,hash-run-1,full-level,
+  draw,rails-2,rails-4,shots,effects,effects-allrange,lowhealth-rails,lowhealth-allrange,wingman` on `e7a86eda` (the
+  same code, with this entry): `RESULT: PASS, 16/16 steps ok, 19m22s`. Then `python tools/coop/lockstep_test.py --jobs 1
+  --only full,allrange,player_hits`: `RESULT: 3/3 scenarios passed` (`full: 11501 frames of Corneria to the map,
+  equal`). Not run from the rows of `tools/coop/README.md` for this change: `lockstep` as a whole, `campaign-4`,
+  `rates-rails` and `rates-all-range`, which start more than two games at once (this run was held to two).
+- `python tools/coop/build.py --quiet`: `build: OK`.
+
+**Derived**
+
+- Co-op off is upstream's: every new call returns upstream's value there, and the hash of a game with one player
+  equals the base build's on every frame of the six runs above.
+- In a session Area 6's light and Star Wolf's roll ring now do what the N64's code does (the counters stay at 0, the
+  ring of a roll to the other side turns by -1 and is flipped), and both games compute the same: the counters and the
+  lines are part of the hash, and the levels stayed equal on every frame.
+- Fortuna's explosion needs no fix in a game that draws it: the port's own draw ends it one frame before the counter
+  passes 0. The cast there is for a game that does not draw that frame.
+- A remembered slot that no longer holds its beam does happen in play: once in the forced Aquas flight, without
+  forcing (slot 0 held another effect). In the unforced flights it did not (0 forgets in Aquas, 0 stand-ins in Area 6,
+  as the traces of 2026-11-12 said).
+- When a beam is taken away under its holder nothing of another effect is written, and both levels still end.
+- A line that is taken can hold its last user's values, in two of the three levels looked at (Aquas 13 of 25, Titania 3
+  of 7); for Goras that was a line that hurts, at another boss part's old place, for one update.
+
+**Guess**
+
+- Why the Garoa's slot 0 held another effect at frame 2308: either its beam ended early (a hit on something, the cull
+  of `Effect_Move`) and the slot was taken again, or no slot was free at the take and `func_effect_80081B24` gave 0.
+  Not traced.
+- Four players fill the effect array more than two, so the second case gets likelier with them; not measured.
+
+**Unknown**
+
+- What `CoopFixes_HoldsBeam` cannot tell: a slot that was freed and taken by another Garoa's new beam before the first
+  Garoa's next update, and slot 0 holding another Garoa's beam when no slot was free. Both pass the test, and the two
+  Garoas then share one beam. Not seen, not forced.
+- The barrel roll ring and Area 6's light were not looked at on a screen: the runs show the code paths taken and the
+  values, not the picture. The ring of a team Arwing's roll was not reached (it needs a lock-on on a team mate).
+- Fortuna's explosion is freed from a draw function. Whether two clients of a session can differ in that (one draws
+  the actor on cutscene frame 227, the other does not, for example at another frame rate) was not tested; the two games
+  here freed it on the same frame.
+- Sector Y's robots: whether a session should play them as the N64 does. One line (`CoopFixes_IworkNegative` at
+  `fox_sy.c:3695`) would do it in a session only, but it changes how four placed robots shoot (10 of the 13 spread
+  shots of `sy_robot_spread` become shots straight ahead, with two random draws fewer each), which no decision record
+  covers, and `lockstep_test.py`'s `sy_robot_spread` then fails its own count (it wants at least 6 spread shots with
+  player 1 the nearer). Left as upstream; the owner's call (#283 item 8).
+- The about 35 comparisons of an `iwork` word with a signed variable (the entry of 2026-11-11) were not read again.
+- Windows, MSVC: not run. The functions use no pointer arithmetic and no float-to-integer conversion; `(s32)` of a
+  `uintptr_t` keeps the low 32 bits on every platform the port builds for.
+
 ### 2026-11-13, #145, #232, #276: the ADPCM loader decodes bytes from behind some samples; the anglerfish's light; Titania's boulder site
 
 Identity: `sf64.o2r` and `starship.o2r` as shared for this run (ROM US 1.0; this worker did not read the ROM), base
@@ -8896,7 +9763,7 @@ each table below ends exactly where the next one's name begins; for `gNoHitbox` 
 | Place | Code | On the N64 | In the port | Seen in play |
 |---|---|---|---|---|
 | `src/engine/fox_360.c:2324` (and `:2322`), `ActorAllRange_DrawBarrelRoll` | `iwork[15]` is 1 or -1 (`:1368`, `:1372`), the side an all-range ship rolls to; the roll's ring spins by `gGameFrameCount * 20 * iwork[15]` degrees and is flipped if `iwork[15] < 0` | a roll to the other side spins the ring the other way, flipped | -1 is 2^64 - 1: the angle is about 1e22 degrees, whose sine and cosine are whatever is left of the float, and the flip never happens | yes, as a ring that jumps instead of spinning, on half of the rolls; draw only |
-| `src/engine/fox_demo.c:2403`, Fortuna's ending, the explosion | `iwork[0]` starts at 255 and loses 2 a frame; below 0 it is set to 0 and the scale to 0 | the glow fades in 128 frames and is gone | 1 - 2 wraps: the test is never true, the scale stays, the alpha is the low byte (255, 253, ... again and again), and `gLight3Brightness = iwork[0] / 255.0f` is about 7e16 | yes, from frame 129 of the explosion for as long as that scene runs: the glow comes back and the light is at its brightest; not watched |
+| `src/engine/fox_demo.c:2403`, Fortuna's ending, the explosion | `iwork[0]` starts at 255 and loses 2 a frame; below 0 it is set to 0 and the scale to 0 | the glow fades in 128 frames and is gone | 1 - 2 wraps: the test is never true, the scale stays, the alpha is the low byte (255, 253, ... again and again), and `gLight3Brightness = iwork[0] / 255.0f` is about 7e16 | yes, from frame 129 of the explosion for as long as that scene runs: the glow comes back and the light is at its brightest; not watched `[wrong, see 2026-11-16: the port's draw frees the actor at cutscene frame 227, one frame before the counter passes 0]` |
 | `src/overlays/ovl_ending/fox_end1.c:1737` | `iwork[1]` starts at 100 (`:1567`) and loses 1; `<= 0` frees the actor | freed at 0 | `<= 0` is `== 0`, reached exactly | no difference |
 | `src/overlays/ovl_i3/fox_a6.c:2792`, `:2796`, `Area6_LevelComplete`, the explosion's light | `iwork[3]` (240) and `iwork[7]` (100) lose 4 a frame from cutscene frame 147, kept at 0 | the two alphas fade to 0 after 60 and 25 frames and stay | 240 reaches 0 and the next step wraps; 100 reaches 0 and wraps: the alphas run through their low bytes again | yes, from cutscene frame 172 on, as long as the actor is drawn: the light flickers back; not watched |
 | `src/overlays/ovl_i3/fox_aq.c:1814` (`:1805` when listed), `Aquas_Actor255_Update` | `iwork[1]--`, then `<= 0` ends the eel | ends at 0 | `== 0`, reached exactly (it starts above 0) | no difference |
@@ -9400,7 +10267,8 @@ Derived:
 - One way in that real play can reach still leaves two games apart: one game in the level's scene when the session
   starts that level, the other from elsewhere. The lobby works in any state past the logo
   (`src/port/coop/ui/menu_game.c:27`). The way in is 2 frames shorter for the first, so the voice player starts 2
-  frames apart, and other state parts too (`rot.x` above). Not fixed here; a follow-up.
+  frames apart, and other state parts too (`rot.x` above). Not fixed here; a follow-up. [Fixed 2026-11-17, #375: every
+  session level start holds the 2 frames, see Determinism, the scene-hold skew.]
 - In co-op the hash now holds the voice clock in a level (`src/port/coop/sync/voice_clock.c`): a pair whose lines
   would end apart differs from the frames after the voice player starts, not at a radio step that may come much later.
 
@@ -10640,6 +11508,32 @@ Unknown:
 - Why Titania's end moved between 29169, 43591 and 36223 (NOTES above guesses that Goras follows the tank lined up with
   it).
 
+### 2026-11-16, issue #366: Effect 395 reads an uninitialized local, and the games part (Aquas, four players)
+
+Observed:
+
+- `python tools/coop/campaign.py --levels aquas --players 4` on `7354b331` (Debug, Linux, GCC 16.2, ROM US 1.0, software
+  renderer) parted at level frame 5573 in 6 of 11 runs (three builds of the same source, two of them with temporary traces); the other 5 were equal on every frame. The
+  report names `gPlayer[0]`, `hitTimer` 20 against 0.
+- A trace of `Player_ApplyDamage` showed two games applying a hit of 40 to all four players at frame 5573 and two games
+  not. A trace of every call to `func_effect_8007A774` (`src/engine/fox_effect.c:1025`) at frames 5565 to 5576 showed
+  Effect 395 with `status 0` and a box size that differed in each game (0, 2.7e32, -104925, -7.5e30), every other value
+  (effect, positions, mercy timers) equal.
+- `Effect_Effect395_Update` (`fox_effect.c:3562`) declares `f32 sp84;` and sets it in states 0, 2 (late) and 3 only. In
+  state 0 and state 2 the early `Object_Kill(...); break;` leaves it unset, and the test at the end of the function
+  (`state < 4 && state != 1`) passes it to `func_effect_8007A774`.
+
+Derived: the size is stack garbage. With a large value the effect hits player 0 and, through `CoopEffects_BoxHit`, the
+other players; the value differs between games and between runs, so a run parts or not by chance. The fix is
+`f32 sp84 = 0.0f;` (a killed effect hits nobody). With it, three Aquas runs with four players, two of them with a level
+start frame (1373, 1375) at which the unfixed binary had parted, were equal on every frame.
+
+Guess: other upstream locals are read unset on an early-exit path in the same way; a compile with
+`-O2 -Wmaybe-uninitialized` over `src/engine` and `src/overlays` would list them. Not run.
+
+Unknown: whether a single-player game ever reaches a large garbage value here (it would need a state 0 or 2 effect
+killed on the frame the stack holds a large value).
+
 ## Networking
 
 ### 2026-11-12, #267, the session survives beyond Corneria: the map, the levels after it, the game's own checkpoints, four players
@@ -11590,6 +12484,303 @@ Read at `1ec6c677` (origin/coop). The handshake code is in `src/port/coop/sessio
   but nothing calls it yet and it has not run. WP-24 or WP-25 will call it when a session starts.
 - Builds without git get the build id `unknown`, and two of them count as the same build. Two `-dirty` builds of the
   same commit also match, whatever their changes.
+
+### 2026-11-15, #267, the repair of a desync in place (decision 0016): what was built, what it found
+
+Identity: ROM US 1.0, Linux x86-64, GCC 16.2, Debug, OpenGL software renderer, branch `issue/267-repair` on the combined
+test build (`07d9207b`) plus decision 0016. Two to four real games on one PC, `tools/coop/lockstep_test.py` (README row
+`resync`). Nothing ran on Windows, on two PCs, in Release, or with a person playing.
+
+**Observed**
+
+- The desync check, the dump of its frame and the state hash are one set of bytes (`src/port/coop/sync/state_hash.c`,
+  `HashNamedTo`): 397 to 417 chunks, 111,137 bytes in Corneria with two players, 97 parts of `SYNC_STATE`. The restore
+  runs through the same traversal (`CoopStateHash_Restore`), so a variable that is hashed has a restore by construction;
+  what has no way to be written (`sceneChoice`, the voice clock) must be equal already, or the repair is refused.
+- The measurement of 37 earlier desync reports (Corneria, Meteo, Macbeth, Aquas, the map, one Windows against Linux, two
+  to four players): no word equal to `FOREIGN_POINTER` and none tagged as a pointer into a hashed array. The hash clears
+  the pointers it cannot carry (`ObjectInfo`, `Effect.unk_74`, `Player.sfx.srcPos`), so those are not in the dump at all;
+  the repair keeps this game's own for an object that keeps its id, and takes `Object_SetInfo`'s for one that has another.
+- `ObjectInfo.draw`, `.action` and `.hitbox` are set in 91 places outside `Object_SetInfo`
+  (`git grep -nE "info\.(hitbox|action|draw|dList) = " src/engine src/overlays src/sys`), so "follows from the id" is
+  not exact. An object that is new on the client (another id there) gets the pointers of its id, which can differ from
+  what the host's object runs after its own overrides. The hash does not see the pointers, so such a difference shows
+  only if it changes a later frame; then the second desync takes the level start (repair spacing, 300 frames).
+- Real games, `lockstep_test.py`: `resync` repaired a flipped actor bit at lockstep frame 2063 (found at 2013, flipped at
+  2000), 1 chunk (`gActors[59]`), hash logs equal on 1051 frames to the end, no level start, no session end;
+  `resync_targets` repaired a bit of a live actor, an effect, an item, a boss, a scenery, a sprite, a player shot, a random
+  seed, a global, a per-player array, a team array and the lives, each equal after the barrier (206 s);
+  `resync_three` with three and four games (the last client flipped, the others write nothing); `resync_twice`: two
+  desyncs 400 frames apart, both repaired; `resync_refused` and `resync_near`: the level starts again (run 2 equal on its
+  first 600 frames, no session end); `resync_lag`: through the chaos relay `good_wifi`, repaired at frame 2069.
+- A bit of a player's position (`SF64_COOP_HASH_POKE_PLAYER`) is not a persistent flip: the first run of `resync` used
+  it, both games found the desync at frame 2000 and, at the barrier, the client already held the host's value: the repair
+  wrote 0 chunks and the hash matched. The game computes the position again and rounds the bit away. A flip in the last
+  effect slot healed too (effects spawn from the end of the array); the poke now uses the middle one.
+- Mutants, by hand: the actor not written, the restore skipped, an item or a plain value not written, and the object
+  pointers set to NULL (with the `live` target, the client crashed) were each caught by the scenario that has them. The
+  barrier set to the current frame passed `resync` on loopback (a message is there before another frame runs) and failed
+  through the relay: that build took the level start; `resync_lag` is what holds the lead. `desync_mutants.py` has four
+  more for `CoopDesync_Resync`, 29 of 29 caught, after the sim got a case for a batch that was in flight at the repair.
+
+- A read-only review by a second model (Fable 5.2, no build, no run) found five things in the first version, each fixed
+  and each from reading the code, not from a run: a chunk name from the host copied into `char name[96]` (now refused at
+  96 bytes and printable bytes only); an `iwork` word accepted as a pointer without a check (now only what `NormalizeWord`
+  can make, a tagged offset only at an element start); `Restore_Info` keeping NULL pointers for a never-used slot with
+  id 0, the Corneria stone arch, and trusting the pointers of a same-id object although 91 places set them after
+  `Object_SetInfo` (now: kept only for an object in use here, and `SYNC_REPAIRED` carries `CoopStateHash_PointerPrint`,
+  a fingerprint of what the object pointers and hitboxes stand for, which the host compares, `resync_pointers`); a
+  refused restore that had already written the game, `gLevelMode` and `gGameState` included (now checked on a copy
+  first, and those five values are never written); and a client past the barrier that never said so while it waited for
+  input (now `CoopRepair_Check` each time round the wait). **Not tried:** a hostile stream (the parser's lengths and
+  the `iwork` check are read, not exercised by a test), a client past the barrier on a slow link, the values of a player
+  who is down (not in the hash, so they can differ unseen until the player returns).
+
+**Derived**
+
+- A repair needs the barrier ahead of every game when the offer arrives. A game is at most the input delay ahead of the
+  host, so `COOP_REPAIR_LEAD` (30) frames plus two check periods plus the delay cover about 53 frames of transit. At
+  the test speed that is milliseconds; at the game's own speed (30 updates a second, a guess from the frame counts in this
+  file) it is about 1.8 s. A link with more than that lags, and the answer is a refusal and the level start.
+
+**Guesses**
+
+- The overlay statics, level-object progress and audio that the hash does not hold (NOTES, 2026-11-06, "Unknown") stay a
+  limit: a divergence there is repaired in the hashed state and may come back; the second desync inside 300 frames
+  takes the level start, as 0014 says.
+
+**Unknown**
+
+- Windows, two PCs, Release, a real connection; what a person sees and hears at a repair (the co-op window line and
+  the held frame); whether the host's 90-odd parts per client are fast enough on a slow link; a second desync that
+  has its cause in an unhashed value.
+
+### 2026-11-15, #267, the resume after a drop (decision 0016 part A): what was built, what it found
+
+Identity: ROM US 1.0, Linux x86-64, GCC 16.2, Debug, OpenGL software renderer, branch `issue/267-resume` on `issue/267-repair`.
+Two and three real games on one PC with `lockstep_test.py` (README rows `resume*`), the unit sims of the session, the
+lockstep and the menu. Nothing ran on Windows, on two PCs, in Release, or with a person playing.
+
+**Observed**
+
+- `resume`: the client stopped with SIGSTOP for 33 s comes back with the session id into its slot; the host asked its
+  game to go on (`SYNC_RESUME`), both reopened the lockstep link, and the hash logs of all games are equal on every frame
+  to the end of the run (1565 to 1672 frames), with no level start, no session end and no desync report. `resume_three`
+  (player 3 gone; 1657 to 1659 frames), `resume_early` (transport time-out 4 s, gone 14 s; 1682), `resume_refused` (the
+  client's game says no: the level starts again, run 2 equal on its first 600 frames), `resume_gone` (player 3 gone
+  for good: the other two start again without it, `SESSION_RECOVER` reason 4, equal on 600 frames).
+- In those runs the **10 s stall check of the host fires first**, not the transport's time-out (30 s in the join driver):
+  a frozen client is silent but connected, so `CoopSession_Kick` drops it with its slot kept and the wait starts there.
+  With the real 5 s time-out (`resume_early`) the session sees the loss first, and the stall check has to leave an
+  away player alone: a build without that guard ended the session ("Player 2 stopped sending input").
+- Three faults of the first version, each found by a test and not by reading: (1) `CoopLockstep_Reopen` forgot what the
+  peer confirmed of its **own** stream, so the host sent a client its own input back, which a client refuses
+  (`coop_lockstep_test reopen`; the real-game run had passed on a lucky order of the first messages); (2) the host asked a
+  returned player to go on while its stall clock still held the whole wait, dropped it again at once and had it come back
+  a second time (`resume_early`); (3) a game that stopped lockstep when its connection was lost (the menu's `recover`)
+  could not go on where it was, so a game that resumes keeps its lockstep standing and stops only on `SESSION_RECOVER`.
+- A returned player in **another slot** cannot resume: the games number players by slot. Two clients that were both
+  lost and come back the other way round take the level start (`host_resume`, `Script_HostResume`).
+- A session that does not resume is as it was: every other scenario of the lost player ran unchanged with
+  `SF64_COOP_TEST_NO_RESUME=1`; the wait there is 15 s, with resume 30 s (`COOP_SESSION_RESUME_MS`).
+- Mutants: `session_mutants.py` 456 of 456 (18 new), `lockstep_mutants.py` 23 of 23 (one new, one left out as
+  equivalent: the timed send makes up for `dirty`), by hand the stall guard, the answer of the host's check, the client's
+  check and the menu's pause; five by hand in `menu.c` each failed `coop_menu_test sim`.
+
+- **A read-only review by a second model (Fable 5.2, no build, no run) found eight faults** in the committed version, each
+  fixed, each from reading: (1) and (2) are my own mistake, not a design fault: the stall-clock fix and the join
+  driver's `SF64_COOP_JOIN_TIMEOUT_MS` switch of the faults above had been lost when a mutant script of mine ran
+  `git checkout` on two files with those edits not yet committed, so the commits, the gate on `7ab59440` and the notes
+  above described a `resume_early` that never ran with a 4 s time-out; the review found it by reading, the edits are
+  back and committed, and `resume_early` now shows no `stall:` line in the host's log (the time-out came first). A
+  mutant script has to start from a commit. (3) a client that came back is not "started" (`CoopSession_Recover` failed
+  and `SESSION_RECOVER` was dropped), so a later unrepaired desync ended the session: `s->started || s->rejoin`, and a
+  session sim step; (4) a client that did not drop waited 40 s for the host's level start and the host's own wait is 10 s
+  + 30 s: `SYNC_CLIENT_STALL_MS` is 60 s, with a `_Static_assert` against the sum; (5) a client tried to come back once,
+  for 10 s, so an outage over about 20 s could not use the 30 s wait: it tries again while the wait lasts (menu and join
+  driver; `coop_menu_test sim` `resume` has the second try); (6) `SYNC_RESUME` to a game that never began lockstep called a
+  NULL `sLink.send`; (7) `sResume[]` was not cleared at a level start or a pause; (8) a failed resume showed "Player 256
+  lost the connection ... (15 s)": it has its own line.
+
+**Not tried:** Windows, two PCs, a real connection that drops (not a stopped process), a Release build, a person;
+`SYNC_RESUME` with no answer within 5 s (the timer is read, not exercised); a repair under way when a player is lost
+(read: it ends by its 10 s limit and the level starts again); a loss while the level changes (a map, a level start).
+
+### 2026-11-16, #262: the session items against what is built, and four drops nobody had run (no answer, the map, a level change, a repair under way)
+
+Identity: the game archives as shared for this run (the co-op log names ROM US 1.0, `76924CA9`; this worker did not
+read the ROM), Linux x86-64, GCC 16.2, Debug, OpenGL software renderer, no window, branch `issue/262-sessions-docs` on
+`issue/combined-test-6` (`80a8e8ee`; the build names itself `80a8e8ee5337-dirty`). Two real games on one PC over
+loopback, niced, one session at a time (`tools/coop/lockstep_test.py`, README row `resume*`). Nothing ran on Windows, on
+two PCs, in Release, with three or four games (but `resume_three`, as before), or with a person playing.
+
+**Observed: what #262's block "Sessions" asks for, read against the tree**
+
+| #262 asks for | Built as | Where, and the scenario that runs it |
+|---|---|---|
+| a re-sync at the next level start (more than one level start per session, a hello after the level start, the route a campaign builds) | decision 0014: the host sends its save and a level start with the next run number, a returning game says `SESSION_REJOIN` with the session id, and the level start carries the route | `Host_Restart` (`src/port/coop/session/session.c`), `CoopLevelStart` (`src/port/coop/game/level_start.c`); `survive_*`, `survive_gaps_route` |
+| a reconnect inside the input ring for a drop without a desync | decision 0016 part A: the slot is kept 30 s, `SYNC_RESUME` / `SYNC_RESUMED`, the lockstep link reopened | `Sync_OnResume`, `Sync_OnResumed` (`src/port/coop/sync/lockstep_game.c`); `resume*` |
+| a full state snapshot from the host | decision 0016 part B: the dump of the barrier frame written over the client's state | `src/port/coop/sync/repair_game.c`, `CoopStateHash_Restore`; `resync*` |
+| a random session id made by the host | decision 0014 item 5 | `src/port/coop/session/session_id.cpp` (`std::random_device`), in `SESSION_WELCOME`, echoed in `SESSION_REJOIN` |
+| what a session earns is not kept | not built, by decision 0009 item 8; `CoopSave_Leave` logs "what the session earned is not kept" | `src/port/coop/game/save.c:90`; decision 0017 (Proposed, this branch) puts the choice to the owner |
+
+So the first item needed no new game code. What it lacked was in the "Not tried" list of the resume's entry above
+(2026-11-15): no answer to `SYNC_RESUME` within 5 s, a repair under way when a player is lost, a loss while the level
+changes. Those are the runs below.
+
+**Observed: the new test switches** (test code only; none of them is read outside a test)
+
+- `SF64_COOP_LOCKSTEP_FREEZE_AT=<run>:<place>:<frames>` (`src/port/coop/test/lockstep_driver.c`): on that lockstep frame
+  of that place the game writes `freeze_at ...` to its report and sends itself SIGSTOP (`CoopTestSwitches_FreezeNow`,
+  `src/port/coop/test/switches.c`; nothing on Windows). The test sees state `T` in `/proc/<pid>/stat`, waits, and
+  thaws it with SIGCONT. A SIGSTOP from the test script lands within some hundred frames of where it was aimed; this
+  one lands on the frame.
+- `SF64_COOP_TEST_REPAIR_FREEZE=1` (`repair_game.c`, `CoopRepair_Receive`): a client stops the same way when the
+  host's repair offer arrives.
+- `SF64_COOP_TEST_RESUME_MUTE=1` (`lockstep_game.c`, `Sync_OnResume`): a client that came back does not answer the
+  host's question.
+
+**Observed: the runs** (each line is the scenario's own result line, shortened; all with a transport time-out of 4 s,
+`SF64_COOP_JOIN_TIMEOUT_MS=4000`, as `resume_early` has, and the client gone for 14 s unless it says otherwise)
+
+- `resume_silent`: `the client came back and never answered the host's question; after 5 s without an answer the
+  level started again and both hash alike on 600 frames`. The host's log: `player 2 came back: asked whether its game
+  can go on at frame 716` at 21:52:56.833, `resume of player 2 failed: no answer` at 21:53:01.834, 5001 ms later
+  (`COOP_SYNC_RESUME_MS` is 5000), then `recover (reason 1)` and level start 2.
+- `resume_map`: `the client stopped dead 120 frames into the map (frame 11560; the host stood at 11560) for 14 s and
+  came back into its slot; the map went on, both entered level 1 at frame 12294; equal on 13240 frames, the route
+  lines equal at all 3 places, no level start`. Lockstep runs on the map as in a level, and so does the resume.
+- `resume_level`: `the client stopped dead on frame 2 of level 1 (frame 12295; the host stood at 12298) for 14 s and
+  came back into its slot; equal on 13256 frames, the route lines equal at all 3 places, no level start`. Level 1 is
+  Meteo, entered from the map; the client stood three frames behind the host, inside the input delay.
+- `resume_repair`, gone 14 s (the session `back`): the host offers the repair (`The games parted at frame 2000. Syncing them again at frame
+  2063.`), stands at frame 2014, loses the link after 4 s and keeps the slot. The client comes back with its
+  repair still open: `host asks to go on at frame 2014 (mine 2013, run 1 of 1): no` (`CoopRepair_Busy`), the host logs
+  `resume of player 2 failed: it says so`, `recover (reason 1)`, and run 2 is equal on its first 600 frames.
+- `resume_repair`, gone 24 s (the session `late`): 20.0 s after the offer the host logs `repair failed: The repair did not get to its frame
+  in time, so the level starts again.` and `recover (reason 3)`, stops lockstep and waits for the player whose slot it
+  keeps; 4.1 s later `player 2 came back` and the level start of run 2 follows within 5 ms. The thawed client had
+  given up its own repair on the same limit. Run 2 equal on 600 frames. In neither case was a repair completed or a
+  session ended.
+
+**Observed: two things the runs found that are not in the game's rules**
+
+- **The first run of `resume_level` failed, and the cause was the test's own cheats.** With
+  `SF64_COOP_LOCKSTEP_CAMPAIGN_CHEATS=1` (as `survive_gaps_route` has) every game turns `gInvincible` on in the level
+  after Corneria, on the same lockstep frame. The client that came back in that level was refused: `Setting
+  "Invincible" (gInvincible): host 0, joining player 1.`, `The host refused this game.`, and its session ended. The
+  host compares a returning game's settings as they are at the return (the join driver reads them then,
+  `CoopIdentity_FromGame`, `src/port/coop/test/join_driver.c:384`; the menu does the same, `Menu_Rejoin`,
+  `src/port/coop/ui/menu.c:102`) with its own of the moment it began to host (`CoopSession_Host` copies the identity,
+  `join_driver.c:162`, `menu.c:158-159`; the comparison is `CoopIdentity_Compare`, `session.c:918`). `resume_map` did
+  not hit it: the cheat is set in a level only, and on the map after Corneria it
+  is still off. Without the test's cheats the scenario passes.
+- **Decision 0016 part A item 4 does not say what happens.** It says a repair under way when a player is lost "ends by
+  its time limit (10 s) and the level starts again". The level does start again, but the 10 s limit (`COOP_REPAIR_MS`,
+  `Hold_Host`) is the wait at the barrier frame, and a host that lost a client before the barrier never gets there: it
+  cannot run a frame without that client's input. What ends the repair is the limit before the barrier, 20 s
+  (`COOP_REPAIR_MS * 2`, `CoopRepair_Check`, `repair_game.c`), or the returning client's "no" if it is back before
+  that. The record's sentence is changed on this branch to say so.
+
+**Observed: a fault of the game that a rerun found, fixed on this branch**
+
+- The second run of `resume_repair`'s two sessions (after one that passed) failed in its second session, `late`: `FAILED resume_repair: no
+  `again` number 1 from host, client0 after 240 s after the thaw: the level did not start again`. The host's log: the
+  offer at 23:17:10.567, `repair failed: The repair did not get to its frame in time` and `recover (reason 3)` 20.0 s
+  later, then nothing until the 30 s for the lost player were over (`left away=0`, the session closed at
+  23:17:44.568). The client's join report: `rejoin frame=2224 character=Falco`, then `ended text=The repair did not
+  get to its frame in time, so the level starts again. The session is over, and the level goes on here alone.`
+- The cause is the order of two things in the thawed client. Both are due at once: its transport has heard nothing
+  for 24 s (time-out 4 s), and its repair is 24 s old (limit 20 s). In the runs that passed the repair's check ran
+  first: the session, still the old one and `CLIENT_ACTIVE`, took the recovery (`recover (reason 3)` in the client's
+  log), then the lost link was seen and the game came back for the level start. In the run that failed the lost link
+  was seen first: the join driver made a new session (`CoopSession_Rejoin`), which had sent `SESSION_REJOIN` and had
+  no welcome yet when the repair gave up; `CoopSession_Recover` refused a client that was not `CLIENT_ACTIVE`
+  (`src/port/coop/session/session.c`), so `Sync_Recover` ended the session (`Sync_Fail`, `lockstep_game.c`) of a
+  player the host was waiting for. The menu comes back the same way (`Menu_Rejoin`, `menu.c`).
+- The fix (`dae40f5e`): a session made by `CoopSession_Rejoin` that has no answer yet (`CLIENT_CONNECTING`,
+  `CLIENT_WAIT_ANSWER`) takes the request as a client in a level does: it waits for the host's level start,
+  `COOP_SESSION_RECOVER_MS` at most, and says so with a RECOVER event. The host, which is in its own recovery, starts
+  the level once the player is back; a host that is not asks the game to go on and hears no, as lockstep has stopped.
+  One whose way back has ended (refused, another session) still cannot.
+- `coop_session_test sim`, `client_rejoin`: the new steps (a recovery before the connection and before the welcome,
+  the welcome and the level start taken after it, none after the way back ended). `session_mutants.py --only
+  recover_coming_back_refused,recover_coming_back_not_connecting,recover_coming_back_not_waiting,recover_coming_back_after_its_end`:
+  `RESULT: all 4 breaks caught`; the first of them is the code as it was, and fails with `a client on its way back
+  could not wait for a recovery before it was connected`.
+- In real games the order had to be forced, as `late` takes it by chance only (2 of 8 runs here): the scenario's
+  third session, `raced`, thaws the client after 15 s while the host is held (SIGSTOP) until 21.5 s after the offer. A
+  thawed client hears of the loss from the host within a few ms; with the host held it hears nothing and takes the
+  link for lost after its 4 s. On a throwaway build with the refusal back in (`RESUME_REPAIR_ONLY=raced`): `FAILED
+  resume_repair: no `again` number 1 from host, client0 after 240 s after the thaw: the level did not start again`;
+  the client's log has `session ended: The connection timed out` 19.1 s after it stopped, its join report `rejoin
+  frame=2225`, then `ended text=The repair did not get to its frame in time, so the level starts again. The session is
+  over, and the level goes on here alone.`, and the host's `left away=0` and `ended`. On the fix: `ok resume_repair:
+  ... Thawed after 15 s with the host held until 21.5 s: the client took the link for lost, was on its way back
+  without an answer when its own repair gave up, waited, and the level started again once the host had it back, equal
+  on 600 frames.` The client's log there: `session ended: The connection timed out` at 00:10:37.829, `coming back to a
+  session` in the same ms, `repair failed` and `recover (reason 3)` at 00:10:38.735, `came back as player 2` and the
+  level start of run 2 at 00:10:40.448.
+- `late` on the fix took the bad order by itself once (the session of 23:59:42: `coming back to a session`, then
+  `repair failed` and `recover (reason 3)` in the same ms, `came back as player 2` 12 ms later, level start 2), and
+  passed. `resume_repair` then passed three more times, and after the fix the session scenarios again, one session
+  at a time: `resume_level,resume_map,resume_silent` 3/3,
+  `resume,resume_early,resume_refused,resume_gone,resume_three,left,host_left` 7/7,
+  `resync,resync_refused,steer,pause,stall,frozen,survive_desync,survive_three,survive_gaps_map_lost` 9/9.
+
+**Observed: where the changed sentences of the README's "How to play" come from** (the pass of this branch; the
+entry of 2026-11-10, #27, has the older ones)
+
+- The name field and its 8 characters: `src/port/coop/ui/menu_window.cpp:106-119`, `COOP_NAME_MAX`
+  (`src/port/coop/game/names.h:19`). `Hosting on port 46464, 1 of 4 players.`: `src/port/coop/ui/menu.c:511`,
+  `COOP_MENU_DEFAULT_PORT` (`menu.h:24`), `COOP_SESSION_PLAYERS` (`src/port/coop/session/session.h:41`).
+- The results that wait for every A, 30 s at most: `src/port/coop/game/score.h:72` (#252).
+- `Player 2 lost the connection. Waiting for it to come back (30 s).`: `menu.c:330` with `COOP_SESSION_RESUME_MS`
+  (`session.h:34`). `Player 2 is back. The level goes on.`: `Sync_OnResumed` (`src/port/coop/sync/lockstep_game.c`).
+  `The games parted at frame N. Syncing them again at frame M.` and `The games are in step again.`: `CoopRepair_Found`
+  and the end of the hold (`src/port/coop/sync/repair_game.c`). `The games parted. Starting the level again
+  together.`: `session.c:488`.
+- "On the map as in a level": `resume_map` above. The bosses named as going after the nearest human: the files that
+  call `CoopAim_*` (`git grep -c "CoopAim_" src/overlays`), and the issues the README links.
+- Which of the old list's known issues are gone: #213, #210, #202, #88, #140, #30, #209 and #129 are closed
+  (`gh issue view`, 2026-11-16) and each has commits in this tree (`git log --grep`). The pool that follows the host's
+  own count (#343) and Macbeth's bump (#346) are quoted from their issues, not read again here.
+- "More than 400 commits newer": `git rev-list --count 6becd73a..80a8e8ee` is 457; `6becd73a` is the build of the
+  hand-played session of 2026-11-09 (the entry of 2026-11-09, #199).
+
+**Observed: a trap of the test tool**
+
+- `lockstep_test.py --out <folder>` with a folder an earlier run used: `session()` waits for the host's `port` file,
+  finds the old one at once and sends the client to a port nobody listens on. The client's join report says `ended
+  text=The connection timed out`, the host sits at the title, and the scenario fails only after its 900 s wait for
+  `done`. Seen once here (a rerun of `resume_silent` into the same folder). The default, a new folder under `local/`,
+  does not have it. Not changed; the tools README says so.
+
+**Derived**
+
+- A session that resumes holds through the map and a level change as it does inside a level, for one client of two on
+  one PC with a stopped process. The cases of 0016 part A that end in the level start (no answer, a repair under way)
+  end there, with run 2 equal from its frame 0.
+- In play the refusal above needs a setting that changes the game to change on a game while a session runs. Then a
+  drop that the resume would have carried ends that player's session instead.
+- The fault above needs, in play, a desync that is being repaired when a player's connection goes, and that player
+  back between 20 and 30 s later: then some of the time (2 of 8 runs here) that player's session ended and the
+  other waited 30 s for nothing. The same refusal met any other recovery a returning game asked for between its
+  `SESSION_REJOIN` and the welcome, a round trip on a real link (8 ms in these runs).
+
+**Guess**
+
+- The F1 menu lets a player switch a cheat during a session (not read, not tried); if both do, the games part unless
+  they do it on the same frame, and a repair does not carry CVars.
+
+**Unknown / not tried**
+
+- Windows, two PCs, a real connection that is cut (a stopped process stands in for it), Release, three and four games
+  for the four new scenarios, a person.
+- A drop in the frames between the map and the level's first update (`PLAY_STANDBY`, `PLAY_INIT`: the driver's places
+  count only the map and `PLAY_UPDATE`), in a cutscene, in the level clear screen, or of the host.
+- A loss in the middle of the state's transfer (after the barrier, while the 97 parts cross), and a client lost while
+  another client's repair runs in a session of three.
 
 ## Prior work
 

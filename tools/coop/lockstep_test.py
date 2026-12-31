@@ -75,6 +75,15 @@ pass: a client's input reaches the host only through lockstep, and `control` sho
   zero_seed a seed zeroed on both clients: no clock read, so they stay equal.
   reset     a client flew Corneria alone, took a hit on a wing and went back to the title through the reset (F4), in the
             same process: the session's level is equal from frame 0 on (#187).
+  in_scene  a client still in its own Corneria when the session starts Corneria from the host's title: both hold the 2
+            frames of a scene change, equal from frame 0 on (#375; before, level frame 10, the voice player).
+  lock_marks each player charges and fires the guided shot in turn on Corneria's rails (#379): each game draws the
+            lock-on mark of the player it looks through and no other, and every new mark settles on its target.
+  lock_marks_all_range the same on Katina, all-range.
+  lock_release each player holds A and keeps its lock-on while the target comes past, on Corneria's rails (#382): a
+            lock-on ends when its target is nearer than 200 in the camera of the player that holds it, for player 2
+            as for player 1, on the same frame in both games.
+  lock_release_all_range the same on Katina, all-range, at 300.
   slow      one game takes much longer on some frames: the other one waits, and nothing differs.
   poke      a bit flipped on one client shows at exactly that frame, and nowhere before.
   lag       the clients talk through the chaos relay, with lag, jitter and a little loss.
@@ -85,6 +94,9 @@ pass: a client's input reaches the host only through lockstep, and `control` sho
   stall     a client stops sending input with its connection up: the session ends after COOP_LOCKSTEP_STALL_MS.
   frozen    a client stops dead (SIGSTOP): the session ends on the transport's timeout, and it can be thawed.
   menu      the whole way through the real menu, with real widgets.
+  bot       play_with_bot.py (#370): a stand-in for a person hosts from the real window at real time, the tool's bot
+            first tries before anyone hosts and starts again, is refused for a setting the host's config holds, then
+            joins with --settings-from that config; its pilot flies player 2. Same hash and input log on every frame.
   full      all of Corneria: pilots fly it live, one on each client, then plain runs repeat what they flew. Takes a while.
   player_hits Corneria with pilots (#252): each human's own hits count, add up to at most the team's, same on both.
   results   the level clear status screen out of Corneria (#252): the scene holds until both pressed A, a press
@@ -92,11 +104,39 @@ pass: a client's input reaches the host only through lockstep, and `control` sho
   guests    Corneria, client as Falco, Slippy and Peppy down (#15, 0012 B4): Katt flies Falco's scenes.
   map_saves two PCs with two saves (decision 0009 item 8): the host's blank, the client's with every level cleared
             and its own sound settings. Pilots fly Corneria to its end, the map writes the save, and the games go on
-            through the map into the next level: equal on every frame. Then the client leaves: both save files are
-            byte for byte as before, each game's save in memory is its file's again, and in the session both held the
-            host's progress with their own sound settings. About 15 minutes.
-  map_saves_host_full the same with the host's save all cleared and the client's blank.
+            through the map into the next level: equal on every frame, and no save file changes while the session
+            runs. Then the client leaves: in the session both held the host's progress with their own sound settings,
+            each save file is the one from before with the flags the session earned (decision 0017: the host's gets
+            Corneria's clear), and each game's save in memory is its file's again. About 15 minutes.
+  map_saves_host_full the same with the host's save all cleared and the client's blank: the clear was the host's
+            before, so it is not earned and the client's save does not get it.
   map_saves_equal the same with one save on both, all cleared.
+  own_lasers each player keeps its own laser strength from level to level (decision 0007 rule 14, #380): pilots fly
+            Corneria, player 0 takes a laser item, the map starts the next level, and when player 1 joins there player
+            0 still has twin lasers and player 1 a single one, on both games; before, a player joined every level with
+            a copy of player 0's. Long, by name.
+  own_lasers_other the other way round: player 1 holds hyper lasers before it joins the next level and keeps them
+            beside a player 0 on a single laser. Long, by name.
+  own_lasers_down a player 2-4 that goes down is single from that frame on, through its return, and player 0 keeps
+            its upgrade.
+  own_lasers_restart player 0 goes down in a level closed for the refill: the team's restart takes every player's
+            upgrade, as the original takes Fox's.
+  own_bombs each player keeps its own bomb count from level to level (decision 0007 rule 15, #384): the flight of
+            own_lasers, player 1 joins Corneria with 3 bombs, a poke gives player 0 five and player 1 seven, and when
+            player 1 joins the next level both still have theirs, on both games. Long, by name.
+  own_bombs_down a player 2-4 that goes down has 3 bombs from that frame on, through its return; player 0 keeps its.
+  own_bombs_restart player 0 goes down in a level closed for the refill: the team's restart gives every player 3.
+  save_kept what a session earns (decision 0017, K2, #373): two games with two different saves (the host's has Meteo,
+            the client's Katina and its own sound settings) fly Corneria to its clear, and the session ends on the
+            map. Each save file afterwards is the one from before but for Corneria's byte and the checksum, in the save
+            and its backup; the client's does not get the host's Meteo; nothing was written while the session ran; the
+            co-op window's line and the co-op log name Corneria.
+  save_kept_host_had the same with a host that had Corneria cleared: the session's copy began with the clear, so
+            nothing is earned and the client's save does not get it.
+  save_kept_none the same two games, and the session ends 600 frames into Corneria: both save files are byte for byte
+            as before.
+  save_kept_window the same flight started and left through the real co-op windows, with blank saves: after the
+            client's Leave both windows show `Kept from this session: Corneria.`, the host's under `Player 2 left`.
   scenes    Corneria to Granga with the client as Falco (#15): no scene shows a second Falco, his rescue goes to Slippy,
             gTeamShields[Falco] holds the client's shields while it flies, and no computer Falco joins the boss fight.
   allrange  Katina with the client as Falco (#15): Falco's all-range slot is a body on the client's ship, and no
@@ -254,9 +294,11 @@ import platform
 import re
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -271,6 +313,7 @@ import hash_check  # noqa: E402
 import join_test  # noqa: E402
 import make_save  # noqa: E402
 import menu_test  # noqa: E402
+import play_with_bot  # noqa: E402
 import player_trace  # noqa: E402
 import replay as replay_tool  # noqa: E402
 from run_folder import make_run_folder  # noqa: E402
@@ -395,7 +438,7 @@ class Client(join_test.LevelLog):
 
 
 def session(args, folder, host_env=None, client_env=None, both=None, config=None, client_config=None, client_port=None,
-            clients=1, client_envs=None, replay_frames=REPLAY_FRAMES, saves=None):
+            clients=1, client_envs=None, replay_frames=REPLAY_FRAMES, saves=None, repair=False, resume=False):
     """A host and its clients through the join driver, on their way to a level. Returns them started: with one client as
     (host, client), with more as (host, client, client, ...). client_envs holds one more dict per client. saves maps a
     game's name (host, client0, ...) to a save file that goes into its folder before it starts: a game holds a blank
@@ -405,6 +448,14 @@ def session(args, folder, host_env=None, client_env=None, both=None, config=None
     port_file = folder / "port"
     env = dict(both or {})
     env["SF64_COOP_TEST_START_SEEDS"] = SEEDS
+    if not resume:
+        # A player who is lost and comes back starts the level again for everyone (decision 0014), which the scenarios of
+        # the lost player look at; only the scenarios of the resume (decision 0016 part A, `resume`) let it go on.
+        env["SF64_COOP_TEST_NO_RESUME"] = "1"
+    if not repair:
+        # A desync starts the level again (decision 0014), which is what the scenarios that provoke one look at; only the
+        # scenarios of the repair (decision 0016, `resync`) let the games put themselves in step again.
+        env["SF64_COOP_TEST_NO_REPAIR"] = "1"
     host = Client(args, folder, "host", {**env, "SF64_COOP_JOIN_PORT_FILE": str(port_file),
                                          "SF64_COOP_JOIN_CLIENTS": str(clients), "SF64_COOP_JOIN_LEVEL": "0",
                                          "SF64_COOP_JOIN_START_FRAME": str(START_FRAME), **(host_env or {})},
@@ -3987,11 +4038,53 @@ def progress(save):
     return bytes(data)
 
 
-def leave_and_check_saves(host, client, files):
+PLANET_FLAGS = 0xF8  # the five flags of a planet byte (include/sf64save.h); the three bits below are unused
+PLANET_CLEAR, PLANET_MEDAL, PLANET_PLAYED = 0x80, 0x40, 0x20
+# Save slot -> the name the co-op window gives it (src/port/coop/game/save.c, sPlanetNames).
+PLANET_NAMES = ("Meteo", "Area 6", "Bolse", "Sector Z", "Sector X", "Sector Y", "Katina", "Macbeth", "Zoness",
+                "Corneria", "Titania", "Aquas", "Fortuna", "Solar", "Venom 1", "Venom 2")
+CORNERIA_SLOT = make_save.SLOTS.index("corneria")
+
+
+def kept_lines(game):
+    """The join driver's `kept` lines: what the co-op window says the session added to this game's save, "" for
+    nothing."""
+    return [line.partition(" line=")[2] for word, _, line in game.report() if word == "kept"]
+
+
+def with_earned(before, earned):
+    """A save file as `before` with the flags of `earned` (16 bytes) ORed into its planets, the checksum of that, and
+    the backup the same: what Save_Write leaves."""
+    data = bytearray(before[:make_save.DATA_SIZE])
+    for slot, bits in enumerate(earned):
+        data[slot] |= bits
+    save = bytes(data) + make_save.checksum(data).to_bytes(2, "little")
+    return save + save
+
+
+def differing(before, now):
+    return [n for n in range(max(len(before), len(now))) if before[n:n + 1] != now[n:n + 1]]
+
+
+def leave_and_check_saves(host, client, files, want=None):
     """The client leaves the session (SF64_COOP_JOIN_LEAVE_FILE), the host sees it go, and both end their session.
-    Then: every game's default.sav is byte for byte what it was before the session (files: name -> bytes), its save in
-    memory after the session is that file's save again, and in the session each game held the host's progress with its
-    own settings. Returns a line about it."""
+    files: name -> the bytes of its default.sav before the session. Checked (decisions 0009 item 8 and 0017):
+
+    - until the leave, every game's default.sav is byte for byte what it was before the session;
+    - in the session each game held the host's progress with its own settings;
+    - what the session earned is the same on both games: the flags its copy held at the end (`save_session_end`) and
+      did not begin with (`save_session`), worked out here from the games' reports;
+    - after the session each default.sav is the one from before with those flags ORed into its planets, the checksum
+      of that, and nothing else changed: byte for byte the same when the session earned nothing this save lacked;
+    - the save in memory after the session is that file's save, and the line for the co-op window names every planet
+      whose flags this save got, and is empty when it got none.
+
+    want: name -> {save slot: flags} that have to be new in that game's file, and no other planet may change in it;
+    None looks at what the reports give alone. Returns a line about it."""
+    for game in (host, client):
+        during = (game.run / "default.sav").read_bytes()
+        expect(during == files[game.name], f"{game.name}'s default.sav changed while the session ran: bytes "
+                                           f"{differing(files[game.name], during)[:8]}")
     (client.run / "leave").write_text("now\n", encoding="utf-8")
     deadline = time.monotonic() + 120
     while not all(save_lines(game, "save_after") for game in (host, client)):
@@ -3999,40 +4092,93 @@ def leave_and_check_saves(host, client, files):
             expect(game.proc.poll() is None, f"{game.name} ended with code {game.proc.returncode} before `save_after`")
         expect(time.monotonic() < deadline, "no `save_after` from both games within 120 s of the client's leaving")
         time.sleep(1)
+    time.sleep(1)  # `kept` follows `save_after` in the same call
+    earned_by = {}
+    said = []
     for game in (host, client):
-        now = (game.run / "default.sav").read_bytes()
-        expect(not make_save.check(now, game.name), f"{game.name}: {make_save.check(now, game.name)}")
-        expect(now == files[game.name], f"{game.name}'s default.sav changed in the session: planets "
-                                        f"{make_save.planets(files[game.name])} before, {make_save.planets(now)} after")
-        after = save_lines(game, "save_after")[-1]
-        expect(after == now[:make_save.SAVE_SIZE], f"{game.name}: its save in memory after the session is not its "
-                                                   f"file's: planets {make_save.planets(after)}")
+        before = files[game.name]
         held = save_lines(game, "save_session")
         expect(len(held) == 1, f"{game.name}: {len(held)} `save_session` lines")
         expect(progress(held[0]) == progress(files["host"]), f"{game.name}: in the session it held planets "
                                                              f"{make_save.planets(held[0])}, the host's are "
                                                              f"{make_save.planets(files['host'])}")
-        expect(make_save.settings(held[0]) == make_save.settings(files[game.name]),
+        expect(make_save.settings(held[0]) == make_save.settings(before),
                f"{game.name}: in the session its sound settings were {make_save.settings(held[0])}, its own are "
-               f"{make_save.settings(files[game.name])}")
-        expect(held[0][make_save.LANGUAGES] == files[game.name][make_save.LANGUAGES], f"{game.name}: language bytes")
-    return (f"after the session both default.sav are byte for byte as before and back in memory; in it both held the "
-            f"host's planets {make_save.planets(files['host'])}, the client its own sound settings "
-            f"{make_save.settings(files['client0'])}")
+               f"{make_save.settings(before)}")
+        expect(held[0][make_save.LANGUAGES] == before[make_save.LANGUAGES], f"{game.name}: language bytes")
+        ended = save_lines(game, "save_session_end")
+        expect(ended, f"{game.name}: no `save_session_end` line")
+        earned = bytes(ended[0][slot] & ~held[0][slot] & PLANET_FLAGS for slot in range(len(make_save.SLOTS)))
+        earned_by[game.name] = earned
+        now = (game.run / "default.sav").read_bytes()
+        expect(not make_save.check(now, game.name), f"{game.name}: {make_save.check(now, game.name)}")
+        expect(now == with_earned(before, earned),
+               f"{game.name}'s default.sav after the session is not the one from before with what the session earned "
+               f"({make_save.planets(earned)}): planets {make_save.planets(before)} before, {make_save.planets(now)} "
+               f"after, bytes {differing(with_earned(before, earned), now)[:8]} differ from that")
+        new = [now[slot] & ~before[slot] for slot in range(len(make_save.SLOTS))]
+        if not any(new):
+            expect(now == before, f"{game.name}: the session earned nothing its save lacked, and its default.sav "
+                                  f"changed: bytes {differing(before, now)[:8]}")
+        if want is not None:
+            for slot in range(len(make_save.SLOTS)):
+                wanted = want[game.name].get(slot, 0)
+                expect(new[slot] & wanted == wanted and (wanted or not new[slot]),
+                       f"{game.name}: {make_save.SLOTS[slot]} got the flags {new[slot]:02x}, want "
+                       + (f"at least {wanted:02x}" if wanted else "none")
+                       + f"; planets {make_save.planets(before)} before, {make_save.planets(now)} after")
+            allowed = {off + slot for slot in want[game.name] for off in (0, make_save.SAVE_SIZE)}
+            allowed |= {make_save.DATA_SIZE, make_save.DATA_SIZE + 1, make_save.SAVE_SIZE + make_save.DATA_SIZE,
+                        make_save.SAVE_SIZE + make_save.DATA_SIZE + 1}
+            stray = [n for n in differing(before, now) if n not in allowed]
+            expect(not stray, f"{game.name}: its default.sav differs from before at bytes {stray[:8]}, beyond the "
+                              f"planets earned and the checksum")
+        after = save_lines(game, "save_after")[-1]
+        expect(after == now[:make_save.SAVE_SIZE], f"{game.name}: its save in memory after the session is not its "
+                                                   f"file's: planets {make_save.planets(after)}")
+        lines = kept_lines(game)
+        expect(lines, f"{game.name}: no `kept` line")
+        names = [PLANET_NAMES[slot] for slot in range(len(make_save.SLOTS)) if new[slot]]
+        if names:
+            expect(lines[0].startswith("Kept from this session: ") and all(name in lines[0] for name in names),
+                   f"{game.name}: the line for the player is `{lines[0]}`, its save got {', '.join(names)}")
+            expect(("medal" in lines[0]) == any(bits & (PLANET_MEDAL | 0x08) for bits in new),
+                   f"{game.name}: the line for the player is `{lines[0]}`, the flags its save got are "
+                   f"{make_save.planets(bytes(new))}")
+            log = coop_log_text(game)
+            expect(f"keeps what the session earned: {lines[0][len('Kept from this session: '):-1]}" in log,
+                   f"{game.name}: its co-op log does not name what was kept")
+        else:
+            expect(lines[0] == "", f"{game.name}: the line for the player is `{lines[0]}`, and its save got nothing")
+        said.append(f"{game.name} {make_save.planets(before)} -> {make_save.planets(now)}"
+                    + (f" (`{lines[0]}`)" if lines[0] else " (byte for byte as before)"))
+    expect(earned_by["host"] == earned_by["client0"],
+           f"the session earned {make_save.planets(earned_by['host'])} on the host and "
+           f"{make_save.planets(earned_by['client0'])} on the client")
+    return (f"no default.sav changed while the session ran; in it both held the host's planets "
+            f"{make_save.planets(files['host'])}, the client its own sound settings "
+            f"{make_save.settings(files['client0'])}; the session earned {make_save.planets(earned_by['host'])}; "
+            + "; ".join(said))
 
 
-def map_saves_run(args, folder, host_save, client_save, what):
+def coop_log_text(game):
+    """Every line of the co-op logs in a game's folder, as one text."""
+    return "\n".join(path.read_text(encoding="utf-8", errors="replace")
+                     for _, files in sorted(coop_log.log_files(game.run).items()) for path in files.values())
+
+
+def map_saves_run(args, folder, host_save, client_save, what, want=None):
     """Pilots fly Corneria to its end, the map writes the save (src/overlays/ovl_menu/fox_map.c, Map_Setup...), and
     the games go on through the map into the next level. host_save and client_save are save files, or None for none:
     the game writes gDefaultSave at boot. The hashes and lockstep logs must be equal on every frame, from the level
-    start through the map into the next level; then leave_and_check_saves."""
+    start through the map into the next level; then leave_and_check_saves, with want as there."""
     blank = make_save.save_file()
     files = {"host": host_save or blank, "client0": client_save or blank}
     leave = {"SF64_COOP_JOIN_LEAVE_FILE": "leave"}  # in the game's own folder, where it runs
     checked = []
     host, client, frames = fly(args, folder, saves={"host": host_save, "client0": client_save}, next_level=MAP_SAVES_NEXT,
                                client_env=leave,
-                               before_close=lambda h, c: checked.append(leave_and_check_saves(h, c, files)))
+                               before_close=lambda h, c: checked.append(leave_and_check_saves(h, c, files, want)))
     equal = compare(host, client, frames)
     return (f"{what}: equal on {equal} frames, Corneria to the map at {host.at_map}, the next level at {host.at_next} "
             f"and {MAP_SAVES_NEXT} frames of it; {checked[0]}")
@@ -4044,14 +4190,19 @@ def sc_map_saves(args, folder):
     shows and when: a planet played for the first time gets a stage of its own, D_menu_801CD980), so before the host's
     save went to the clients the first real Windows and Linux session parted 41 frames into the map after Corneria
     (route line 15 of gTexturedLines started on one game only, and the random numbers). Both games must stay one game
-    through the map into the next level, and neither save file may change."""
+    through the map into the next level, and no save file may change while the session runs. After it the host's
+    save has Corneria cleared, which the session earned (decision 0017), and the client's, which had it, is as before
+    but for a medal if the session earned one."""
     client = make_save.save_file(clear=make_save.slots("all"), volumes=OWN_VOLUMES, sound_mode=OWN_SOUND_MODE)
-    return map_saves_run(args, folder, None, client, "host blank, client all cleared")
+    return map_saves_run(args, folder, None, client, "host blank, client all cleared",
+                         {"host": {CORNERIA_SLOT: PLANET_CLEAR | PLANET_PLAYED}, "client0": {}})
 
 
 def sc_map_saves_host_full(args, folder):
     """map_saves the other way round: the host's save has every level cleared and its own sound settings, the client's
-    is blank."""
+    is blank. The session's copy began with Corneria cleared, so its clear is not earned and the client's save does not
+    get it (decision 0017 keeps the flags the session's copy did not begin with); a medal, which the host's save does
+    not have, would be."""
     host = make_save.save_file(clear=make_save.slots("all"), volumes=OWN_VOLUMES, sound_mode=OWN_SOUND_MODE)
     return map_saves_run(args, folder, host, None, "host all cleared, client blank")
 
@@ -4060,6 +4211,342 @@ def sc_map_saves_equal(args, folder):
     """map_saves with the same save on both, every level cleared."""
     both = make_save.save_file(clear=make_save.slots("all"))
     return map_saves_run(args, folder, both, both, "both all cleared")
+
+
+OWN_LASERS_NEXT = 1500  # frames into the level after the map: player 1 joins once player 0 flies there, and some more
+OWN_LASERS_AFTER = 60  # frames after that join at which the lasers are read again
+TWIN, HYPER = 1, 2  # LASERS_TWIN, LASERS_HYPER, include/sf64player.h
+
+
+def lasers_story(game, field="lasers"):
+    """From a game's trace: gLaserStrength of players 0 and 1 on Corneria's last frame, on the next level's first, on
+    the frame player 1 joins there and OWN_LASERS_AFTER frames later, with that level and how many frames into it the
+    join came; `first_join` is the value on the frame player 1 first joins Corneria. field "bombs" reads gBombCount
+    instead (#384)."""
+    rows = player_trace.parse(game.run / "trace.txt")
+    first = [r for r in rows if r.level == 0]
+    first_join = next((getattr(r, field)[:2] for r in first if len(r.players) > 1 and not r.players[1].parked), None)
+    later = rows[len(first):]
+    expect(first and later and later[0].level != 0, f"{game.name}: its trace does not go from Corneria into a next level")
+    later = [r for r in later if r.level == later[0].level]
+    joined = next((i for i, r in enumerate(later) if len(r.players) > 1 and not r.players[1].parked), None)
+    expect(joined is not None and joined + OWN_LASERS_AFTER < len(later),
+           f"{game.name}: player 1 did not join in {len(later)} frames of level {later[0].level} with "
+           f"{OWN_LASERS_AFTER} to spare (joined at {joined}), so this run shows nothing")
+    value = {i: getattr(r, field)[:2] for i, r in ((-1, first[-1]), (0, later[0]), (1, later[joined]),
+                                                  (2, later[joined + OWN_LASERS_AFTER]))}
+    return {"level": later[0].level, "joined": joined, "first_join": first_join, "end": value[-1], "start": value[0],
+            "join": value[1], "after": value[2]}
+
+
+def own_lasers_flight(args, folder, env, field="lasers"):
+    """Pilots fly Corneria into the next level with env on both games. Returns what compare() and lasers_story() say:
+    the frames compared, the host, and the story (of `field`), which both games must tell alike."""
+    host, client, frames = fly(args, folder, extra_env=env, next_level=OWN_LASERS_NEXT)
+    equal = compare(host, client, frames)
+    stories = [lasers_story(game, field) for game in (host, client)]
+    expect(stories[0] == stories[1], f"the two games tell two stories: host {stories[0]}, client {stories[1]}")
+    return equal, host, stories[0]
+
+
+def own_lasers_text(equal, host, story):
+    return (f"equal on {equal} frames, Corneria to the map at {host.at_map}, level {story['level']} at {host.at_next}; "
+            f"lasers of players 0 and 1 on both games: {story['end']} on Corneria's last frame, {story['start']} at "
+            f"the next level's start, {story['join']} when player 1 joins {story['joined']} frames into it, "
+            f"{story['after']} {OWN_LASERS_AFTER} frames later")
+
+
+def sc_own_lasers(args, folder):
+    """#380, decision 0007 rule 14: each player keeps its own laser strength from level to level; what the owner saw.
+    Two games with pilots fly Corneria; on frame LASER_AT player 0 (the host's Fox, "player 1" to a person) gets a
+    laser item put in its way (SF64_COOP_LOCKSTEP_ITEM) and takes it. The level is cleared, the map starts the next
+    level, player 1 joins there once player 0 flies, and on both games each player's gLaserStrength is what it was on
+    Corneria's last frame: twin for player 0, single for player 1. Before the fix player 1 joined every level with a
+    copy of player 0's (CoopPlayers_JoinFromPlayer0). Hashes and lockstep logs equal on every frame."""
+    equal, host, story = own_lasers_flight(args, folder, {"SF64_COOP_LOCKSTEP_ITEM": f"{LASER_AT}:0"})
+    placed = join_test.said(host.sync(), "item")
+    expect(placed and placed[0]["player"] == "0", "no laser item was put in player 0's way")
+    expect(story["end"] == [TWIN, 0],
+           f"the players ended Corneria with the lasers {story['end']}, not twin for player 0 (the item) and single for "
+           f"player 1, so this run shows nothing")
+    for at in ("start", "join", "after"):
+        expect(story[at] == story["end"],
+               f"lasers {story['end']} on Corneria's last frame, {story[at]} at `{at}` in level {story['level']} "
+               f"(start {story['start']}, player 1's join {story['join']} at frame {story['joined']}, "
+               f"{OWN_LASERS_AFTER} frames later {story['after']}): a player did not keep its own")
+    return own_lasers_text(equal, host, story)
+
+
+METEO = 1  # LEVEL_METEO: the level the map starts after Corneria's clear
+
+
+def sc_own_lasers_other(args, folder):
+    """#380, the other way round: an upgrade of player 1's own is not replaced by player 0's. The flight of own_lasers
+    without the item, so player 0 stays single; once the next level is the current one, on its first frame and long
+    before player 1 joins, player 1 is given hyper lasers (SF64_COOP_VIEW_POKE with @level: the pilot's player 1
+    breaks a wing in Corneria, so an upgrade given there would not last to the level's end). When it joins it still
+    has them and player 0 is still single, on both games. Before the fix the join set player 1 back to player 0's
+    single laser."""
+    env = {"SF64_COOP_VIEW_TRACE": "view-trace.txt", "SF64_COOP_VIEW_POKE": f"0:1:lasers:{HYPER}@{METEO}"}
+    equal, host, story = own_lasers_flight(args, folder, env)
+    expect(story["level"] == METEO and story["joined"] > 1,
+           f"the next level is {story['level']} and player 1 joined {story['joined']} frames into it: the poke waits "
+           f"for level {METEO} and has to land before the join, so this run shows nothing")
+    expect(story["end"] == [0, 0],
+           f"lasers {story['end']} on Corneria's last frame, want single for both, so this run shows nothing")
+    for at in ("start", "join", "after"):
+        expect(story[at] == [0, HYPER],
+               f"lasers {story[at]} at `{at}` in level {story['level']} (start {story['start']}, player 1's join "
+               f"{story['join']} at frame {story['joined']}, {OWN_LASERS_AFTER} frames later {story['after']}), want "
+               f"single for player 0 and the hyper lasers player 1 was given on the level's first frame")
+    return own_lasers_text(equal, host, story) + "; player 1 got its hyper lasers on that level's first frame"
+
+
+OWN_LASERS_PLAN = {"pool": JOIN_FRAME + 50, "downs": (JOIN_FRAME + 100,), "fox": JOIN_FRAME + 110, "life": None,
+                   "frames": SHORT_FRAMES, "jump": None}
+
+
+def own_lasers_rows(game):
+    """Corneria's trace rows with two players, in the order the game wrote them."""
+    return [r for r in player_trace.parse(game.run / "trace.txt") if r.level == 0 and len(r.players) > 1]
+
+
+def sc_own_lasers_down(args, folder):
+    """#380, decision 0007 rules 4 and 14: a player that goes down loses its laser upgrade, and nobody else does.
+    Player 0 is given twin lasers and player 1 hyper, the pool one life, and player 1 goes down. On both games player
+    1's gLaserStrength is single from the frame it is out, through the return, and player 0's stays twin. Before the
+    fix it stayed hyper until the return: a player still down at the level's end would have taken it along to the next
+    level's free return."""
+    plan = OWN_LASERS_PLAN
+    pool, down = plan["pool"], plan["downs"][0]
+    pokes = f"{pool}:0:lives:1,{pool}:0:lasers:{TWIN},{pool}:1:lasers:{HYPER},{down}:1:down:4"
+    host, client, _ = run_return(args, folder, plan, pokes)
+    frames = compare(host, client, plan["frames"])
+    said = []
+    for game in (host, client):
+        rows = own_lasers_rows(game)
+        by_frame = {r.frame: r for r in rows}
+        expect(down in by_frame and not by_frame[down].players[1].parked and by_frame[down].lasers[:2] == [TWIN, HYPER],
+               f"{game.name}: on frame {down}, before the down, the lasers are "
+               f"{by_frame[down].lasers if down in by_frame else None}, want twin and hyper with player 1 flying")
+        out = [r for r in rows if r.frame > down and r.players[1].parked]
+        expect(out and out[0].frame == down + 1, f"{game.name}: player 1 was not out from frame {down + 1}")
+        kept = [(r.frame, r.lasers[:2]) for r in rows if r.frame > down and r.lasers[:2] != [TWIN, 0]]
+        expect(not kept, f"{game.name}: lasers {kept[0][1] if kept else None} on frame {kept[0][0] if kept else None} "
+                         f"after player 1 went down at {down + 1}, want twin for player 0 and single for player 1 on "
+                         f"every frame from there")
+        back = next((r.frame for r in rows if r.frame > down + 1 and not r.players[1].parked), None)
+        expect(back is not None, f"{game.name}: player 1 never came back, so the return is not in this run")
+        said.append(f"{game.name}: [1, 2] on frame {down}, [1, 0] from {down + 1} (out) through the return at {back} "
+                    f"to frame {rows[-1].frame}")
+    return f"equal on {frames} frames; lasers of players 0 and 1: " + "; ".join(said)
+
+
+def sc_own_lasers_restart(args, folder):
+    """#380, decision 0007 rule 14: where the original takes Fox's upgrade away for a new start, every player's goes.
+    Player 0 is given twin lasers and player 1 hyper, then player 0 goes down in a level closed for the refill
+    (SF64_COOP_TEST_FOX_REFILL_OFF) with one life in the pool: the level restarts for the team, and on both games both
+    players are single from the restart on, player 1 through its join too. Player 1 never went down. Without the call
+    at the restart player 1 would join with its hyper lasers beside a Fox who lost his."""
+    plan = OWN_LASERS_PLAN
+    pool, fox = plan["pool"], plan["fox"]
+    pokes = f"{pool}:0:lives:1,{pool}:0:lasers:{TWIN},{pool}:1:lasers:{HYPER},{fox}:0:down:4"
+    host, client, _ = run_return(args, folder, plan, pokes, both={"SF64_COOP_TEST_FOX_REFILL_OFF": "1"})
+    frames = compare(host, client, plan["frames"])
+    said = []
+    for game in (host, client):
+        rows = own_lasers_rows(game)
+        restart = next((n for n in range(1, len(rows)) if rows[n].frame < rows[n - 1].frame), None)
+        expect(restart is not None, f"{game.name}: the level did not restart after player 0 went down")
+        before, after = rows[:restart], rows[restart:]
+        at_fox = next((r for r in before if r.frame == fox), None)
+        expect(at_fox is not None and at_fox.lasers[:2] == [TWIN, HYPER] and not at_fox.players[1].parked,
+               f"{game.name}: on frame {fox}, before player 0 went down, the lasers are "
+               f"{at_fox.lasers if at_fox else None}, want twin and hyper with player 1 flying")
+        joined = next((r for r in after if not r.players[1].parked), None)
+        expect(joined is not None and len([r for r in after if r.frame > joined.frame]) >= OWN_LASERS_AFTER,
+               f"{game.name}: player 1 did not join after the restart with {OWN_LASERS_AFTER} frames to spare")
+        kept = [(r.frame, r.lasers[:2]) for r in after if r.lasers[:2] != [0, 0]]
+        expect(not kept, f"{game.name}: lasers {kept[0][1] if kept else None} on frame {kept[0][0] if kept else None} "
+                         f"after the restart, want single for both on every frame")
+        said.append(f"{game.name}: [1, 2] on frame {fox}, the level restarted after frame {before[-1].frame}, [0, 0] "
+                    f"on all {len(after)} frames after it, player 1 joined on restart frame {joined.frame}")
+    return f"equal on {frames} frames; lasers of players 0 and 1: " + "; ".join(said)
+
+
+# ---- #384: each player keeps its own bomb count (decision 0007 rule 15) ----
+
+OWN_BOMBS_AT = JOIN_FRAME + 300  # Corneria frame of the poke: both players fly by then
+OWN_BOMBS = (5, 7)  # what the poke gives players 0 and 1: neither the 3 of a start nor each other's
+START_BOMBS = 3  # Player_Setup's gBombCount at a new game and after a death, src/engine/fox_play.c
+
+
+def sc_own_bombs(args, folder):
+    """#384, decision 0007 rule 15: each player keeps its own bomb count from level to level. Two games with pilots fly
+    Corneria; player 1 joins from the session's start with the usual 3 bombs, and on frame OWN_BOMBS_AT the poke gives
+    player 0 five bombs and player 1 seven (SF64_COOP_VIEW_POKE bombs, @0). The level is cleared, the map starts the
+    next level, player 1 joins there once player 0 flies, and on both games each player's gBombCount is what it was
+    on Corneria's last frame. Before the fix player 1 joined every level with a copy of player 0's
+    (CoopPlayers_JoinFromPlayer0, COPY_FROM_0(gBombCount)). Hashes and lockstep logs equal on every frame."""
+    at = OWN_BOMBS_AT
+    env = {"SF64_COOP_VIEW_TRACE": "view-trace.txt",
+           "SF64_COOP_VIEW_POKE": f"{at}:0:bombs:{OWN_BOMBS[0]}@0,{at}:1:bombs:{OWN_BOMBS[1]}@0"}
+    equal, host, story = own_lasers_flight(args, folder, env, field="bombs")
+    expect(story["first_join"] is not None and story["first_join"][1] == START_BOMBS,
+           f"player 1 joined Corneria with the bombs {story['first_join']}, want {START_BOMBS} for player 1 at the "
+           f"session's first level start")
+    end = story["end"]
+    expect(end[1] == OWN_BOMBS[1] and end[0] != end[1],
+           f"the players ended Corneria with the bombs {end}, not {OWN_BOMBS[1]} for player 1 (the poke) and another "
+           f"count for player 0, so this run shows nothing")
+    for at_ in ("start", "join", "after"):
+        expect(story[at_] == end,
+               f"bombs {end} on Corneria's last frame, {story[at_]} at `{at_}` in level {story['level']} "
+               f"(start {story['start']}, player 1's join {story['join']} at frame {story['joined']}, "
+               f"{OWN_LASERS_AFTER} frames later {story['after']}): a player did not keep its own")
+    return (f"equal on {equal} frames, Corneria to the map at {host.at_map}, level {story['level']} at "
+            f"{host.at_next}; bombs of players 0 and 1 on both games: {story['first_join']} at player 1's join of "
+            f"Corneria, {OWN_BOMBS} given on Corneria's frame {OWN_BOMBS_AT}, {end} on Corneria's last frame, "
+            f"{story['start']} at the next level's start, {story['join']} when player 1 joins {story['joined']} frames "
+            f"into it, {story['after']} {OWN_LASERS_AFTER} frames later")
+
+
+def sc_own_bombs_down(args, folder):
+    """#384, decision 0007 rules 4 and 15: a player that goes down gets the usual 3 bombs, and nobody else's change.
+    Player 0 is given five bombs and player 1 seven, the pool one life, and player 1 goes down. On both games player
+    1's gBombCount is 3 from the frame it is out, through the return, and player 0's stays five. Without the line in
+    CoopPlayers_SetDown the count would stay seven until the return: a player still down at the level's end would
+    have taken it along to the next level's free return."""
+    plan = OWN_LASERS_PLAN
+    pool, down = plan["pool"], plan["downs"][0]
+    b0, b1 = OWN_BOMBS
+    pokes = f"{pool}:0:lives:1,{pool}:0:bombs:{b0},{pool}:1:bombs:{b1},{down}:1:down:4"
+    host, client, _ = run_return(args, folder, plan, pokes)
+    frames = compare(host, client, plan["frames"])
+    said = []
+    for game in (host, client):
+        rows = own_lasers_rows(game)
+        by_frame = {r.frame: r for r in rows}
+        expect(down in by_frame and not by_frame[down].players[1].parked and by_frame[down].bombs[:2] == [b0, b1],
+               f"{game.name}: on frame {down}, before the down, the bombs are "
+               f"{by_frame[down].bombs if down in by_frame else None}, want {[b0, b1]} with player 1 flying")
+        out = [r for r in rows if r.frame > down and r.players[1].parked]
+        expect(out and out[0].frame == down + 1, f"{game.name}: player 1 was not out from frame {down + 1}")
+        kept = [(r.frame, r.bombs[:2]) for r in rows if r.frame > down and r.bombs[:2] != [b0, START_BOMBS]]
+        expect(not kept, f"{game.name}: bombs {kept[0][1] if kept else None} on frame {kept[0][0] if kept else None} "
+                         f"after player 1 went down at {down + 1}, want {[b0, START_BOMBS]} on every frame from there")
+        back = next((r.frame for r in rows if r.frame > down + 1 and not r.players[1].parked), None)
+        expect(back is not None, f"{game.name}: player 1 never came back, so the return is not in this run")
+        said.append(f"{game.name}: {[b0, b1]} on frame {down}, {[b0, START_BOMBS]} from {down + 1} (out) through the "
+                    f"return at {back} to frame {rows[-1].frame}")
+    return f"equal on {frames} frames; bombs of players 0 and 1: " + "; ".join(said)
+
+
+def sc_own_bombs_restart(args, folder):
+    """#384, decision 0007 rule 15: where the original gives Fox 3 bombs for a new start, every player gets 3. Player 0
+    is given five bombs and player 1 seven, then player 0 goes down in a level closed for the refill
+    (SF64_COOP_TEST_FOX_REFILL_OFF) with one life in the pool: the level restarts for the team, and on both games both
+    players have 3 from the restart on, player 1 through its join too. Player 1 never went down. Without the line in
+    CoopPlayers_NewStart player 1 would join with its seven beside a Fox back on 3."""
+    plan = OWN_LASERS_PLAN
+    pool, fox = plan["pool"], plan["fox"]
+    b0, b1 = OWN_BOMBS
+    start = [START_BOMBS, START_BOMBS]
+    pokes = f"{pool}:0:lives:1,{pool}:0:bombs:{b0},{pool}:1:bombs:{b1},{fox}:0:down:4"
+    host, client, _ = run_return(args, folder, plan, pokes, both={"SF64_COOP_TEST_FOX_REFILL_OFF": "1"})
+    frames = compare(host, client, plan["frames"])
+    said = []
+    for game in (host, client):
+        rows = own_lasers_rows(game)
+        restart = next((n for n in range(1, len(rows)) if rows[n].frame < rows[n - 1].frame), None)
+        expect(restart is not None, f"{game.name}: the level did not restart after player 0 went down")
+        before, after = rows[:restart], rows[restart:]
+        at_fox = next((r for r in before if r.frame == fox), None)
+        expect(at_fox is not None and at_fox.bombs[:2] == [b0, b1] and not at_fox.players[1].parked,
+               f"{game.name}: on frame {fox}, before player 0 went down, the bombs are "
+               f"{at_fox.bombs if at_fox else None}, want {[b0, b1]} with player 1 flying")
+        joined = next((r for r in after if not r.players[1].parked), None)
+        expect(joined is not None and len([r for r in after if r.frame > joined.frame]) >= OWN_LASERS_AFTER,
+               f"{game.name}: player 1 did not join after the restart with {OWN_LASERS_AFTER} frames to spare")
+        kept = [(r.frame, r.bombs[:2]) for r in after if r.bombs[:2] != start]
+        expect(not kept, f"{game.name}: bombs {kept[0][1] if kept else None} on frame {kept[0][0] if kept else None} "
+                         f"after the restart, want {start} on every frame")
+        said.append(f"{game.name}: {[b0, b1]} on frame {fox}, the level restarted after frame {before[-1].frame}, "
+                    f"{start} on all {len(after)} frames after it, player 1 joined on restart frame {joined.frame}")
+    return f"equal on {frames} frames; bombs of players 0 and 1: " + "; ".join(said)
+
+
+SAVE_KEPT_MAP = 300  # frames of the map after Corneria: Map_Setup_Play has set the flags and called Save_Write
+SAVE_KEPT_EARLY = 600  # lockstep frames of Corneria before the session that ends early
+
+
+def save_kept_saves():
+    """Two different saves, as two PCs hold them: the host's has Meteo cleared, the client's Katina and its own sound
+    settings. Neither has Corneria."""
+    return (make_save.save_file(clear=make_save.slots("meteo")),
+            make_save.save_file(clear=make_save.slots("katina"), volumes=OWN_VOLUMES, sound_mode=OWN_SOUND_MODE))
+
+
+def sc_save_kept(args, folder):
+    """What a session earns (decision 0017, K2, #373). Two games with two different saves fly Corneria to its clear
+    with pilots, and the session ends on the map. Each default.sav afterwards is the one from before but for
+    Corneria's byte and the checksum, in the save and in its backup; Corneria's byte is the old one with the session's
+    new flags; the client's save does not get the host's Meteo, nor the host's the client's Katina; nothing was written
+    while the session ran; the line for the co-op window and the co-op log name Corneria on both games."""
+    host_save, client_save = save_kept_saves()
+    files = {"host": host_save, "client0": client_save}
+    want = {name: {CORNERIA_SLOT: PLANET_CLEAR | PLANET_PLAYED} for name in files}
+    checked = []
+    host, client, frames = fly(args, folder, saves={"host": host_save, "client0": client_save}, tail=SAVE_KEPT_MAP,
+                               client_env={"SF64_COOP_JOIN_LEAVE_FILE": "leave"},
+                               before_close=lambda h, c: checked.append(leave_and_check_saves(h, c, files, want)))
+    equal = compare(host, client, frames)
+    return f"equal on {equal} frames, Corneria to the map at {host.at_map} and {SAVE_KEPT_MAP} frames of it; {checked[0]}"
+
+
+def sc_save_kept_host_had(args, folder):
+    """save_kept with a host that had Corneria cleared and a client that had not. The session's copy begins with the
+    host's clear, so the session's own clear sets nothing new in it: by decision 0017's rule nothing is earned, and
+    the client's save does not get the clear (nor the host's Meteo). Both files stay byte for byte, unless the pilots
+    earn the medal, which the host's save does not have."""
+    host_save = make_save.save_file(clear=make_save.slots("corneria,meteo"))
+    client_save = make_save.save_file(clear=make_save.slots("katina"), volumes=OWN_VOLUMES, sound_mode=OWN_SOUND_MODE)
+    files = {"host": host_save, "client0": client_save}
+    checked = []
+    host, client, frames = fly(args, folder, saves={"host": host_save, "client0": client_save}, tail=SAVE_KEPT_MAP,
+                               client_env={"SF64_COOP_JOIN_LEAVE_FILE": "leave"},
+                               before_close=lambda h, c: checked.append(leave_and_check_saves(h, c, files)))
+    equal = compare(host, client, frames)
+    now = (client.run / "default.sav").read_bytes()
+    expect(not now[CORNERIA_SLOT] & (PLANET_CLEAR | PLANET_PLAYED) and not now[make_save.SLOTS.index("meteo")],
+           f"the client's save got the host's progress: planets {make_save.planets(now)}")
+    return f"equal on {equal} frames, Corneria to the map at {host.at_map} and {SAVE_KEPT_MAP} frames of it; {checked[0]}"
+
+
+def sc_save_kept_none(args, folder):
+    """A session that ends before the clear keeps nothing (decision 0017): the two games of save_kept fly
+    SAVE_KEPT_EARLY frames of Corneria, the client leaves, and both default.sav are byte for byte as before; the line
+    for the co-op window is empty."""
+    host_save, client_save = save_kept_saves()
+    files = {"host": host_save, "client0": client_save}
+    folder.mkdir(parents=True, exist_ok=True)
+    env = {"SF64_COOP_LOCKSTEP_PILOT": "1", "SF64_COOP_PILOT_LOG": "pilot-log.txt"}
+    host, client = session(args, folder, both=env, saves={"host": host_save, "client0": client_save},
+                           client_env={"SF64_COOP_JOIN_LEAVE_FILE": "leave"})
+    deadline = time.monotonic() + 900
+    try:
+        while not (host.sync_log.exists() and len(log_rows(host)) >= SAVE_KEPT_EARLY):
+            for game in (host, client):
+                expect(game.proc.poll() is None, f"{game.name} ended with code {game.proc.returncode}")
+            expect(time.monotonic() < deadline, f"no {SAVE_KEPT_EARLY} frames of the level after 900 s")
+            time.sleep(1)
+        checked = leave_and_check_saves(host, client, files, {"host": {}, "client0": {}})
+    finally:
+        client.close()
+        host.close()
+    for game in (host, client):
+        expect((game.run / "default.sav").read_bytes() == files[game.name], f"{game.name}'s default.sav changed")
+    return f"the session ended {SAVE_KEPT_EARLY} frames into Corneria; {checked}"
 
 
 def sc_save_own(args, folder):
@@ -4236,6 +4723,35 @@ def sc_reset(args, folder):
     frames = compare(host, client, RESET_FRAMES)
     return (f"a client that flew {alone} frames alone and reset to the title: same hash on {frames} frames of the "
             f"session's level")
+
+
+IN_SCENE_CONNECT_FRAME = 400  # the client's frame to join at: in its own Corneria, past the test start's 40 title frames
+
+
+def sc_in_scene(args, folder):
+    """#375: a client that is in the level's scene when the session's level start comes, the host at its title. The
+    host holds Game_ChangeScene's 2 frames for the new scene, the client is in Corneria's scene already; before the fix
+    it got to Play_Init 2 frames sooner, its voice player came back 2 lockstep frames later than the host's, and the
+    games parted at level frame 10 in `globals` (voicePlayerRunning). The same way in as a host that ran on alone into
+    its game over and the map while a lost client came back still in the level (`resume_repair`'s `late` at no frame
+    limit). CoopLevelStart_Enter now holds the 2 frames on every game: equal from frame 0 on."""
+    client_env = {"SF64_COOP_TEST_START_LEVEL": "0", "SF64_COOP_TEST_START_SKIP_INTRO": "1",
+                  "SF64_COOP_TEST_START_TITLE_FRAMES": "40", "SF64_COOP_JOIN_CONNECT_FRAME": str(IN_SCENE_CONNECT_FRAME)}
+    host, client = run_short(args, folder, frames=RESET_FRAMES,
+                             host_env={"SF64_COOP_JOIN_START_FRAME": str(RESET_START_FRAME)}, client_env=client_env)
+    _, rows = hash_check.read_log(client.run / "state-hash.txt")
+    running = join_test.said(client.report(), "level_running")
+    expect(running, "the client never got to the session's level")
+    before = [row[1] for row in rows if row[0] < int(running[0]["frame"])]
+    # Its own Corneria runs on up to the session's level start, with no title between (the title is GS_TITLE).
+    alone = next((i for i, state in enumerate(reversed(before)) if state != replay_tool.GS_PLAY), len(before))
+    expect(alone >= IN_SCENE_CONNECT_FRAME // 2,
+           f"the client was in its own level for {alone} frames up to the session's level start, want it in the level")
+    frames = compare(host, client, RESET_FRAMES)
+    for game in (host, client):
+        expect(not join_test.said(game.report(), "recover"), f"{game.name} was told to start again")
+    return (f"a client in its own Corneria for {alone} frames up to the session's level start, the host from its title: "
+            f"same hash on {frames} frames of the session's level, no level start again")
 
 
 def sc_slow(args, folder):
@@ -4506,6 +5022,125 @@ def sc_menu(args, folder):
             f"the session's sine is on")
 
 
+BOT_FRAMES = SHORT_FRAMES  # both players fly from about frame 1674 (JOIN_FRAME), so the pilot flies 1000 frames
+BOT_SETTING = "gSkipBriefing"  # a setting the handshake compares (sim_cvars.c), set in the stand-in's config only
+
+
+class BotHost(menu_test.Game):
+    """The scripted stand-in for the person of play_with_bot.py (#370): the real co-op window, clicked by the menu
+    driver, at real time as a person's game runs. No join driver and no start seeds of its own; a feed steers player 0
+    as the person's pad would."""
+
+    def __init__(self, exe, out, env, cvars):
+        env = {"SF64_COOP_LOCKSTEP_REPORT": "lockstep-report.txt", "SF64_COOP_LOCKSTEP_LOG": "lockstep-log.txt",
+               "SF64_COOP_TRACE": "trace.txt", "SF64_COOP_TEST_SPEED": "1", **env}
+        super().__init__(exe, "host", out, cvars=cvars, seeds=join_test.SEEDS["host"], env_extra=env)
+        self.sync_report = self.run / "lockstep-report.txt"
+        self.sync_log = self.run / "lockstep-log.txt"
+
+    def sync(self):
+        return join_test.read_report(self.sync_report)
+
+    def close(self):
+        self.stop()
+
+
+def free_udp_port():
+    """A port nobody on this PC uses now, for a host that has to be told one before it hosts."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def bot_watch(bot, said, stop, seconds):
+    """play_with_bot.watch on a thread of its own, with its lines in `said`: returns (thread, result list)."""
+    result = []
+    deadline = time.monotonic() + seconds
+    thread = threading.Thread(target=lambda: result.append(play_with_bot.watch(
+        bot, said.append, retry_seconds=1, stop_when=lambda: stop.is_set() or time.monotonic() > deadline)))
+    thread.start()
+    return thread, result
+
+
+def sc_bot(args, folder):
+    """play_with_bot.py (#370): a person hosts from the real window, the tool's bot joins and its pilot flies player 2."""
+    folder.mkdir(parents=True, exist_ok=True)
+    feed = folder / "feed.txt"
+    write_feed(feed, BOT_FRAMES + 16, sway)
+    port = free_udp_port()
+    host = BotHost(args.exe, folder, {"SF64_COOP_LOCKSTEP_FEED": str(feed), "SF64_COOP_LOCKSTEP_END": str(BOT_FRAMES)},
+                   {BOT_SETTING: 1})
+    stop = threading.Event()
+    threads = []
+    bots = []
+    try:
+        menu_test.open_windows([host])
+        # 1. The bot as a person starts it first, before anyone hosts, without the host's settings: it tries, finds
+        # nobody, starts again, and once the window hosts the handshake refuses it and names the setting.
+        said_refused = []
+        bots.append(play_with_bot.Bot(args.exe, port=port, log=folder / "bot-refused.log"))
+        thread, refused = bot_watch(bots[-1], said_refused, stop, 600)
+        threads.append(thread)
+        deadline = time.monotonic() + 300
+        while bots[-1].tries < 2:
+            expect(thread.is_alive() and time.monotonic() < deadline,
+                   f"the bot did not try again while nobody hosted: {said_refused}")
+            time.sleep(0.5)
+        host.type("port", str(port))
+        host.click("host")
+        host.wait_text("status", rf"Hosting on port {port}, 1 of \d+ players\.")
+        thread.join(300)
+        expect(refused and refused[0][0] == 2, f"the bot without the host's settings was not refused: {refused}, "
+                                               f"{said_refused}")
+        expect("Skip briefing" in refused[0][1], f"the refusal does not name the setting: {refused[0][1]}")
+        bots[-1].close()
+        host.wait_text("status", rf"Hosting on port {port}, 1 of \d+ players\.")
+        # 2. With --settings-from the host's config, as a person passes it: the bot joins, picks, and flies.
+        cvars = play_with_bot.settings_from(host.run / "starship.cfg.json")
+        # The game writes its config back with some defaults of its own (gDebugPause): those come along, harmless.
+        expect(cvars.get(BOT_SETTING) == 1 and set(cvars) <= set(play_with_bot.sim_cvar_names()),
+               f"--settings-from read {cvars}")
+        said = []
+        bots.append(play_with_bot.Bot(args.exe, port=port, cvars=cvars, log=folder / "bot.log", extra_env={
+            "SF64_COOP_HASH_LOG": "state-hash.txt", "SF64_COOP_LOCKSTEP_LOG": "lockstep-log.txt",
+            "SF64_COOP_TRACE": "trace.txt", "SF64_COOP_LOCKSTEP_END": str(BOT_FRAMES)}))
+        bot = bots[-1]
+        thread, result = bot_watch(bot, said, stop, args.level_seconds)
+        threads.append(thread)
+        host.wait_text("player2", r"^Player 2: BOT, Falco", 300)
+        host.wait_item("start", enabled=True)
+        host.click("start")
+        deadline = time.monotonic() + 600
+        while not join_test.said(bot.report(), "level_running"):
+            expect(thread.is_alive() and time.monotonic() < deadline, f"the bot never got to the level: {said}")
+            time.sleep(0.5)
+        cpu0, wall0, host0 = bot.cpu_seconds(), time.monotonic(), play_with_bot.cpu_seconds(host.proc)
+        wait_for([host, bot], "done", args.level_seconds, "with the bot")
+        cpu1, wall1, host1 = bot.cpu_seconds(), time.monotonic(), play_with_bot.cpu_seconds(host.proc)
+        expect(thread.is_alive(), f"the bot's watch ended before `done`: {result}, {said}")
+    finally:
+        stop.set()
+        for thread in threads:
+            thread.join(60)
+        for game in bots:
+            game.close(tidy=True)
+        host.close()
+    equal = compare(host, bot, BOT_FRAMES)
+    expect(1 in {player for _, player in view_of(bot)}, "the bot never looked through player 1")
+    moved = flown(bot)
+    expect(moved[1] > 500, f"player 2 did not fly: moved {moved[1]:.0f}")  # as `steer` and `vehicles` ask
+    pressed = [row for row in log_rows(bot) if len(row) > 10 and int(row[0]) >= JOIN_FRAME and int(row[9]) != 0]
+    expect(pressed, "the bot's player never pressed a button after the players fly: no pilot")
+    expect(any("joined as player 2" in line for line in said), f"the tool did not say the bot joined: {said}")
+    cpu = ""
+    if None not in (cpu0, cpu1, host0, host1) and wall1 > wall0:
+        cpu = (f"; in the level the bot took {100 * (cpu1 - cpu0) / (wall1 - wall0):.0f}% of a core, the stand-in "
+               f"host {100 * (host1 - host0) / (wall1 - wall0):.0f}% ({wall1 - wall0:.0f} s)")
+    return (f"refused without the host's settings ({refused[0][1][:60]}...), then joined from the real window after "
+            f"{bot.tries} try: same hash on {equal} frames, player 2 flew {moved[1]:.0f} across the path, "
+            f"{len(pressed)} frames with its buttons{cpu}")
+
+
 def sc_leave(args, folder):
     """Leave in the real window, with the other player's window closed: it has to come up by itself and say why."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -4525,6 +5160,57 @@ def sc_leave(args, folder):
     finally:
         host.close()
         client.close()
+
+
+def sc_save_kept_window(args, folder):
+    """The co-op window's line for what a session earned (decision 0017, #373), with the real widgets and the menu's
+    own end of a session. Two games with blank saves host, join and start through the window, pilots fly Corneria to
+    the map, and the client clicks Leave. The client's window (it left by itself, so it has no message) and the
+    host's (which comes up with `Player 2 left`) both show `Kept from this session: Corneria.`; until the click no
+    default.sav had changed, and after it each has Corneria's flags and nothing else new."""
+    blank = make_save.save_file()
+    line = r"^Kept from this session: Corneria( \(medal\))?\.$"
+    host, client = menu_level(args, folder, {"SF64_COOP_LOCKSTEP_PILOT": "1", "SF64_COOP_PILOT_LOG": "pilot-log.txt"})
+    deadline = time.monotonic() + args.level_seconds
+    try:
+        at_map = None
+        while True:
+            rows = log_rows(host) if host.sync_log.exists() else []
+            if at_map is None:
+                at_map = next((i for i, row in enumerate(rows) if int(row[1]) == MAP), None)
+            if at_map is not None and len(rows) >= at_map + SAVE_KEPT_MAP:
+                break
+            for game in (host, client):
+                expect(game.proc.poll() is None, f"{game.name} ended with code {game.proc.returncode} at {len(rows)}")
+            expect(at_map is not None or len(rows) < FLY_FRAMES, f"no map in {FLY_FRAMES} frames")
+            expect(time.monotonic() < deadline, f"no map after {args.level_seconds} s, at frame {len(rows)}")
+            time.sleep(2)
+        for game in (host, client):
+            game.read()
+            expect("kept" not in game.texts, f"{game.name}'s window says `{game.texts.get('kept')}` in the session")
+            expect((game.run / "default.sav").read_bytes() == blank,
+                   f"{game.name}'s default.sav changed while the session ran")
+        client.click("leave")
+        said = [client.wait_text("kept", line, 60).group(0)]
+        host.wait_text("message", r"Player 2 left, so the session is over", 60)
+        said.append(host.wait_text("kept", line, 60).group(0))
+        wait_for([host, client], "over", 60, "after leaving")
+        found = []
+        for game in (host, client):
+            now = (game.run / "default.sav").read_bytes()
+            expect(not make_save.check(now, game.name), f"{game.name}: {make_save.check(now, game.name)}")
+            new = [now[slot] & ~blank[slot] for slot in range(len(make_save.SLOTS))]
+            expect(new[CORNERIA_SLOT] & (PLANET_CLEAR | PLANET_PLAYED) == PLANET_CLEAR | PLANET_PLAYED
+                   and not any(bits for slot, bits in enumerate(new) if slot != CORNERIA_SLOT),
+                   f"{game.name}'s default.sav after the session: planets {make_save.planets(now)}")
+            expect(now == with_earned(blank, bytes(new)), f"{game.name}'s default.sav differs from a blank save in "
+                                                         f"more than the planets and the checksum")
+            found.append(f"{game.name} {make_save.planets(now)}")
+    finally:
+        host.close()
+        client.close()
+    return (f"through the real windows, Corneria to the map at {at_map} and {SAVE_KEPT_MAP} frames of it: the client's "
+            f"window says `{said[0]}`, the host's `{said[1]}` under `Player 2 left`; " + "; ".join(found))
 
 
 def sc_audio(args, folder):
@@ -4671,6 +5357,609 @@ def sc_desync_control(args, folder):
     no_desync([host, client])
     expect(not join_test.said(host.sync(), "over") and not join_test.said(client.sync(), "over"), "the session ended")
     return f"with the check off the hashes differ from frame {poke} on, no report, the session goes on"
+
+
+def repair_lines(game):
+    """The co-op log lines of this game's own log, as text."""
+    path = coop_logs(game)[player_of(game)]
+    return [line.format() for line in coop_log.read_lines(path, player_of(game))]
+
+
+def resync_run(args, folder, target=None, wrote="gActors[", extra_env=None, clients=1, poke_on=0, pokes=None,
+               profile=None):
+    """One session with a bit flipped on a client at JOIN_FRAME + 300 (`target` is SF64_COOP_HASH_POKE_TARGET: the last
+    actor's fwork[29] when None), repair on. Every game ends up equal to the host from the barrier on, no level starts
+    again, no session ends; the flipped client's log says the value it wrote starts with `wrote`. Returns the line and
+    the barrier."""
+    folder.mkdir(parents=True, exist_ok=True)
+    poke = JOIN_FRAME + 300
+    if pokes is not None:
+        poke = pokes[-1]  # several: the last one is the one the checks look at
+    frames = poke + 600
+    feed = folder / "feed.txt"
+    write_feed(feed, frames + 16, sway)
+    env = {"SF64_COOP_LOCKSTEP_FEED": str(feed), "SF64_COOP_LOCKSTEP_END": str(frames), **(extra_env or {})}
+    flipped = {"SF64_COOP_LOCKSTEP_POKE": str(poke)}
+    if pokes is not None:
+        flipped = {"SF64_COOP_LOCKSTEP_POKE_AT": ",".join(f"1:L1:{frame}" for frame in pokes)}
+    if target is not None:
+        flipped["SF64_COOP_HASH_POKE_TARGET"] = target
+    envs = [{} for _ in range(clients)]
+    envs[poke_on] = flipped
+    procs = []
+
+    def to_relay(port):
+        proc, listen, _ = relay(folder, port, profile)
+        procs.append(proc)
+        return listen
+
+    games = session(args, folder, both=env, repair=True, clients=clients, client_envs=envs,
+                    client_port=to_relay if profile else None)
+    try:
+        wait_for(list(games), "done", 1200, "after the flipped bit: the repair did not let the level go on")
+        survive_no_end(games)
+        time.sleep(2)
+    finally:
+        for game in games:
+            game.close()
+        for proc in procs:
+            proc.terminate()
+            proc.wait()
+    host = games[0]
+    flipper = games[1 + poke_on]
+    for game in games:
+        lines = repair_lines(game)
+        expect(any("The games are in step again" in line for line in lines),
+               f"{game.name}: no repair line: {[line for line in lines if 'repair' in line][:3]}")
+        expect(len(survive_starts(game)) == 1, f"{game.name}: level starts {survive_starts(game)}")
+        expect(not join_test.said(game.sync(), "again"), f"{game.name}: the level started again")
+    done = [line for line in repair_lines(flipper) if "repaired at frame" in line]
+    expect(len(done) == (len(pokes) if pokes else 1), f"the flipped client repaired {len(done)} times: {done}")
+    match = re.search(r"repaired at frame (\d+): (\d+) chunks written \((.*)\)", done[-1])
+    expect(match is not None, f"the client's line: {done[0]}")
+    barrier = int(match.group(1))
+    expect(int(match.group(2)) >= 1 and wrote in match.group(3),
+           f"the client wrote {match.group(2)}: {match.group(3)}, want {wrote}")
+    if pokes is None:
+        expect(poke < barrier <= poke + 2 * DESYNC_SEEN_WITHIN + 60, f"barrier {barrier}, poke {poke}")
+    names, _, ours = host.rows()
+    equal = 0
+    for game in games[1:]:
+        _, _, theirs = game.rows()
+        n = min(len(ours), len(theirs))
+        expect(n > barrier + 100, f"{game.name}: only {n} frames to compare, barrier {barrier}")
+        if game is flipper:
+            first = next((i for i in range(n) if ours[i] != theirs[i]), None)
+            if pokes is None:
+                expect(first == poke, f"the hash logs first differ at frame {first}, poke at {poke}")
+            else:
+                expect(first is not None, "the hash logs never differed: nothing was flipped")
+        difference = join_test.first_difference(names, ours[barrier:n], theirs[barrier:n])
+        expect(difference is None, f"{game.name}: the hash logs differ again {difference} frames after the barrier "
+                                   f"{barrier}")
+        equal = n - barrier
+    for game in games:
+        found = own_reports(game)
+        want = len(pokes) if pokes else 1
+        if game in (host, flipper):
+            expect(len(found) == want, f"{game.name} wrote {len(found)} desync reports, want {want} (the repair still "
+                                       "writes its report)")
+        else:
+            # A game outside the pair waits the grace for its report, and the repair can come first.
+            expect(len(found) <= want, f"{game.name} wrote {len(found)} desync reports, want at most {want}")
+    return (f"flipped bit at {poke}, repaired at frame {barrier} ({match.group(2)} chunks: {match.group(3)}); the hash "
+            f"logs equal on {equal} frames from there, no level start, no end"), barrier
+
+
+def sc_resync(args, folder):
+    """Decision 0016: a bit of an actor flipped on the client. Both games find it, the host's state is written over the
+    client's at a barrier frame, and lockstep goes on: no level starts again, no session ends, the hash logs of both are
+    equal on every frame from the barrier to the end of the level run, and differ from the flipped bit to the barrier.
+    The client's log names what it wrote (a slot of gActors)."""
+    return resync_run(args, folder)[0]
+
+
+def sc_resync_lag(args, folder):
+    """Decision 0016 through the chaos relay (--profiles, default good_wifi): the offer and the state cross a lagging
+    link, and every game is still before the barrier when the offer comes. At the games' test speed a frame takes a
+    fraction of the link's delay, so a profile that lags more than a few ms can take the fallback; `--profiles` says what
+    to try."""
+    done = [f"{profile}: {resync_run(args, folder / profile, profile=profile)[0]}" for profile in args.profiles.split(",")]
+    return "; ".join(done)
+
+
+def sc_resync_three(args, folder):
+    """Decision 0016 with three and four games: the bit flipped on the second client (and, with four, the third): the
+    host's state goes to every client, which write what differs (the others nothing), and all are equal from the barrier."""
+    three, _ = resync_run(args, folder / "three", clients=2, poke_on=1)
+    four, _ = resync_run(args, folder / "four", clients=3, poke_on=2)
+    return f"three games: {three}; four games: {four}"
+
+
+def sc_resync_twice(args, folder):
+    """Decision 0016: two desyncs 400 frames apart are both repaired (the last repair is far enough back): two repairs,
+    one level start, two reports, equal from the second barrier on."""
+    return resync_run(args, folder, pokes=[JOIN_FRAME + 300, JOIN_FRAME + 700])[0]
+
+
+def resync_fallback(args, folder, pokes, client_env, why, want):
+    """A desync the repair does not take: the level starts again (decision 0014) from the host's state. Run 2 is equal on
+    both games from its frame 0, the session does not end, and the log says `want` about it. Returns the frames."""
+    folder.mkdir(parents=True, exist_ok=True)
+    frames = pokes[-1] + 600
+    feed = folder / "feed.txt"
+    write_feed(feed, frames + 16, sway)
+    env = {"SF64_COOP_LOCKSTEP_FEED": str(feed), "SF64_COOP_LOCKSTEP_END": str(SURVIVE_FRAMES)}
+    flipped = {"SF64_COOP_LOCKSTEP_POKE_AT": ",".join(f"1:L1:{frame}" for frame in pokes), **client_env}
+    games = session(args, folder, both=env, repair=True, client_envs=[flipped])
+    try:
+        survive_wait(games, "again", 1, SURVIVE_AGAIN_SECONDS + 120, f"after the desync {why}: the level did not start again")
+        survive_wait(games, "done", 2, 600, "in the level that started again")
+        survive_no_end(games)
+        time.sleep(2)
+    finally:
+        for game in games:
+            game.close()
+    said = [line for game in games for line in repair_lines(game)]
+    expect(any(want in line for line in said), f"no log says `{want}`: "
+           f"{[line for line in said if 'repair' in line or 'parted' in line][:6]}")
+    for game in games:
+        expect(survive_starts(game)[-1][0] == 2 and len(survive_starts(game)) == 2,
+               f"{game.name}: level starts {survive_starts(game)}")
+    return survive_compare(games, 2, SURVIVE_FRAMES)
+
+
+def sc_resync_refused(args, folder):
+    """Decision 0016, the fallback: a client that cannot write the state it is sent answers with a refusal, and the level
+    starts again for both from the host's state, as before the repair existed."""
+    frames = resync_fallback(args, folder, [JOIN_FRAME + 300], {"SF64_COOP_TEST_REPAIR_REFUSE": "1"}, "the client refuses",
+                             "refused by SF64_COOP_TEST_REPAIR_REFUSE")
+    return f"the client refused the state, the level started again and both hash alike on its first {frames} frames"
+
+
+def sc_resync_pointers(args, folder):
+    """Decision 0016, the fallback: the hash clears the object pointers, so a client whose pointers differ after the write
+    (SF64_COOP_TEST_REPAIR_PRINT makes its fingerprint of them differ) would pass the hash; the host compares the
+    fingerprint and the level starts again."""
+    frames = resync_fallback(args, folder, [JOIN_FRAME + 300], {"SF64_COOP_TEST_REPAIR_PRINT": "1"},
+                             "the pointers differ", "holds other pointers for its objects after the repair")
+    return f"the fingerprint of the object pointers differed, the level started again and both hash alike on {frames} frames"
+
+
+def sc_resync_near(args, folder):
+    """Decision 0016, the limit: a second desync 100 frames after a repair is not repaired (COOP_REPAIR_SPACING): the level
+    starts again, from the host's state."""
+    frames = resync_fallback(args, folder, [JOIN_FRAME + 300, JOIN_FRAME + 400], {}, "within 300 frames of a repair",
+                             "the last repair is too near")
+    return f"a desync 100 frames after the repair took the level start, both hash alike on its first {frames} frames"
+
+
+# What each target of SF64_COOP_HASH_POKE_TARGET is written back as: the chunk the flipped client names.
+RESYNC_TARGETS = {"live": "gActors[", "effect": "gEffects[", "item": "gItems[", "boss": "gBosses[", "scenery": "gScenery[",
+                  "sprite": "gSprites[", "shot": "gPlayerShots[", "rng": "sRandSeed2", "global": "gGoldRingCount",
+                  "perplayer": "gLaserStrength[", "team": "gTeamDamage", "life": "gLifeCount["}
+
+
+def sc_resync_targets(args, folder):
+    """Decision 0016: one session for each kind of value the repair writes (an effect, an item, a boss, a scenery, a
+    sprite, a player shot, a random seed, a global, a per-player array, a team array, the lives): a bit of it flipped on
+    the client, repaired, equal from the barrier on. The failure of one is named."""
+    done = []
+    failed = []
+    only = os.environ.get("RESYNC_ONLY")  # a developer's shortcut: one kind, as the name says
+    for target, wrote in RESYNC_TARGETS.items():
+        if only and target not in only.split(","):
+            continue
+        try:
+            line, barrier = resync_run(args, folder / target, target, wrote)
+        except Fail as error:
+            failed.append(f"{target}: {error}")
+            continue
+        done.append(f"{target}@{barrier}")
+    expect(not failed, "; ".join(failed))
+    return f"{len(done)} kinds repaired and equal after it: {', '.join(done)}"
+
+
+def lockstep_frames(game):
+    """The frames this game's hash log holds so far."""
+    try:
+        return len(game.rows()[2])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def resume_run(args, folder, clients=1, frozen=0, freeze_s=33, refuse=False, wait_after=300, timeout_ms=None,
+               mute=False):
+    """Decision 0016 part A. A session of 1 + `clients` games in a level; client `frozen` stops dead (SIGSTOP) for
+    `freeze_s` seconds, which is longer than the transport's time-out of 30 s (the host keeps its slot) and shorter than
+    the wait for it, then goes on. It comes back with the session id into the slot it had, and the level goes on where it
+    stood: every game's hash log is equal on every frame, to the end, and no level starts again, no session ends and no
+    desync is found. With `refuse` the client's game says it cannot go on, with `mute` it never answers the host's
+    question: the level starts again for everyone."""
+    expect(IS_LINUX, "needs SIGSTOP")
+    folder.mkdir(parents=True, exist_ok=True)
+    feed = folder / "feed.txt"
+    write_feed(feed, 4 * SHORT_FRAMES, sway)
+    envs = [{} for _ in range(clients)]
+    if refuse:
+        envs[frozen] = {"SF64_COOP_TEST_RESUME_REFUSE": "1"}
+    if mute:
+        envs[frozen] = {"SF64_COOP_TEST_RESUME_MUTE": "1"}
+    refuse = refuse or mute  # either way the level starts again
+    both = {"SF64_COOP_LOCKSTEP_FEED": str(feed), "SF64_COOP_LOCKSTEP_END": str(SURVIVE_FRAMES)}
+    if timeout_ms is not None:
+        both["SF64_COOP_JOIN_TIMEOUT_MS"] = str(timeout_ms)
+    games = session(args, folder, both=both, clients=clients, client_envs=envs, resume=True)
+    host = games[0]
+    gone = games[1 + frozen]
+    try:
+        wait_for(list(games), "done", 900, "before the freeze")
+        at = lockstep_frames(host)
+        os.kill(gone.proc.pid, signal.SIGSTOP)
+        time.sleep(freeze_s)
+        os.kill(gone.proc.pid, signal.SIGCONT)
+        if refuse:
+            survive_wait(games, "again", 1, SURVIVE_AGAIN_SECONDS, "after the thaw: the level did not start again")
+            survive_wait(games, "done", 2, 600, "in the level that started again")
+        else:
+            deadline = time.monotonic() + 180
+            while any(lockstep_frames(game) < at + wait_after for game in games):
+                expect(time.monotonic() < deadline, f"the level did not go on after the thaw: "
+                       f"{[lockstep_frames(game) for game in games]} frames of {at + wait_after}")
+                for game in games:
+                    expect(game.proc.poll() is None, f"{game.name} ended with code {game.proc.returncode}")
+                time.sleep(1)
+        survive_no_end(games)
+        time.sleep(2)
+    finally:
+        os.kill(gone.proc.pid, signal.SIGCONT)
+        for game in games:
+            game.close()
+    left = join_test.said(host.report(), "left")
+    expect(len(left) == 1 and left[0]["away"] == "1", f"host: the lost player's slot was not kept: {left}")
+    back = [v for v in join_test.said(gone.report(), "joined") if v.get("rejoined") == "1"]
+    expect(len(back) == 1 and back[0]["player"] == str(1 + frozen), f"the client did not come back in its slot: {back}")
+    if refuse:
+        for game in games:
+            expect(survive_starts(game)[-1][0] == 2 and len(survive_starts(game)) == 2,
+                   f"{game.name}: level starts {survive_starts(game)}")
+        recover = join_test.said(host.report(), "recover")
+        expect(recover and int(recover[0]["reason"]) == SURVIVE_REASONS["lost"], f"host: recover {recover}")
+        if mute:
+            asked = [line for line in own_lines(gone) if "not answered (SF64_COOP_TEST_RESUME_MUTE)" in line]
+            expect(len(asked) == 1, f"the client was asked to go on {len(asked)} times, want once")
+            failed = [line for line in repair_lines(host) if f"resume of player {frozen + 2} failed" in line]
+            expect(len(failed) == 1 and failed[0].endswith("no answer"), f"host: {failed}")
+            waited = resume_ask_ms(host, frozen + 2)
+            # The log's stamps are the wall clock, the wait is SDL's ticks: 100 ms of room below, 3 s above for a
+            # busy machine.
+            expect(RESUME_ANSWER_MS - 100 <= waited <= RESUME_ANSWER_MS + 3000,
+                   f"the host waited {waited} ms for the answer, want about {RESUME_ANSWER_MS}")
+        return survive_compare(games, 2, SURVIVE_FRAMES)
+    resumed = [v for v in join_test.said(host.report(), "resume")]
+    expect(len(resumed) == 1 and resumed[0]["player"] == str(1 + frozen), f"the host did not resume player {frozen + 2}: {resumed}")
+    for game in games:
+        expect(len(survive_starts(game)) == 1, f"{game.name}: level starts {survive_starts(game)}")
+        expect(not join_test.said(game.sync(), "again"), f"{game.name}: the level started again")
+        expect(not join_test.said(game.report(), "recover"), f"{game.name} was told to start again")
+    no_desync(games)
+    host_names, _, ours = host.rows()
+    equal = None
+    for game in games[1:]:
+        _, _, theirs = game.rows()
+        n = min(len(ours), len(theirs)) - 2
+        expect(n >= at + wait_after - 5, f"{game.name}: only {n} frames to compare, the freeze was at {at}")
+        difference = join_test.first_difference(host_names, ours[:n], theirs[:n])
+        expect(difference is None, f"{game.name} and the host differ at {difference}")
+        equal = n if equal is None else min(equal, n)
+    return equal
+
+
+def sc_resume(args, folder):
+    """Decision 0016 part A: a client stops dead for 33 s (past the transport's time-out of 30 s), comes back with the
+    session id into the slot it had, and the level goes on where it stood: equal on every frame, no level start."""
+    frames = resume_run(args, folder)
+    return f"the client was gone for 33 s and came back into the level where it stood; equal on {frames} frames, no level start"
+
+
+def sc_resume_early(args, folder):
+    """Decision 0016 part A with a transport time-out of 4 s, as a real connection has 5 s: the host sees the loss before the
+    lockstep's 10 s without input, so the stall check meets a player who is away, and leaves it to the wait for it. The
+    client is gone for 14 s, past that check, and comes back into the level."""
+    frames = resume_run(args, folder, freeze_s=14, timeout_ms=4000)
+    return f"a transport time-out of 4 s, the client gone for 14 s and back; equal on {frames} frames, no level start"
+
+
+def sc_resume_gone(args, folder):
+    """Decision 0016 part A, the wait that ends: three games, the second client is gone for longer than the host waits
+    (10 s for the stall check and 30 s after it). The host and the first client start the level again without it, saying
+    it did not come back (RECOVER reason 4), and are equal on its first frames."""
+    expect(IS_LINUX, "needs SIGSTOP")
+    folder.mkdir(parents=True, exist_ok=True)
+    feed = folder / "feed.txt"
+    write_feed(feed, 4 * SHORT_FRAMES, sway)
+    games = session(args, folder, both={"SF64_COOP_LOCKSTEP_FEED": str(feed),
+                                        "SF64_COOP_LOCKSTEP_END": str(SURVIVE_FRAMES)}, clients=2, resume=True)
+    host, kept, gone = games
+    try:
+        wait_for(list(games), "done", 900, "before the freeze")
+        os.kill(gone.proc.pid, signal.SIGSTOP)
+        wait_for([host, kept], "over", 60, "after the freeze: the host did not stop lockstep")
+        survive_wait([host, kept], "again", 1, SURVIVE_AGAIN_SECONDS + 60, "the level did not start again without the player")
+        survive_wait([host, kept], "done", 2, 600, "in the level that started again")
+        survive_no_end([host, kept])
+    finally:
+        os.kill(gone.proc.pid, signal.SIGCONT)
+        for game in games:
+            game.close()
+    recover = join_test.said(host.report(), "recover")
+    expect(recover and int(recover[0]["reason"]) == SURVIVE_REASONS["gone"], f"host: recover {recover}")
+    said = [line for _, _, line in host.report() if line.startswith("recover")]
+    expect("did not come back" in said[0], f"host: {said[0]}")
+    for game in (host, kept):
+        expect(len(survive_starts(game)) == 2 and survive_starts(game)[1][1] == "Fox,Falco,-,-",
+               f"{game.name}: level starts {survive_starts(game)}")
+    frames = survive_compare([host, kept], 2, SURVIVE_FRAMES)
+    return f"the second client was gone for good: the level started again for the two who stayed, equal on {frames} frames"
+
+
+def sc_resume_three(args, folder):
+    """Decision 0016 part A with three games: the second client stops dead for 33 s; the host and the first client stand
+    still meanwhile, and all three go on equal on every frame."""
+    frames = resume_run(args, folder, clients=2, frozen=1)
+    return f"three games, player 3 gone for 33 s and back; equal on {frames} frames, no level start"
+
+
+def sc_resume_refused(args, folder):
+    """Decision 0016 part A, the fallback: the client's game says it cannot go on (SF64_COOP_TEST_RESUME_REFUSE), and the
+    level starts again for both from the host's state."""
+    frames = resume_run(args, folder, refuse=True)
+    return f"the client refused to go on, the level started again and both hash alike on {frames} frames"
+
+
+RESUME_ANSWER_MS = 5000  # COOP_SYNC_RESUME_MS, src/port/coop/sync/lockstep_game.h
+
+
+def own_lines(game):
+    """The lines of a game's own co-op log as text, of every session of logs in its folder in order: a client that came
+    back after a lost connection writes a second one (repair_lines() reads the one a game that stayed has)."""
+    lines = []
+    for _, files in sorted(coop_log.log_files(game.run).items()):
+        path = files.get(player_of(game))
+        if path is not None:
+            lines += [line.format() for line in coop_log.read_lines(path, player_of(game))]
+    return lines
+
+
+def resume_ask_ms(host, player):
+    """How long the host waited for a returned player's answer: from its co-op log's `asked whether its game can go on`
+    to `resume of player N failed`, in ms by the log's time stamps."""
+    path = coop_logs(host)[player_of(host)]
+    asked = failed = None
+    for line in coop_log.read_lines(path, player_of(host)):
+        text = line.format()
+        if f"player {player} came back: asked whether its game can go on" in text:
+            asked = line.time
+        elif f"resume of player {player} failed" in text and asked is not None and failed is None:
+            failed = line.time
+    expect(asked is not None and failed is not None, f"the host's log holds no question and failure for player {player}")
+    return round((failed - asked).total_seconds() * 1000)
+
+
+def sc_resume_silent(args, folder):
+    """Decision 0016 part A, the fallback nobody had run (#262): the client comes back into its slot, but the host's
+    question whether its game can go on is never answered (SF64_COOP_TEST_RESUME_MUTE). The host waits
+    COOP_SYNC_RESUME_MS, 5 s, says so, and the level starts again for both from the host's state."""
+    frames = resume_run(args, folder, freeze_s=14, timeout_ms=4000, mute=True)
+    return (f"the client came back and never answered the host's question; after 5 s without an answer the level "
+            f"started again and both hash alike on {frames} frames")
+
+
+def wait_stopped(game, seconds, what):
+    """Until a game has stopped itself (SIGSTOP on itself, CoopTestSwitches_FreezeNow): state T in /proc/<pid>/stat."""
+    deadline = time.monotonic() + seconds
+    while True:
+        expect(game.proc.poll() is None, f"{game.name} ended with code {game.proc.returncode} {what}")
+        try:
+            stat = Path(f"/proc/{game.proc.pid}/stat").read_text(encoding="utf-8", errors="replace")
+            if stat.rsplit(")", 1)[1].split()[0] == "T":
+                return
+        except (OSError, IndexError):
+            pass
+        expect(time.monotonic() < deadline, f"{game.name} did not stop after {seconds} s {what}")
+        time.sleep(0.2)
+
+
+def resume_place(args, folder, place, what):
+    """Decision 0016 part A away from a level's flight (#262). Pilots fly Corneria to the map and into the next level;
+    at `place` (lockstep_driver.h, SF64_COOP_LOCKSTEP_FREEZE_AT) the client stops dead for 14 s, with a transport time-out
+    of 4 s as `resume_early` has. It comes back into its slot and the session goes on where it stood: no level starts
+    again, the `route` lines are equal on both games at Corneria, the map and the next level, and the hash and lockstep
+    logs are equal on every frame up to SURVIVE_GAPS_TAIL frames into that level."""
+    expect(IS_LINUX, "needs SIGSTOP")
+    folder.mkdir(parents=True, exist_ok=True)
+    # No SF64_COOP_LOCKSTEP_CAMPAIGN_CHEATS, which `survive_gaps_route` has: it turns gInvincible on in the level after
+    # Corneria, on every game on the same frame, and a game that comes back is then refused: the host compares the
+    # settings the returning game holds now with its own of the moment it began to host (seen in the first run of
+    # `resume_level`, "Setting "Invincible" (gInvincible): host 0, joining player 1"). The pilots need no cheat for
+    # Corneria and the first frames of the next level.
+    env = {"SF64_COOP_LOCKSTEP_PILOT": "1", "SF64_COOP_PILOT_LOG": "pilot-log.txt", "SF64_COOP_LOCKSTEP_END": "900000",
+           "SF64_COOP_LOCKSTEP_ROUTE": "1", "SF64_COOP_JOIN_TIMEOUT_MS": "4000"}
+    games = session(args, folder, both=env, replay_frames=SURVIVE_GAPS_REPLAY, resume=True,
+                    client_envs=[{"SF64_COOP_LOCKSTEP_FREEZE_AT": f"1:{place}"}])
+    host, client = games
+
+    def next_level_flown():
+        after = [r for r in survive_gaps_routes(host, 1) if r["place"] == "L2"]
+        return bool(after) and all(survive_gaps_run_frames(game, 1) >= int(after[0]["frame"]) + SURVIVE_GAPS_TAIL
+                                   for game in games)
+
+    try:
+        wait_stopped(client, args.level_seconds, f"at {place} ({what})")
+        at = lockstep_frames(host)
+        time.sleep(14)
+        os.kill(client.proc.pid, signal.SIGCONT)
+        survive_gaps_watch(games, next_level_flown, args.level_seconds, f"after the thaw at {place}", again_max=0)
+        survive_no_end(games)
+        time.sleep(2)
+    finally:
+        os.kill(client.proc.pid, signal.SIGCONT)
+        for game in games:
+            game.close()
+    froze = join_test.said(client.sync(), "freeze_at")
+    expect(len(froze) == 1 and froze[0]["place"] == place.split(":")[0], f"the client did not stop at {place}: {froze}")
+    left = join_test.said(host.report(), "left")
+    expect(len(left) == 1 and left[0]["away"] == "1", f"host: the lost player's slot was not kept: {left}")
+    back = [v for v in join_test.said(client.report(), "joined") if v.get("rejoined") == "1"]
+    expect(len(back) == 1 and back[0]["player"] == "1", f"the client did not come back in its slot: {back}")
+    resumed = join_test.said(host.report(), "resume")
+    expect(len(resumed) == 1 and resumed[0]["player"] == "1", f"the host did not resume player 2: {resumed}")
+    for game in games:
+        expect(len(survive_starts(game)) == 1, f"{game.name}: level starts {survive_starts(game)}")
+        expect(not join_test.said(game.sync(), "again"), f"{game.name}: the level started again")
+        expect(not join_test.said(game.report(), "recover"), f"{game.name} was told to start again")
+    no_desync(games)
+    routes = survive_gaps_same_routes(games, 1, ["L1", "M1", "L2"])
+    frames = survive_gaps_compare(games, 1)
+    expect(frames >= int(routes[2]["frame"]) + SURVIVE_GAPS_TAIL - 5,
+           f"only {frames} frames to compare, the next level began at {routes[2]['frame']}")
+    return froze[0], at, routes, frames
+
+
+def sc_resume_map(args, folder):
+    """Decision 0016 part A, a loss while the map is up (#262, not tried by #267): the client stops dead
+    SURVIVE_GAPS_ON_MAP frames into the map after Corneria and comes back 14 s later. The map goes on where it stood, and
+    both games enter the next level together."""
+    froze, at, routes, frames = resume_place(args, folder, f"M1:{SURVIVE_GAPS_ON_MAP}", "the map after Corneria")
+    expect(int(froze["state"]) == MAP, f"the client did not stop on the map: {froze}")
+    return (f"the client stopped dead {SURVIVE_GAPS_ON_MAP} frames into the map (frame {froze['frame']}; the host stood "
+            f"at {at}) for 14 s and came back into its slot; the map went on, both entered level {routes[2]['level']} at "
+            f"frame {routes[2]['frame']}; equal on {frames} frames, the route lines equal at all 3 places, no level start")
+
+
+def sc_resume_level(args, folder):
+    """Decision 0016 part A, a loss as the level changes (#262, not tried by #267): the client stops dead on the second
+    frame of the level after the map, for 14 s, and comes back into that level."""
+    froze, at, routes, frames = resume_place(args, folder, "L2:2", "the second frame of the level after the map")
+    expect(froze["level"] == routes[2]["level"] and froze["level"] != "0", f"the client did not stop in the next level: {froze}")
+    return (f"the client stopped dead on frame 2 of level {froze['level']} (frame {froze['frame']}; the host stood at "
+            f"{at}) for 14 s and came back into its slot; equal on {frames} frames, the route lines equal at all 3 "
+            f"places, no level start")
+
+
+def resume_repair_run(args, folder, freeze_s, host_held_s=0.0):
+    """One session of `resume_repair`: the client stops dead at the host's repair offer for `freeze_s` seconds. With
+    `host_held_s` the host is stopped just before the client is thawed and thawed that much later, so the client's way
+    back has no answer for that long. Returns (frames of run 2 compared, the host's own log lines, the client's)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    poke = JOIN_FRAME + 300
+    feed = folder / "feed.txt"
+    write_feed(feed, poke + 616, sway)
+    env = {"SF64_COOP_LOCKSTEP_FEED": str(feed), "SF64_COOP_LOCKSTEP_END": str(SURVIVE_FRAMES),
+           "SF64_COOP_JOIN_TIMEOUT_MS": "4000"}
+    flipped = {"SF64_COOP_LOCKSTEP_POKE": str(poke), "SF64_COOP_TEST_REPAIR_FREEZE": "1"}
+    games = session(args, folder, both=env, repair=True, resume=True, client_envs=[flipped])
+    host, client = games
+    try:
+        wait_stopped(client, 900, "at the repair offer")
+        time.sleep(freeze_s)
+        if host_held_s:
+            os.kill(host.proc.pid, signal.SIGSTOP)
+        os.kill(client.proc.pid, signal.SIGCONT)
+        if host_held_s:
+            time.sleep(host_held_s)
+            os.kill(host.proc.pid, signal.SIGCONT)
+        survive_wait(games, "again", 1, SURVIVE_AGAIN_SECONDS + 120, "after the thaw: the level did not start again")
+        survive_wait(games, "done", 2, 600, "in the level that started again")
+        survive_no_end(games)
+        time.sleep(2)
+    finally:
+        os.kill(client.proc.pid, signal.SIGCONT)
+        os.kill(host.proc.pid, signal.SIGCONT)
+        for game in games:
+            game.close()
+    ours, theirs = own_lines(host), own_lines(client)
+    offered = [line for line in ours if "Syncing them again at frame" in line]
+    expect(len(offered) == 1, f"host: {len(offered)} repair offers, want 1")
+    expect(any("stopped dead at the repair offer" in line for line in theirs),
+           "the client's log does not say it stopped at the offer")
+    expect(not any("The games are in step again" in line for line in ours + theirs),
+           "a repair was completed although the client was gone")
+    left = join_test.said(host.report(), "left")
+    expect(len(left) == 1 and left[0]["away"] == "1", f"host: the lost player's slot was not kept: {left}")
+    back = [v for v in join_test.said(client.report(), "joined") if v.get("rejoined") == "1"]
+    expect(len(back) == 1 and back[0]["player"] == "1", f"the client did not come back in its slot: {back}")
+    for game in games:
+        expect(survive_starts(game) == [(1, "Fox,Falco,-,-"), (2, "Fox,Falco,-,-")],
+               f"{game.name}: level starts {survive_starts(game)}")
+    return survive_compare(games, 2, SURVIVE_FRAMES), ours, theirs
+
+
+def sc_resume_repair(args, folder):
+    """Decisions 0016 A and B together, read but never run (#262): a player is lost while a repair is under way. A bit is
+    flipped on the client; when the host's repair offer arrives the client stops dead (SF64_COOP_TEST_REPAIR_FREEZE),
+    with a transport time-out of 4 s, so the host keeps its slot and stands before the barrier frame, which it cannot
+    reach without the client's input. Three sessions (RESUME_REPAIR_ONLY=back,late,raced runs some):
+    `back`: gone for 14 s. The client comes back while its repair is still open, so its game says it cannot go on where
+    it stands (CoopRepair_Busy), and the level starts again.
+    `late`: gone for 24 s, past the repair's own limit before the barrier (twice COOP_REPAIR_MS, 20 s) and inside the
+    30 s the host waits for a lost player: the repair gives up first, and the level starts again once the client is
+    back.
+    `raced`: the client is thawed after 15 s while the host is held (SIGSTOP) from just before that until 21.5 s after
+    the offer. The thawed client hears nothing, takes the link for lost 4 s later and is on its way back, with no answer
+    from the held host, when its own repair gives up at 20 s. That must be a wait for the host's level start: before the
+    fix of #262 the client's session ended there, and the host waited its 30 s for nobody. (`late` took that order by
+    itself in about one run of four: a thawed client hears of the loss from the host within a few ms, and its repair's
+    limit is due at the same moment.)
+    In all three no repair is completed, both games take level start 2 from the host's state and hash alike on its first
+    frames, and no session ends."""
+    expect(IS_LINUX, "needs SIGSTOP")
+    only = os.environ.get("RESUME_REPAIR_ONLY")  # a developer's shortcut, as RESYNC_ONLY
+    said = [f"bit flipped at {JOIN_FRAME + 300}, the client stopped dead at the host's repair offer."]
+    if not only or "back" in only.split(","):
+        frames, ours, theirs = resume_repair_run(args, folder / "back", 14)
+        failed = [line for line in ours if "resume of player 2 failed" in line]
+        expect(len(failed) == 1 and failed[0].endswith("it says so"), f"back: the host's resume lines: {failed}")
+        said_no = [line for line in theirs if "host asks to go on" in line]
+        expect(len(said_no) == 1 and said_no[0].endswith(": no"), f"back: the client's answer: {said_no}")
+        said.append(f"Gone 14 s: back with its repair still open, its game refused to go on, the level started again, "
+                    f"equal on {frames} frames.")
+    if not only or "late" in only.split(","):
+        frames, ours, theirs = resume_repair_run(args, folder / "late", 24)
+        gave_up = [line for line in ours if "repair failed" in line]
+        expect(len(gave_up) == 1, f"late: the host's repair did not give up by its own limit: "
+               f"{[line.split(' ', 5)[-1][:120] for line in ours if 'repair' in line or 'recover' in line]}")
+        way_back, own_end, _ = resume_repair_order(theirs)
+        order = ("the client was on its way back when its own repair gave up" if own_end is None or way_back < own_end
+                 else "the client's own repair gave up before it was on its way back")
+        # At no frame limit the host, alone in the 4 s between its repair's give-up and the client's return, often runs
+        # out of lives and stands on the map: the way into run 2 that parted it at level frame 10 before #375.
+        came = "the map" if any("game state map -> play" in line for line in ours) else "the level"
+        said.append(f"Gone 24 s: the host's repair gave up first (`{gave_up[0].split('repair failed: ', 1)[-1][:90]}`), "
+                    f"the level started again once the client was back ({order}; the host came from {came}), equal on "
+                    f"{frames} frames.")
+    if not only or "raced" in only.split(","):
+        frames, ours, theirs = resume_repair_run(args, folder / "raced", 15, host_held_s=6.5)
+        way_back, own_end, welcome = resume_repair_order(theirs)
+        expect(own_end is not None and way_back < own_end < welcome,
+               f"raced: the client's repair did not give up between the start of its way back and the host's answer "
+               f"(lines {way_back}, {own_end}, {welcome} of its log): the session did not get the order it is for")
+        expect(any("recover (reason 3)" in line for line in theirs[own_end:welcome]),
+               "raced: the client on its way back did not take its own recovery")
+        said.append(f"Thawed after 15 s with the host held until 21.5 s: the client took the link for lost, was on its "
+                    f"way back without an answer when its own repair gave up, waited, and the level started again once "
+                    f"the host had it back, equal on {frames} frames.")
+    return " ".join(said) + " No repair completed, no session end"
+
+
+def resume_repair_order(lines):
+    """Where a returning client's own co-op log has the start of its way back, its own repair's give-up (None if the
+    repair ended otherwise) and the host's answer, as line numbers."""
+    way_back = next((i for i, line in enumerate(lines) if "coming back to a session" in line), None)
+    own_end = next((i for i, line in enumerate(lines) if "repair failed" in line), None)
+    welcome = next((i for i, line in enumerate(lines) if "came back as player 2" in line), None)
+    expect(way_back is not None and welcome is not None, "the client's log does not show that it came back")
+    return way_back, own_end, welcome
 
 
 def sc_desync_three(args, folder):
@@ -5027,7 +6316,7 @@ def sc_names_four(args, folder):
 
 SURVIVE_FRAMES = 600  # frames of the level after a restart that have to hash alike: the intro, from frame 0 on
 SURVIVE_AGAIN_SECONDS = 120  # a level that starts again does so within a second or two; a build without it never
-SURVIVE_REASONS = {"lost": 1, "left": 2, "desync": 3}  # CoopRecoverReason, src/port/coop/session/session.h
+SURVIVE_REASONS = {"lost": 1, "left": 2, "desync": 3, "gone": 4}  # CoopRecoverReason, src/port/coop/session/session.h
 
 
 def survive_run_rows(game, run):
@@ -6120,16 +7409,18 @@ def w9_escape_case_story(rows, name):
 
 
 def w9_escape_cases(players):
-    """The cases for a session of more than two players (#329): the explosion on player 0, then the three cases of
-    player 1 on the last player. The pilots fly James' route in a row, about 235 apart, and the probe needs a place
-    450 from its target and 510 from everyone else: there is one for a player at an end of the row and none for a
-    player inside it (with four players the cases on player 2 waited 3000 away for all 60 updates, `off=60`). So the
-    last player is the one a session can show: player 2 with three games, player 3 with four. The explosion on
-    player 0 comes first, not last as with two: a player that went down comes back beside player 0, its pilot flies
-    to player 0's own waypoint, and with four games player 3 then flew within 16 of player 0 for the rest of the
-    escape, so an explosion on player 0 after its return had no place either. Player 0's down starts the escape again
-    at its checkpoint, and the other cases run in that second escape."""
-    return ("blast0",) + tuple(f"{kind}{players - 1}" for kind in ("miss", "blast", "exit"))
+    """The cases for a session of more than two players (#329, #345): the explosion on player 0, then the three cases
+    of player 1 on the last player, then an explosion on each player inside the pilots' row. The pilots fly James'
+    route in a row, about 235 apart, and the probe needs a place 450 from its target and 510 from everyone else: there
+    is one for a player at an end of the row and none for a player inside it (with four players the cases on player 2
+    waited 3000 away for all 60 updates, `off=60`), so the pilots make room for a case (pilot_andross.c: every other
+    player near its target brakes one burst). The explosion on player 0 comes first, not last as with two: a player
+    that went down comes back beside player 0, its pilot flies to player 0's own waypoint, and with four games player
+    3 then flew within 16 of player 0 for the rest of the escape, so an explosion on player 0 after its return had no
+    place either. Player 0's down starts the escape again at its checkpoint, and the other cases run in that second
+    escape."""
+    return (("blast0",) + tuple(f"{kind}{players - 1}" for kind in ("miss", "blast", "exit"))
+            + tuple(f"blast{i}" for i in range(1, players - 1)))
 
 
 def w9_escape_rule(rows, name, values):
@@ -6952,6 +8243,175 @@ def sc_hud_lives(args, folder):
     return "; ".join(found)
 
 
+# ---- #379: the lock-on mark of players 1 and up ----
+
+LOCK_HOLD, LOCK_GAP = 120, 20  # frames of A held to charge and lock on, then let go: the guided shot leaves
+LOCK_MIN_LOCKED = 20  # frames with a lock-on of each player at the least; a run had (see NOTES.md, #379)
+LOCK_SETTLE = 30  # frames from a new lock-on's first mark until it has settled: scale 3 -> 1 by at most 0.2 a frame,
+# turn 300 -> 0 by at most 20 (Display_LockOnIndicator, src/engine/fox_display.c), about 20 frames
+LOCK_SETTLED_SCALE, LOCK_SETTLED_TURN = 1.01, 1.0
+
+
+def charge_in_turn(frame, player):
+    """sway, but players 0 and 1 hold A to charge and lock on, half a cycle apart, and let go to fire the guided shot."""
+    _, x, y = sway(frame, player)
+    if frame < JOIN_FRAME:
+        return 0, 0, 0
+    phase = (frame - JOIN_FRAME + player * (LOCK_HOLD + LOCK_GAP) // 2) % (LOCK_HOLD + LOCK_GAP)
+    return (BUTTON_A if phase < LOCK_HOLD and player < 2 else 0), x, y
+
+
+def read_lock_trace(path):
+    """{frame: (view, {player: (x, y, z, scale, turn)}, locks, charge, lockz)} of a view trace's lock-on fields (#379;
+    lockz, #382: the depth of the nearest lock-on target of the player looked through in the camera drawn, None for
+    no lock-on)."""
+    rows = {}
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        fields = dict(part.split("=", 1) for part in line.split() if "=" in part)
+        if not {"frame", "view", "marks", "locks", "charge"} <= fields.keys():
+            continue  # stopping the game can cut the last line
+        marks = {}
+        if fields["marks"] != "-":
+            for mark in fields["marks"].split(";"):
+                player, values = mark.split(":")
+                marks[int(player)] = tuple(float(v) for v in values.split(","))
+        depth = fields.get("lockz", "-")  # #382
+        rows[int(fields["frame"])] = (int(fields["view"]), marks, [int(n) for n in fields["locks"].split(",")],
+                                      [int(n) for n in fields["charge"].split(",")],
+                                      None if depth == "-" else float(depth))
+    return rows
+
+
+def lock_marks_run(args, folder, level, name, frames):
+    """Each player charges, locks on and fires in turn (#379). Each game draws the lock-on mark of the player it looks
+    through and of no other, on every frame that player holds a lock-on on something in front of its camera, and every
+    new mark settles: scale and turn reach their rest within LOCK_SETTLE frames. Hashes equal on every frame."""
+    traces = {"host": folder / "host-view.txt", "client0": folder / "client0-view.txt"}
+    host_env = {"SF64_COOP_VIEW_TRACE": str(traces["host"])}
+    if level is not None:
+        host_env["SF64_COOP_JOIN_LEVEL"] = str(level)
+    host, client = run_short(args, folder, script=charge_in_turn, frames=frames, host_env=host_env,
+                             client_env={"SF64_COOP_VIEW_TRACE": str(traces["client0"])})
+    equal = compare(host, client, frames)
+    found = []
+    for game, own in ((host, 0), (client, 1)):
+        rows = read_lock_trace(traces[game.name])
+        flying = {f: r for f, r in rows.items() if r[0] == own}
+        expect(flying, f"{game.name}: never looked through player {own}")
+        locked = [f for f, r in flying.items() if r[2][own] > 0]
+        charged = sum(1 for r in flying.values() if r[3][own] >= 20)
+        expect(len(locked) >= LOCK_MIN_LOCKED, f"{game.name}: player {own} held a lock-on on {len(locked)} frames, "
+                                                f"want {LOCK_MIN_LOCKED} (charged on {charged})")
+        others = sorted({p for r in rows.values() for p in r[1] if p != r[0]})
+        expect(not others, f"{game.name}: drew the lock-on mark of player(s) {others}, which it does not look through")
+        drawn = sorted(f for f, r in flying.items() if own in r[1])
+        expect(drawn, f"{game.name}: player {own} held a lock-on on {len(locked)} frames ({charged} charged), and its "
+                      f"mark was never drawn")
+        # A new lock-on resets the mark to scale 3, turn 300; it then settles on its target.
+        starts = [f for f in drawn if flying[f][1][own][3] > 2.5 and flying[f][1][own][4] > 250.0]
+        expect(starts, f"{game.name}: player {own}'s mark drawn on {len(drawn)} frames, none of them a new lock-on")
+        unsettled = []
+        for start in starts:
+            after = [f for f in drawn if start <= f <= start + LOCK_SETTLE]
+            if after[-1] < start + LOCK_SETTLE:
+                continue  # the target died or left the view before it could settle
+            mark = flying[after[-1]][1][own]
+            if mark[3] > LOCK_SETTLED_SCALE or mark[4] > LOCK_SETTLED_TURN:
+                unsettled.append((start, mark[3], mark[4]))
+        expect(not unsettled, f"{game.name}: player {own}'s mark did not settle within {LOCK_SETTLE} frames of a new "
+                              f"lock-on: (frame, scale, turn) {unsettled[:3]}")
+        behind = [f for f in drawn if flying[f][1][own][2] >= 0.0]
+        expect(not behind, f"{game.name}: player {own}'s mark drawn behind the camera on frame {behind[:1]}")
+        found.append(f"{game.name}: player {own} locked on {len(locked)} frames, mark drawn on {len(drawn)}, "
+                     f"{len(starts)} new lock-ons settled")
+    return f"{name}, {equal} frames equal; " + "; ".join(found)
+
+
+LOCK_RAIL_FRAMES = JOIN_FRAME + 2000
+LOCK_ALL_RANGE_FRAMES = ALLRANGE_FRAMES
+
+
+def sc_lock_marks(args, folder):
+    """#379: lock_marks_run on Corneria's rails."""
+    return lock_marks_run(args, folder, None, "Corneria rails", LOCK_RAIL_FRAMES)
+
+
+def sc_lock_marks_all_range(args, folder):
+    """#379: lock_marks_run on Katina, all-range from the start."""
+    return lock_marks_run(args, folder, ALLRANGE_LEVEL, "Katina all-range", LOCK_ALL_RANGE_FRAMES)
+
+
+# ---- #382: a lock-on is let go by the camera of the player that holds it ----
+
+RELEASE_HOLD, RELEASE_GAP = 400, 20  # A held long, so a lock-on lasts until its target comes past the player
+RELEASE_RAILS, RELEASE_ALL_RANGE = -200.0, -300.0  # the depth a lock-on ends at: Actor_DrawOnRails, Actor_DrawAllRange
+
+
+def hold_in_turn(frame, player):
+    """charge_in_turn with A held for RELEASE_HOLD frames: a lock-on is kept while its target flies past."""
+    _, x, y = sway(frame, player)
+    if frame < JOIN_FRAME:
+        return 0, 0, 0
+    phase = (frame - JOIN_FRAME + player * (RELEASE_HOLD + RELEASE_GAP) // 2) % (RELEASE_HOLD + RELEASE_GAP)
+    return (BUTTON_A if phase < RELEASE_HOLD and player < 2 else 0), x, y
+
+
+def lock_release_run(args, folder, level, name, frames, depth):
+    """Each player holds A, locks on and keeps the lock-on while its target comes past (#382, decision 0007 rule 16).
+    A lock-on ends when its target is nearer than `depth` in the camera of the player that holds it, or behind it:
+    measured in each game from the camera it drew (the view trace's lockz, for the player it looks through), no
+    lock-on outlives a draw with its target past that depth, and player 1 had lock-ons end there: the player holds
+    one lock-on less on the very frame its nearest target, still beyond the depth on the frame before, would have
+    crossed it at the pace it came. Player 0's are counted (on Katina none of its targets came near in this flight).
+    Hashes equal on every frame, so both games let go on the same frame."""
+    traces = {"host": folder / "host-view.txt", "client0": folder / "client0-view.txt"}
+    host_env = {"SF64_COOP_VIEW_TRACE": str(traces["host"])}
+    if level is not None:
+        host_env["SF64_COOP_JOIN_LEVEL"] = str(level)
+    host, client = run_short(args, folder, script=hold_in_turn, frames=frames, host_env=host_env,
+                             client_env={"SF64_COOP_VIEW_TRACE": str(traces["client0"])})
+    equal = compare(host, client, frames)
+    found, kept = [], []
+    for game, own in ((host, 0), (client, 1)):
+        # The level's frames whose hashes were compared: a game plays on a little after `done`, each run another
+        # number of frames, and the trace's frame is the level's (gGameFrameCount, 0 on its first).
+        rows = {f: r for f, r in read_lock_trace(traces[game.name]).items() if f < frames}
+        flying = {f: r for f, r in rows.items() if r[0] == own}
+        expect(flying, f"{game.name}: never looked through player {own}")
+        held = {f: r[4] for f, r in flying.items() if r[4] is not None}
+        expect(len(held) >= LOCK_MIN_LOCKED, f"{game.name}: player {own} held a lock-on on {len(held)} frames, want "
+                                              f"{LOCK_MIN_LOCKED}")
+        past = sorted(f for f, z in held.items() if z > depth)
+        behind = sum(1 for z in held.values() if z >= 0.0)
+        # Let go by the camera: the nearest target was still beyond the depth and coming closer at a pace that takes it
+        # past the depth on this frame, and on this frame the player holds one lock-on less. A lock-on that ends for
+        # another reason (A let go, the target shot or gone) does not look like that but by chance.
+        ended = [f for f in sorted(flying) if f - 1 in held and f - 2 in held and held[f - 1] <= depth
+                 and 2 * held[f - 1] - held[f - 2] > depth and flying[f][2][own] < flying[f - 1][2][own]]
+        if past:
+            kept.append(f"{game.name}: player {own} kept a lock-on on {len(past)} frames with its target nearer than "
+                        f"{-depth:.0f} in its own camera, on {behind} of them behind it (first frame {past[0]}, depth "
+                        f"{held[past[0]]:.1f}; deepest {max(held.values()):.1f})")
+        found.append((game, own, len(held), len(ended), max(held.values())))
+    expect(not kept, "; ".join(kept))
+    for game, own, held, ended, nearest in found:
+        expect(ended or own == 0, f"{game.name}: no lock-on of player {own} ended at its camera (held on {held} "
+                                  f"frames, nearest {nearest:.1f}): this flight shows nothing")
+    return f"{name}, {equal} frames equal; " + "; ".join(
+        f"{game.name}: player {own} held a lock-on on {held} frames, {ended} ended at its camera, none kept nearer "
+        f"than {-depth:.0f} (nearest {nearest:.1f})" for game, own, held, ended, nearest in found)
+
+
+def sc_lock_release(args, folder):
+    """#382: lock_release_run on Corneria's rails."""
+    return lock_release_run(args, folder, None, "Corneria rails", LOCK_RAIL_FRAMES, RELEASE_RAILS)
+
+
+def sc_lock_release_all_range(args, folder):
+    """#382: lock_release_run on Katina, all-range from the start."""
+    return lock_release_run(args, folder, ALLRANGE_LEVEL, "Katina all-range", LOCK_ALL_RANGE_FRAMES, RELEASE_ALL_RANGE)
+
+
 SCENARIOS = {
     "sim": sc_sim,
     "desync_sim": sc_desync_sim,
@@ -6984,6 +8444,7 @@ SCENARIOS = {
     "save": sc_save,
     "zero_seed": sc_zero_seed,
     "reset": sc_reset,
+    "in_scene": sc_in_scene,
     "slow": sc_slow,
     "lag": sc_lag,
     "delay": sc_delay,
@@ -6993,6 +8454,7 @@ SCENARIOS = {
     "stall": sc_stall,
     "frozen": sc_frozen,
     "menu": sc_menu,
+    "bot": sc_bot,
     "full": sc_full,
     "scenes": sc_scenes,
     "player_hits": sc_player_hits,
@@ -7007,11 +8469,39 @@ SCENARIOS = {
     "map_saves": sc_map_saves,
     "map_saves_host_full": sc_map_saves_host_full,
     "map_saves_equal": sc_map_saves_equal,
+    "own_lasers": sc_own_lasers,
+    "own_lasers_other": sc_own_lasers_other,
+    "own_lasers_down": sc_own_lasers_down,
+    "own_lasers_restart": sc_own_lasers_restart,
+    "own_bombs": sc_own_bombs,
+    "own_bombs_down": sc_own_bombs_down,
+    "own_bombs_restart": sc_own_bombs_restart,
+    "save_kept": sc_save_kept,
+    "save_kept_host_had": sc_save_kept_host_had,
+    "save_kept_none": sc_save_kept_none,
+    "save_kept_window": sc_save_kept_window,
     "save_own": sc_save_own,
     "audio": sc_audio,
     "release": sc_release,
     "rates": sc_rates,
     "desync": sc_desync,
+    "resync": sc_resync,
+    "resume": sc_resume,
+    "resume_three": sc_resume_three,
+    "resume_early": sc_resume_early,
+    "resume_gone": sc_resume_gone,
+    "resume_refused": sc_resume_refused,
+    "resume_silent": sc_resume_silent,
+    "resume_map": sc_resume_map,
+    "resume_level": sc_resume_level,
+    "resume_repair": sc_resume_repair,
+    "resync_targets": sc_resync_targets,
+    "resync_three": sc_resync_three,
+    "resync_lag": sc_resync_lag,
+    "resync_twice": sc_resync_twice,
+    "resync_refused": sc_resync_refused,
+    "resync_near": sc_resync_near,
+    "resync_pointers": sc_resync_pointers,
     "desync_control": sc_desync_control,
     "desync_three": sc_desync_three,
     "handover": sc_handover,
@@ -7046,6 +8536,10 @@ SCENARIOS = {
     "hud_lives": sc_hud_lives,
     "names_four": sc_names_four,
     "inhale_four": sc_inhale_four,
+    "lock_marks": sc_lock_marks,
+    "lock_marks_all_range": sc_lock_marks_all_range,
+    "lock_release": sc_lock_release,
+    "lock_release_all_range": sc_lock_release_all_range,
 }
 # #329: the rule scenarios with a third and a fourth player, `<name>_three` and `<name>_four`.
 RULES_WITH_PLAYERS = ("aim", "macbeth_bombs", "ma_turret", "sy_robot_spread", "sy_robot_pose", "granga_spread",
@@ -7062,6 +8556,10 @@ LONG += ("sy_robot_pose", "granga_spread")  # the same rails; Corneria's Granga,
 LONG += ("ve1_pillars",)  # Venom 1 to its boss, 13000 frames (#276)
 LONG += ("escape_look",)  # five sessions in Andross' escape: the explosions hit every human (#282)
 LONG += ("inhale_four",)  # two sessions of four games at Andross' face (#330)
+LONG += ("resume_map", "resume_level")  # a flight of Corneria to the map and into the next level each (#262)
+LONG += ("save_kept", "save_kept_host_had", "save_kept_window")  # a flight of Corneria to the map each (#373)
+LONG += ("own_lasers", "own_lasers_other")  # a flight of Corneria to the map and into the next level each (#380)
+LONG += ("own_bombs",)  # the same flight (#384)
 # #329: of the rule scenarios with more players the default run has the four-player ones of the three that are in it
 # with two (aim_four, macbeth_bombs_four, ma_turret_four: a third and a fourth player in one session each, 26, 104 and
 # 49 s with other runs beside them). The three-player ones and those of the long scenarios are by name.
